@@ -259,6 +259,14 @@ impl TptSvf {
         self.schritt_alle(x).1
     }
 
+    /// Exaktes 64-Bit-TPT-Glockenfilter (Peaking EQ): `gain_faktor = 10^(gain_db / 20)`.
+    /// Bei DC und Nyquist exakt 0 dB, bei der Mittenfrequenz exakt `gain_faktor`.
+    #[inline]
+    pub fn glocke(&mut self, x: f64, gain_faktor: f64) -> f64 {
+        let (_, bp, _) = self.schritt_alle(x);
+        bereinigen(x + (gain_faktor - 1.0) * self.k * bp)
+    }
+
     pub fn zuruecksetzen(&mut self) {
         self.ic1 = 0.0;
         self.ic2 = 0.0;

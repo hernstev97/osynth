@@ -1,6 +1,6 @@
 //! OSYNTH Raumhall (OSY-124): Flaggschiff-Reverb mit 5 physikalisch eigenständigen
 //! Hall-Topologien (Konzertsaal, Plattenhall, Raum, Federhall, Shimmer), 3 Klang-Ären
-//! (1970s, 1980s, Jetzt) und 30 musikalischen Werks-Presets in 6 Kategorien.
+//! (1970s, 1980s, Jetzt), Dragonfly-Early/Late-Steuerung und 33 musikalischen Werks-Presets.
 //!
 //! Reine Daten, Parametertabelle und Werks-Presets – kein I/O, keine Oberfläche.
 use crate::geraete::{ParamBereich, ParamEinheit};
@@ -64,11 +64,11 @@ impl ReverbModus {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReverbAera {
-    /// Dunkel, warm, begrenzte Bandbreite (~8,5 kHz), weiche 12-Bit-Körnigkeit
+    /// Dunkel, warm, ~6,2 kHz Sample-Hold-Bandbreite, 12-Bit-Körnigkeit, Tiefmitten-Körper & dunkle Modulation
     Era1970s,
-    /// Klassisch digital, präsent (~14,8 kHz), leichte Vintage-Modulation
+    /// Klassisch 80er-Digitalhall: seidige breite Chorus-Modulation, +3 dB Präsenz/Air-Glanz & 14-Bit-Griffigkeit
     Era1980s,
-    /// Glasklar, volle 64-Bit-Bandbreite, maximale Dichte
+    /// Glasklar, volle 64-Bit-Bandbreite, null Körnigkeit, ruhige neutrale Modulation
     #[default]
     Jetzt,
 }
@@ -203,6 +203,12 @@ fn lp_std() -> f64 { 16_000.0 }
 fn ist_lp_std(x: &f64) -> bool { *x == 16_000.0 }
 fn shimmer_std() -> f64 { 0.45 }
 fn ist_shimmer_std(x: &f64) -> bool { *x == 0.45 }
+fn frueh_pegel_std() -> f64 { 0.0 }
+fn ist_frueh_pegel_std(x: &f64) -> bool { *x == 0.0 }
+fn frueh_send_std() -> f64 { 0.0 }
+fn ist_frueh_send_std(x: &f64) -> bool { *x == 0.0 }
+fn spaet_pegel_std() -> f64 { 1.0 }
+fn ist_spaet_pegel_std(x: &f64) -> bool { *x == 1.0 }
 
 const PRESET_STD: &str = "Saal · Konzertsaal Klassik";
 fn preset_std() -> String { PRESET_STD.to_string() }
@@ -279,6 +285,15 @@ pub struct ReverbEinstellung {
     /// Ausgangspegel in dB (`−18..=+12 dB`)
     #[serde(default, skip_serializing_if = "ist_null")]
     pub ausgang_db: f64,
+    /// Direkter Pegel der Frühreflexionen am Wet-Ausgang (`0.0..=1.0`; bei `spaet_pegel = 0` reine ER-Räume)
+    #[serde(default = "frueh_pegel_std", skip_serializing_if = "ist_frueh_pegel_std")]
+    pub frueh_pegel: f64,
+    /// Anteil der Frühreflexionen, die in den Late-Hall-Tank eingespeist werden (`0.0..=1.0`)
+    #[serde(default = "frueh_send_std", skip_serializing_if = "ist_frueh_send_std")]
+    pub frueh_send: f64,
+    /// Pegel der Hallfahne (Late Tail) am Wet-Ausgang (`0.0..=1.0`, Standard 100 %)
+    #[serde(default = "spaet_pegel_std", skip_serializing_if = "ist_spaet_pegel_std")]
+    pub spaet_pegel: f64,
     /// Zuletzt geladenes Werks-Preset (nur Anzeige; leer bei eigener Einstellung)
     #[serde(default = "preset_std", skip_serializing_if = "ist_preset_std")]
     pub preset_name: String,
@@ -310,6 +325,9 @@ impl Default for ReverbEinstellung {
             shimmer_anteil: shimmer_std(),
             shimmer_intervall: ReverbShimmerIntervall::OktaveHoch,
             ausgang_db: 0.0,
+            frueh_pegel: frueh_pegel_std(),
+            frueh_send: frueh_send_std(),
+            spaet_pegel: spaet_pegel_std(),
             preset_name: preset_std(),
         }
     }
@@ -343,7 +361,10 @@ pub mod reverb_param {
     pub const SHIMMER_ANTEIL: u32 = 20;
     pub const SHIMMER_INTERVALL: u32 = 21;
     pub const AUSGANG_DB: u32 = 22;
-    pub const ANZAHL: u32 = 23;
+    pub const FRUEH_PEGEL: u32 = 23;
+    pub const FRUEH_SEND: u32 = 24;
+    pub const SPAET_PEGEL: u32 = 25;
+    pub const ANZAHL: u32 = 26;
 
     const PREDELAY_STUETZEN: [(f64, f64); 5] = [(0.0, 0.0), (0.25, 15.0), (0.5, 50.0), (0.75, 160.0), (1.0, 500.0)];
 
@@ -373,6 +394,9 @@ pub mod reverb_param {
             SHIMMER_ANTEIL => ParamBereich::linear(0.0, 1.0, 0.45, Prozent),
             SHIMMER_INTERVALL => ParamBereich::auswahl(&ReverbShimmerIntervall::NAMEN, 0),
             AUSGANG_DB => ParamBereich::linear(-18.0, 12.0, 0.0, Db),
+            FRUEH_PEGEL => ParamBereich::linear(0.0, 1.0, frueh_pegel_std(), Prozent),
+            FRUEH_SEND => ParamBereich::linear(0.0, 1.0, frueh_send_std(), Prozent),
+            SPAET_PEGEL => ParamBereich::linear(0.0, 1.0, spaet_pegel_std(), Prozent),
             _ => return None,
         })
     }
@@ -402,6 +426,9 @@ pub mod reverb_param {
             SHIMMER_ANTEIL => "Shimmer-Anteil",
             SHIMMER_INTERVALL => "Shimmer-Intervall",
             AUSGANG_DB => "Ausgang",
+            FRUEH_PEGEL => "Early Level",
+            FRUEH_SEND => "Early Send",
+            SPAET_PEGEL => "Late Level",
             _ => return None,
         })
     }
@@ -434,6 +461,9 @@ impl ReverbEinstellung {
             SHIMMER_ANTEIL => self.shimmer_anteil,
             SHIMMER_INTERVALL => self.shimmer_intervall as u8 as f64,
             AUSGANG_DB => self.ausgang_db,
+            FRUEH_PEGEL => self.frueh_pegel,
+            FRUEH_SEND => self.frueh_send,
+            SPAET_PEGEL => self.spaet_pegel,
             _ => return None,
         })
     }
@@ -464,13 +494,16 @@ impl ReverbEinstellung {
             SHIMMER_ANTEIL => self.shimmer_anteil = w,
             SHIMMER_INTERVALL => self.shimmer_intervall = ReverbShimmerIntervall::aus_index(w.round() as usize),
             AUSGANG_DB => self.ausgang_db = w,
+            FRUEH_PEGEL => self.frueh_pegel = w,
+            FRUEH_SEND => self.frueh_send = w,
+            SPAET_PEGEL => self.spaet_pegel = w,
             _ => {}
         }
     }
 }
 
 // ---------------------------------------------------------------------------
-// 30 musikalische Werks-Presets in 6 Kategorien
+// 33 musikalische Werks-Presets in 6 Kategorien (inkl. Dragonfly-ER-Räumen)
 // ---------------------------------------------------------------------------
 
 /// Metadaten eines Werks-Presets von OSYNTH Raumhall.
@@ -490,7 +523,7 @@ pub const REVERB_WERKS_GRUPPEN: [&str; 6] = [
     "Kreativ & Freeze",
 ];
 
-pub const REVERB_WERKS_PRESETS: [ReverbWerksPresetInfo; 30] = [
+pub const REVERB_WERKS_PRESETS: [ReverbWerksPresetInfo; 33] = [
     // 1. Plattenhall & Vocals (6)
     ReverbWerksPresetInfo { name: "Platte · Studio Vocal Gold", gruppe: "Plattenhall & Vocals", kurz: "Studio Vocal Gold" },
     ReverbWerksPresetInfo { name: "Platte · Snare Punch 140", gruppe: "Plattenhall & Vocals", kurz: "Snare Punch 140" },
@@ -505,12 +538,15 @@ pub const REVERB_WERKS_PRESETS: [ReverbWerksPresetInfo; 30] = [
     ReverbWerksPresetInfo { name: "Saal · Kathedrale 9 s", gruppe: "Große Säle", kurz: "Kathedrale 9 s" },
     ReverbWerksPresetInfo { name: "Saal · Klavier-Bühne", gruppe: "Große Säle", kurz: "Klavier-Bühne" },
     ReverbWerksPresetInfo { name: "Saal · Orchester-Tiefgang", gruppe: "Große Säle", kurz: "Orchester-Tiefgang" },
-    // 3. Räume & Drums (5)
+    // 3. Räume & Drums (8 – inkl. 3 Dragonfly-inspirierter Frühreflexions-Räume)
     ReverbWerksPresetInfo { name: "Raum · Tight Drum Room", gruppe: "Räume & Drums", kurz: "Tight Drum Room" },
     ReverbWerksPresetInfo { name: "Raum · Holz-Studio", gruppe: "Räume & Drums", kurz: "Holz-Studio" },
     ReverbWerksPresetInfo { name: "Raum · Vocal Booth Intim", gruppe: "Räume & Drums", kurz: "Vocal Booth Intim" },
     ReverbWerksPresetInfo { name: "Raum · Live Percussion", gruppe: "Räume & Drums", kurz: "Live Percussion" },
     ReverbWerksPresetInfo { name: "Raum · Gitarren-Kabine", gruppe: "Räume & Drums", kurz: "Gitarren-Kabine" },
+    ReverbWerksPresetInfo { name: "Raum · Reine Frühreflexionen", gruppe: "Räume & Drums", kurz: "Reine Frühreflexionen" },
+    ReverbWerksPresetInfo { name: "Raum · Enge Studio-Kabine (ER)", gruppe: "Räume & Drums", kurz: "Enge Studio-Kabine (ER)" },
+    ReverbWerksPresetInfo { name: "Raum · Große Bühne (ER + Luft)", gruppe: "Räume & Drums", kurz: "Große Bühne (ER + Luft)" },
     // 4. Federhall & Vintage (5)
     ReverbWerksPresetInfo { name: "Feder · Surf Drip 63", gruppe: "Federhall & Vintage", kurz: "Surf Drip 63" },
     ReverbWerksPresetInfo { name: "Feder · Dub King Tank", gruppe: "Federhall & Vintage", kurz: "Dub King Tank" },
@@ -529,7 +565,7 @@ pub const REVERB_WERKS_PRESETS: [ReverbWerksPresetInfo; 30] = [
     ReverbWerksPresetInfo { name: "Kreativ · Shimmer-Eiswolke", gruppe: "Kreativ & Freeze", kurz: "Shimmer-Eiswolke" },
 ];
 
-/// Baut eines der 30 Werks-Presets nach seinem Namen.
+/// Baut eines der 33 Werks-Presets nach seinem Namen.
 pub fn reverb_werks_preset(name: &str) -> Option<ReverbEinstellung> {
     use ReverbAera::*;
     use ReverbModus::*;
@@ -538,42 +574,48 @@ pub fn reverb_werks_preset(name: &str) -> Option<ReverbEinstellung> {
 
     let mut e = ReverbEinstellung { preset_name: name.to_string(), ..Default::default() };
     match name {
-        // 1. Plattenhall & Vocals
+        // 1. Plattenhall & Vocals (straffe, saubere Platte – nur dezenter ER-Hauch, 100 % Late)
         "Platte · Studio Vocal Gold" => {
             e.modus = Plattenhall; e.aera = Era1970s; e.decay_s = 1.85; e.predelay_ms = 24.0;
             e.groesse = 1.0; e.diffusion = 0.88; e.daempfung_hz = 5800.0; e.bass_mult = 1.05;
             e.uebergang_hz = 280.0; e.mod_tiefe = 0.28; e.mod_rate_hz = 0.55; e.breite = 1.15;
             e.hp_hz = 135.0; e.lp_hz = 13_500.0; e.mix = 0.26;
+            e.frueh_pegel = 0.08; e.frueh_send = 0.15; e.spaet_pegel = 1.0;
         }
         "Platte · Snare Punch 140" => {
             e.modus = Plattenhall; e.aera = Era1980s; e.decay_s = 1.20; e.predelay_ms = 8.0;
             e.groesse = 0.85; e.diffusion = 0.92; e.daempfung_hz = 9200.0; e.bass_mult = 0.75;
             e.uebergang_hz = 360.0; e.mod_tiefe = 0.18; e.mod_rate_hz = 0.75; e.breite = 1.10;
             e.hp_hz = 160.0; e.lp_hz = 16_000.0; e.mix = 0.24;
+            e.frueh_pegel = 0.12; e.frueh_send = 0.18; e.spaet_pegel = 1.0;
         }
         "Platte · Seiden-Lead" => {
             e.modus = Plattenhall; e.aera = Jetzt; e.decay_s = 2.40; e.predelay_ms = 36.0;
             e.groesse = 1.12; e.diffusion = 0.90; e.daempfung_hz = 8500.0; e.bass_mult = 0.90;
             e.mod_tiefe = 0.32; e.mod_rate_hz = 0.62; e.breite = 1.35;
             e.hp_hz = 180.0; e.lp_hz = 17_000.0; e.ducking = 0.28; e.mix = 0.30;
+            e.frueh_pegel = 0.06; e.frueh_send = 0.15; e.spaet_pegel = 1.0;
         }
         "Platte · Balladen-Glanz" => {
             e.modus = Plattenhall; e.aera = Era1980s; e.decay_s = 3.60; e.predelay_ms = 46.0;
             e.groesse = 1.25; e.diffusion = 0.94; e.daempfung_hz = 7400.0; e.bass_mult = 1.10;
             e.mod_tiefe = 0.45; e.mod_rate_hz = 0.48; e.breite = 1.30;
             e.hp_hz = 140.0; e.lp_hz = 15_000.0; e.mix = 0.32;
+            e.frueh_pegel = 0.08; e.frueh_send = 0.20; e.spaet_pegel = 1.0;
         }
         "Platte · Dunkle Röhre" => {
             e.modus = Plattenhall; e.aera = Era1970s; e.decay_s = 2.10; e.predelay_ms = 14.0;
             e.groesse = 0.95; e.diffusion = 0.85; e.daempfung_hz = 3200.0; e.bass_mult = 1.35;
             e.uebergang_hz = 340.0; e.mod_tiefe = 0.25; e.mod_rate_hz = 0.40; e.breite = 0.95;
             e.hp_hz = 95.0; e.lp_hz = 7500.0; e.mix = 0.28;
+            e.frueh_pegel = 0.05; e.frueh_send = 0.15; e.spaet_pegel = 1.0;
         }
         "Platte · Send-Bus 100 %" => {
             e.modus = Plattenhall; e.aera = Era1980s; e.decay_s = 2.00; e.predelay_ms = 22.0;
             e.groesse = 1.05; e.diffusion = 0.90; e.daempfung_hz = 6800.0; e.bass_mult = 0.95;
             e.mod_tiefe = 0.30; e.mod_rate_hz = 0.60; e.breite = 1.20;
             e.hp_hz = 170.0; e.lp_hz = 14_000.0; e.nur_wet = true; e.mix = 1.0;
+            e.frueh_pegel = 0.10; e.frueh_send = 0.20; e.spaet_pegel = 1.0;
         }
 
         // 2. Große Säle
@@ -582,100 +624,137 @@ pub fn reverb_werks_preset(name: &str) -> Option<ReverbEinstellung> {
             e.groesse = 1.15; e.diffusion = 0.82; e.daempfung_hz = 6800.0; e.bass_mult = 1.20;
             e.uebergang_hz = 300.0; e.mod_tiefe = 0.32; e.mod_rate_hz = 0.55; e.breite = 1.10;
             e.hp_hz = 75.0; e.lp_hz = 16_500.0; e.mix = 0.28;
+            e.frueh_pegel = 0.22; e.frueh_send = 0.32; e.spaet_pegel = 1.0;
         }
         "Saal · Vintage 80s Arena" => {
             e.modus = Konzertsaal; e.aera = Era1980s; e.decay_s = 4.20; e.predelay_ms = 42.0;
             e.groesse = 1.40; e.diffusion = 0.86; e.daempfung_hz = 6200.0; e.bass_mult = 1.15;
             e.mod_tiefe = 0.58; e.mod_rate_hz = 0.72; e.breite = 1.40;
             e.hp_hz = 110.0; e.lp_hz = 14_500.0; e.mix = 0.34;
+            e.frueh_pegel = 0.18; e.frueh_send = 0.35; e.spaet_pegel = 1.0;
         }
         "Saal · 70s Warmes Gold" => {
             e.modus = Konzertsaal; e.aera = Era1970s; e.decay_s = 3.10; e.predelay_ms = 26.0;
             e.groesse = 1.22; e.diffusion = 0.84; e.daempfung_hz = 4200.0; e.bass_mult = 1.32;
             e.uebergang_hz = 380.0; e.mod_tiefe = 0.42; e.mod_rate_hz = 0.45; e.breite = 1.15;
             e.hp_hz = 90.0; e.lp_hz = 9500.0; e.mix = 0.30;
+            e.frueh_pegel = 0.16; e.frueh_send = 0.30; e.spaet_pegel = 1.0;
         }
         "Saal · Kathedrale 9 s" => {
             e.modus = Konzertsaal; e.aera = Jetzt; e.decay_s = 9.00; e.predelay_ms = 58.0;
             e.groesse = 1.75; e.diffusion = 0.90; e.daempfung_hz = 5200.0; e.bass_mult = 1.38;
             e.uebergang_hz = 260.0; e.mod_tiefe = 0.46; e.mod_rate_hz = 0.38; e.breite = 1.48;
             e.hp_hz = 85.0; e.lp_hz = 15_000.0; e.mix = 0.38;
+            e.frueh_pegel = 0.25; e.frueh_send = 0.42; e.spaet_pegel = 1.0;
         }
         "Saal · Klavier-Bühne" => {
             e.modus = Konzertsaal; e.aera = Jetzt; e.decay_s = 1.90; e.predelay_ms = 18.0;
             e.groesse = 0.96; e.diffusion = 0.74; e.daempfung_hz = 10_500.0; e.bass_mult = 1.08;
             e.mod_tiefe = 0.22; e.mod_rate_hz = 0.50; e.breite = 1.05;
             e.hp_hz = 60.0; e.lp_hz = 18_000.0; e.mix = 0.24;
+            e.frueh_pegel = 0.28; e.frueh_send = 0.35; e.spaet_pegel = 0.95;
         }
         "Saal · Orchester-Tiefgang" => {
             e.modus = Konzertsaal; e.aera = Era1980s; e.decay_s = 3.40; e.predelay_ms = 34.0;
             e.groesse = 1.35; e.diffusion = 0.80; e.daempfung_hz = 5800.0; e.bass_mult = 1.28;
             e.uebergang_hz = 290.0; e.mod_tiefe = 0.34; e.mod_rate_hz = 0.42; e.breite = 1.25;
             e.hp_hz = 55.0; e.lp_hz = 15_000.0; e.mix = 0.30;
+            e.frueh_pegel = 0.26; e.frueh_send = 0.40; e.spaet_pegel = 1.0;
         }
 
-        // 3. Räume & Drums
+        // 3. Räume & Drums (inkl. Dragonfly-inspirierter Frühreflexions-Räume)
         "Raum · Tight Drum Room" => {
             e.modus = Raum; e.aera = Era1980s; e.decay_s = 0.55; e.predelay_ms = 4.0;
             e.groesse = 0.72; e.diffusion = 0.58; e.daempfung_hz = 8200.0; e.bass_mult = 0.85;
             e.uebergang_hz = 250.0; e.mod_tiefe = 0.12; e.mod_rate_hz = 0.60; e.breite = 1.00;
             e.hp_hz = 90.0; e.lp_hz = 14_000.0; e.mix = 0.22;
+            e.frueh_pegel = 0.55; e.frueh_send = 0.52; e.spaet_pegel = 0.85;
         }
         "Raum · Holz-Studio" => {
             e.modus = Raum; e.aera = Era1970s; e.decay_s = 0.85; e.predelay_ms = 10.0;
             e.groesse = 0.90; e.diffusion = 0.65; e.daempfung_hz = 5000.0; e.bass_mult = 1.10;
             e.uebergang_hz = 320.0; e.mod_tiefe = 0.15; e.mod_rate_hz = 0.45; e.breite = 1.05;
             e.hp_hz = 80.0; e.lp_hz = 10_500.0; e.mix = 0.25;
+            e.frueh_pegel = 0.58; e.frueh_send = 0.55; e.spaet_pegel = 0.85;
         }
         "Raum · Vocal Booth Intim" => {
             e.modus = Raum; e.aera = Jetzt; e.decay_s = 0.42; e.predelay_ms = 6.0;
             e.groesse = 0.55; e.diffusion = 0.52; e.daempfung_hz = 6400.0; e.bass_mult = 0.80;
             e.mod_tiefe = 0.08; e.mod_rate_hz = 0.50; e.breite = 0.85;
             e.hp_hz = 140.0; e.lp_hz = 12_000.0; e.mix = 0.18;
+            e.frueh_pegel = 0.62; e.frueh_send = 0.48; e.spaet_pegel = 0.72;
         }
         "Raum · Live Percussion" => {
             e.modus = Raum; e.aera = Jetzt; e.decay_s = 1.15; e.predelay_ms = 12.0;
             e.groesse = 1.08; e.diffusion = 0.68; e.daempfung_hz = 11_000.0; e.bass_mult = 0.78;
             e.mod_tiefe = 0.18; e.mod_rate_hz = 0.70; e.breite = 1.18;
             e.hp_hz = 120.0; e.lp_hz = 17_500.0; e.mix = 0.26;
+            e.frueh_pegel = 0.52; e.frueh_send = 0.58; e.spaet_pegel = 0.88;
         }
         "Raum · Gitarren-Kabine" => {
             e.modus = Raum; e.aera = Era1970s; e.decay_s = 0.65; e.predelay_ms = 3.0;
             e.groesse = 0.62; e.diffusion = 0.60; e.daempfung_hz = 4600.0; e.bass_mult = 1.05;
             e.mod_tiefe = 0.10; e.mod_rate_hz = 0.40; e.breite = 0.90;
             e.hp_hz = 100.0; e.lp_hz = 8500.0; e.mix = 0.22;
+            e.frueh_pegel = 0.60; e.frueh_send = 0.50; e.spaet_pegel = 0.78;
+        }
+        "Raum · Reine Frühreflexionen" => {
+            e.modus = Raum; e.aera = Jetzt; e.decay_s = 0.45; e.predelay_ms = 2.0;
+            e.groesse = 0.95; e.diffusion = 0.55; e.daempfung_hz = 9500.0; e.bass_mult = 0.90;
+            e.mod_tiefe = 0.0; e.mod_rate_hz = 0.50; e.breite = 1.15;
+            e.hp_hz = 95.0; e.lp_hz = 15_500.0; e.mix = 0.30;
+            e.frueh_pegel = 1.0; e.frueh_send = 0.0; e.spaet_pegel = 0.0;
+        }
+        "Raum · Enge Studio-Kabine (ER)" => {
+            e.modus = Raum; e.aera = Era1970s; e.decay_s = 0.35; e.predelay_ms = 1.0;
+            e.groesse = 0.52; e.diffusion = 0.48; e.daempfung_hz = 5400.0; e.bass_mult = 0.95;
+            e.mod_tiefe = 0.05; e.mod_rate_hz = 0.45; e.breite = 0.92;
+            e.hp_hz = 110.0; e.lp_hz = 11_000.0; e.mix = 0.26;
+            e.frueh_pegel = 0.95; e.frueh_send = 0.25; e.spaet_pegel = 0.15;
+        }
+        "Raum · Große Bühne (ER + Luft)" => {
+            e.modus = Konzertsaal; e.aera = Jetzt; e.decay_s = 1.45; e.predelay_ms = 8.0;
+            e.groesse = 1.38; e.diffusion = 0.72; e.daempfung_hz = 8800.0; e.bass_mult = 1.05;
+            e.mod_tiefe = 0.20; e.mod_rate_hz = 0.52; e.breite = 1.25;
+            e.hp_hz = 80.0; e.lp_hz = 16_500.0; e.mix = 0.28;
+            e.frueh_pegel = 0.80; e.frueh_send = 0.68; e.spaet_pegel = 0.55;
         }
 
-        // 4. Federhall & Vintage
+        // 4. Federhall & Vintage (reiner Federtank ohne Wand-ER, damit der Drip/Boing glasklar bleibt)
         "Feder · Surf Drip 63" => {
             e.modus = Federhall; e.aera = Era1970s; e.decay_s = 2.50; e.predelay_ms = 0.0;
             e.groesse = 1.05; e.diffusion = 0.78; e.daempfung_hz = 6400.0; e.bass_mult = 0.82;
             e.uebergang_hz = 380.0; e.mod_tiefe = 0.26; e.mod_rate_hz = 0.80; e.breite = 1.05;
             e.hp_hz = 120.0; e.lp_hz = 8200.0; e.mix = 0.34;
+            e.frueh_pegel = 0.0; e.frueh_send = 0.0; e.spaet_pegel = 1.0;
         }
         "Feder · Dub King Tank" => {
             e.modus = Federhall; e.aera = Era1970s; e.decay_s = 4.00; e.predelay_ms = 16.0;
             e.groesse = 1.25; e.diffusion = 0.84; e.daempfung_hz = 3600.0; e.bass_mult = 1.15;
             e.uebergang_hz = 320.0; e.mod_tiefe = 0.38; e.mod_rate_hz = 0.52; e.breite = 1.20;
             e.hp_hz = 135.0; e.lp_hz = 5600.0; e.mix = 0.40;
+            e.frueh_pegel = 0.0; e.frueh_send = 0.0; e.spaet_pegel = 1.0;
         }
         "Feder · Combo-Amp Warm" => {
             e.modus = Federhall; e.aera = Era1970s; e.decay_s = 1.45; e.predelay_ms = 2.0;
             e.groesse = 0.85; e.diffusion = 0.72; e.daempfung_hz = 4800.0; e.bass_mult = 0.92;
             e.mod_tiefe = 0.18; e.mod_rate_hz = 0.65; e.breite = 0.80;
             e.hp_hz = 110.0; e.lp_hz = 6800.0; e.mix = 0.26;
+            e.frueh_pegel = 0.08; e.frueh_send = 0.0; e.spaet_pegel = 1.0;
         }
         "Feder · Psychedelic Boing" => {
             e.modus = Federhall; e.aera = Era1980s; e.decay_s = 3.20; e.predelay_ms = 12.0;
             e.groesse = 1.35; e.diffusion = 0.92; e.daempfung_hz = 7500.0; e.bass_mult = 1.00;
             e.mod_tiefe = 0.62; e.mod_rate_hz = 1.15; e.breite = 1.45;
             e.hp_hz = 100.0; e.lp_hz = 10_500.0; e.mix = 0.38;
+            e.frueh_pegel = 0.0; e.frueh_send = 0.0; e.spaet_pegel = 1.0;
         }
         "Feder · Lo-Fi Feder-Send" => {
             e.modus = Federhall; e.aera = Era1970s; e.decay_s = 2.80; e.predelay_ms = 8.0;
             e.groesse = 1.10; e.diffusion = 0.80; e.daempfung_hz = 3400.0; e.bass_mult = 0.88;
             e.mod_tiefe = 0.30; e.mod_rate_hz = 0.60; e.breite = 1.10;
             e.hp_hz = 180.0; e.lp_hz = 5500.0; e.nur_wet = true; e.mix = 1.0;
+            e.frueh_pegel = 0.0; e.frueh_send = 0.0; e.spaet_pegel = 1.0;
         }
 
         // 5. Shimmer & Ambient
@@ -684,28 +763,28 @@ pub fn reverb_werks_preset(name: &str) -> Option<ReverbEinstellung> {
             e.groesse = 1.45; e.diffusion = 0.88; e.daempfung_hz = 6800.0; e.bass_mult = 1.15;
             e.mod_tiefe = 0.48; e.mod_rate_hz = 0.45; e.breite = 1.42;
             e.hp_hz = 120.0; e.lp_hz = 14_000.0; e.shimmer_anteil = 0.55; e.shimmer_intervall = OktaveHoch;
-            e.mix = 0.42;
+            e.mix = 0.42; e.frueh_pegel = 0.10; e.frueh_send = 0.25; e.spaet_pegel = 1.0;
         }
         "Shimmer · Quinte-Himmel +7" => {
             e.modus = Shimmer; e.aera = Era1980s; e.decay_s = 5.20; e.predelay_ms = 30.0;
             e.groesse = 1.32; e.diffusion = 0.86; e.daempfung_hz = 5800.0; e.bass_mult = 1.10;
             e.mod_tiefe = 0.42; e.mod_rate_hz = 0.52; e.breite = 1.35;
             e.hp_hz = 110.0; e.lp_hz = 13_000.0; e.shimmer_anteil = 0.48; e.shimmer_intervall = QuinteHoch;
-            e.mix = 0.38;
+            e.mix = 0.38; e.frueh_pegel = 0.10; e.frueh_send = 0.25; e.spaet_pegel = 1.0;
         }
         "Shimmer · Dunkler Abgrund −12" => {
             e.modus = Shimmer; e.aera = Era1970s; e.decay_s = 5.80; e.predelay_ms = 24.0;
             e.groesse = 1.50; e.diffusion = 0.85; e.daempfung_hz = 3800.0; e.bass_mult = 1.40;
             e.uebergang_hz = 350.0; e.mod_tiefe = 0.38; e.mod_rate_hz = 0.36; e.breite = 1.30;
             e.hp_hz = 45.0; e.lp_hz = 9500.0; e.shimmer_anteil = 0.45; e.shimmer_intervall = OktaveTief;
-            e.mix = 0.40;
+            e.mix = 0.40; e.frueh_pegel = 0.08; e.frueh_send = 0.25; e.spaet_pegel = 1.0;
         }
         "Shimmer · Kosmos-Akkord" => {
             e.modus = Shimmer; e.aera = Jetzt; e.decay_s = 10.50; e.predelay_ms = 48.0;
             e.groesse = 1.75; e.diffusion = 0.92; e.daempfung_hz = 6200.0; e.bass_mult = 1.25;
             e.mod_tiefe = 0.54; e.mod_rate_hz = 0.34; e.breite = 1.55;
             e.hp_hz = 100.0; e.lp_hz = 14_500.0; e.shimmer_anteil = 0.60; e.shimmer_intervall = Akkord;
-            e.mix = 0.46;
+            e.mix = 0.46; e.frueh_pegel = 0.10; e.frueh_send = 0.30; e.spaet_pegel = 1.0;
         }
 
         // 6. Kreativ & Freeze
@@ -714,6 +793,7 @@ pub fn reverb_werks_preset(name: &str) -> Option<ReverbEinstellung> {
             e.groesse = 1.28; e.diffusion = 0.84; e.daempfung_hz = 7200.0; e.bass_mult = 1.05;
             e.mod_tiefe = 0.36; e.mod_rate_hz = 0.62; e.breite = 1.35;
             e.hp_hz = 150.0; e.lp_hz = 15_000.0; e.ducking = 0.65; e.mix = 0.38;
+            e.frueh_pegel = 0.14; e.frueh_send = 0.25; e.spaet_pegel = 1.0;
         }
         "Kreativ · Tempo-Pre-Delay 1/16" => {
             e.modus = Plattenhall; e.aera = Era1980s; e.decay_s = 2.20;
@@ -721,12 +801,14 @@ pub fn reverb_werks_preset(name: &str) -> Option<ReverbEinstellung> {
             e.groesse = 1.05; e.diffusion = 0.88; e.daempfung_hz = 7000.0; e.bass_mult = 0.95;
             e.mod_tiefe = 0.30; e.mod_rate_hz = 0.58; e.breite = 1.25;
             e.hp_hz = 160.0; e.lp_hz = 14_500.0; e.ducking = 0.35; e.mix = 0.30;
+            e.frueh_pegel = 0.10; e.frueh_send = 0.20; e.spaet_pegel = 1.0;
         }
         "Kreativ · Unendliches Pad (Freeze)" => {
             e.modus = Konzertsaal; e.aera = Jetzt; e.decay_s = 12.00; e.predelay_ms = 20.0;
             e.groesse = 1.55; e.diffusion = 0.92; e.daempfung_hz = 7500.0; e.bass_mult = 1.15;
             e.mod_tiefe = 0.46; e.mod_rate_hz = 0.40; e.breite = 1.45;
             e.hp_hz = 90.0; e.lp_hz = 15_000.0; e.freeze = true; e.mix = 0.50;
+            e.frueh_pegel = 0.08; e.frueh_send = 0.35; e.spaet_pegel = 1.0;
         }
         "Kreativ · Shimmer-Eiswolke" => {
             e.modus = Shimmer; e.aera = Jetzt; e.decay_s = 18.00; e.predelay_ms = 40.0;
@@ -734,6 +816,7 @@ pub fn reverb_werks_preset(name: &str) -> Option<ReverbEinstellung> {
             e.mod_tiefe = 0.50; e.mod_rate_hz = 0.32; e.breite = 1.55;
             e.hp_hz = 130.0; e.lp_hz = 14_000.0; e.freeze = true;
             e.shimmer_anteil = 0.42; e.shimmer_intervall = OktaveHoch; e.mix = 0.52;
+            e.frueh_pegel = 0.06; e.frueh_send = 0.30; e.spaet_pegel = 1.0;
         }
         _ => return None,
     }
@@ -745,8 +828,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn alle_30_werks_presets_gueltig_und_in_bereichen() {
-        assert_eq!(REVERB_WERKS_PRESETS.len(), 30);
+    fn alle_werks_presets_gueltig_und_in_bereichen() {
+        assert_eq!(REVERB_WERKS_PRESETS.len(), 33);
         assert_eq!(REVERB_WERKS_GRUPPEN.len(), 6);
         for info in REVERB_WERKS_PRESETS {
             assert!(REVERB_WERKS_GRUPPEN.contains(&info.gruppe), "Unbekannte Gruppe {}", info.gruppe);
@@ -758,9 +841,24 @@ mod tests {
                 assert!(w >= b.min - 1e-9 && w <= b.max + 1e-9, "{}: Param {id} = {w} außerhalb {:?}..={:?}", info.name, b.min, b.max);
             }
         }
-        // Mindestens ein Preset je Hall-Topologie vorhanden
+        // Mindestens ein Preset je Hall-Topologie vorhanden + mindestens ein reines Early-Reflections-Preset
         for m in ReverbModus::ALLE {
             assert!(REVERB_WERKS_PRESETS.iter().any(|p| reverb_werks_preset(p.name).unwrap().modus == m));
         }
+        let rein_er = reverb_werks_preset("Raum · Reine Frühreflexionen").unwrap();
+        assert_eq!(rein_er.frueh_pegel, 1.0);
+        assert_eq!(rein_er.spaet_pegel, 0.0);
+    }
+
+    #[test]
+    fn rueckwaertskompatibel_ohne_early_late_felder() {
+        // Älteres Projekt-JSON ohne frueh_pegel / frueh_send / spaet_pegel lädt mit sauberen Defaults
+        let alt_json = r#"{"modus":"plattenhall","aera":"era1970s","decay_s":1.85,"mix":0.26}"#;
+        let e: ReverbEinstellung = serde_json::from_str(alt_json).unwrap();
+        assert_eq!(e.modus, ReverbModus::Plattenhall);
+        assert_eq!(e.aera, ReverbAera::Era1970s);
+        assert_eq!(e.frueh_pegel, frueh_pegel_std());
+        assert_eq!(e.frueh_send, frueh_send_std());
+        assert_eq!(e.spaet_pegel, 1.0);
     }
 }

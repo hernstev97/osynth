@@ -42,6 +42,9 @@ fn zeit_kern_bausteine_reservieren_nichts() {
         gleit.ziel_setzen(400.0);
         for i in 0..2048 {
             let x = (TAU * 440.0 * i as f64 / SR).sin() * 0.4;
+            if i == 700 {
+                vdig.modus_setzen(VintageDigitalModus::Era1980s);
+            }
             if i == 1000 {
                 gleit.modus_setzen(ZeitWechselModus::SanftCrossfade);
                 gleit.ziel_setzen(900.0);
@@ -93,7 +96,7 @@ fn echtzeit_durchlauf(mut modelle: Vec<EigenGeraet>) {
         let mut l = vec![0.0f32; 512];
         let mut r = vec![0.0f32; 512];
         let sc = vec![0.2f32; 512];
-        for b in 0..24usize {
+        for b in 0..28usize {
             let id = (b as u32) % art.param_anzahl();
             if let Some(bereich) = param_bereich(art, id) {
                 modell.setzen(id, bereich.wert(zufall()));

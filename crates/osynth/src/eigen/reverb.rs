@@ -294,13 +294,28 @@ fn oled_hall_display(
         let t = t60_bei_frequenz(e, hz);
         pts.push(pos2(feld.left() + (u_x as f32) * feld.width(), y_t(t)));
     }
-    kurve::flaeche(&p, &pts, feld.bottom(), theme::deckend(akz, 0.24 * dimm));
-    kurve::linie(&p, &pts, if gross { 2.0 } else { 1.7 }, theme::deckend(akz, 0.96 * dimm));
+    let late_vis = 0.18 + 0.82 * e.spaet_pegel.clamp(0.0, 1.0) as f32;
+    kurve::flaeche(&p, &pts, feld.bottom(), theme::deckend(akz, 0.24 * dimm * late_vis));
+    kurve::linie(&p, &pts, if gross { 2.0 } else { 1.7 }, theme::deckend(akz, 0.96 * dimm * late_vis));
 
-    // 4. Topologie-spezifische Akzente im OLED:
-    //    - Federhall: dezente Spiral-Dispersionswelle in den Höhen (sichtbares „Drip/Boing“)
-    //    - Shimmer: zweite schwebende Oberton-Kurve (+12/+7 ST)
-    //    - Raum: kleine Erstreflexions-Stäbchen links
+    // 4. Universelle Frühreflexions-Stäbchen links (reagieren in allen Modi live auf Early Level & Größe)
+    if e.frueh_pegel > 0.01 {
+        let er_x = [0.045f32, 0.085, 0.13, 0.18, 0.235, 0.30, 0.37, 0.45];
+        let er_h = [0.68f32, 0.58, 0.50, 0.44, 0.37, 0.31, 0.24, 0.19];
+        let er_sk_x = (0.55 + 0.45 * e.groesse.clamp(0.35, 1.8) as f32).clamp(0.55, 1.35);
+        let er_lvl = e.frueh_pegel.clamp(0.0, 1.0) as f32;
+        let er_col = theme::deckend(theme::eis(), (0.35 + 0.58 * er_lvl) * dimm);
+        for (&rx, &rh) in er_x.iter().zip(&er_h) {
+            let x = feld.left() + (rx * er_sk_x).min(0.62) * feld.width();
+            let h_px = (rh * er_lvl * feld.height() * 0.92).max(2.0);
+            let y0 = (feld.bottom() - h_px).max(feld.top() + 3.0);
+            p.line_segment([pos2(x, feld.bottom()), pos2(x, y0)], Stroke::new(if gross { 1.8 } else { 1.5 }, er_col));
+        }
+    }
+
+    // 4b. Topologie-spezifische Akzente im OLED:
+    //     - Federhall: dezente Spiral-Dispersionswelle in den Höhen (sichtbares „Drip/Boing“)
+    //     - Shimmer: zweite schwebende Oberton-Kurve (+12/+7 ST)
     match e.modus {
         ReverbModus::Federhall => {
             let mut welle: Vec<Pos2> = Vec::with_capacity(65);
@@ -312,7 +327,7 @@ fn oled_hall_display(
                 let y = (feld.bottom() - feld.height() * 0.22 + phase.sin() * amp).clamp(feld.top() + 4.0, feld.bottom() - 2.0);
                 welle.push(pos2(x, y));
             }
-            kurve::linie(&p, &welle, 1.3, theme::deckend(theme::yellow(), 0.72 * dimm));
+            kurve::linie(&p, &welle, 1.3, theme::deckend(theme::yellow(), 0.72 * dimm * late_vis));
         }
         ReverbModus::Shimmer => {
             let mut sh_pts: Vec<Pos2> = Vec::with_capacity(n_pts + 1);
@@ -322,17 +337,7 @@ fn oled_hall_display(
                 let lift = (u_x.powf(1.4) * boost * feld.height() as f64 * 0.24) as f32;
                 sh_pts.push(pos2(pt.x, (pt.y - lift).max(feld.top() + 3.0)));
             }
-            kurve::linie(&p, &sh_pts, 1.4, theme::deckend(theme::eis(), 0.78 * dimm));
-        }
-        ReverbModus::Raum => {
-            // Erstreflexions-Muster am Boden links (visuelle Raum-Signatur)
-            let er_x = [0.06f32, 0.11, 0.17, 0.23, 0.30, 0.38, 0.48];
-            let er_h = [0.46f32, 0.38, 0.32, 0.28, 0.22, 0.18, 0.14];
-            for (&rx, &rh) in er_x.iter().zip(&er_h) {
-                let x = feld.left() + rx * feld.width();
-                let y0 = feld.bottom() - rh * feld.height() * (0.5 + 0.5 * e.groesse.min(1.5) as f32);
-                p.line_segment([pos2(x, feld.bottom()), pos2(x, y0)], Stroke::new(1.6, theme::deckend(theme::OLED_TEXT, 0.45 * dimm)));
-            }
+            kurve::linie(&p, &sh_pts, 1.4, theme::deckend(theme::eis(), 0.78 * dimm * late_vis));
         }
         _ => {}
     }
@@ -669,29 +674,33 @@ fn platte_kurz(ui: &mut Ui, rect: Rect, e: &mut ReverbEinstellung, u: &Umfeld) {
         e.predelay_sync = !e.predelay_sync;
     }
 
-    // Unten rechts: 5 geriffelte Bakelit-Potis (PRE-DELAY · DÄMPFUNG · BREITE · MOD · MIX)
+    // Unten rechts: 6 geriffelte Bakelit-Potis (PRE-DELAY · DÄMPFUNG · EARLY · LATE · MOD · MIX)
     let poti_y = rechts.top() + obere_h + (rechts.height() - obere_h) * 0.46;
-    let poti_r = ((rechts.height() - obere_h) * 0.23).clamp(16.0, 21.0);
-    let schritt = rechts.width() / 5.0;
+    let poti_r = ((rechts.height() - obere_h) * 0.22).clamp(15.0, 20.0);
+    let schritt = rechts.width() / 6.0;
     let pre_ersatz = e.predelay_sync.then(|| e.predelay_note.name());
-    if let Some(v) = platte_poti(ui, pos2(rechts.left() + schritt * 0.5, poti_y), poti_r, id.with("p-pre"), u, reverb_param::PREDELAY_MS, "PRE-DELAY", e.predelay_ms, &stil, e.predelay_sync, pre_ersatz) {
+    if let Some(v) = platte_poti(ui, pos2(rechts.left() + schritt * 0.5, poti_y), poti_r, id.with("p-pre"), u, reverb_param::PREDELAY_MS, "PRE-DEL", e.predelay_ms, &stil, e.predelay_sync, pre_ersatz) {
         e.predelay_ms = v;
         e.preset_name.clear();
     }
-    if let Some(v) = platte_poti(ui, pos2(rechts.left() + schritt * 1.5, poti_y), poti_r, id.with("p-dmp"), u, reverb_param::DAEMPFUNG_HZ, "DÄMPFUNG", e.daempfung_hz, &stil, false, None) {
+    if let Some(v) = platte_poti(ui, pos2(rechts.left() + schritt * 1.5, poti_y), poti_r, id.with("p-dmp"), u, reverb_param::DAEMPFUNG_HZ, "DÄMPF.", e.daempfung_hz, &stil, false, None) {
         e.daempfung_hz = v;
         e.preset_name.clear();
     }
-    if let Some(v) = platte_poti(ui, pos2(rechts.left() + schritt * 2.5, poti_y), poti_r, id.with("p-br"), u, reverb_param::BREITE, "BREITE", e.breite, &stil, false, None) {
-        e.breite = v;
+    if let Some(v) = platte_poti(ui, pos2(rechts.left() + schritt * 2.5, poti_y), poti_r, id.with("p-er"), u, reverb_param::FRUEH_PEGEL, "EARLY", e.frueh_pegel, &stil, false, None) {
+        e.frueh_pegel = v;
         e.preset_name.clear();
     }
-    if let Some(v) = platte_poti(ui, pos2(rechts.left() + schritt * 3.5, poti_y), poti_r, id.with("p-mod"), u, reverb_param::MOD_TIEFE, "MOD", e.mod_tiefe, &stil, false, None) {
+    if let Some(v) = platte_poti(ui, pos2(rechts.left() + schritt * 3.5, poti_y), poti_r, id.with("p-lt"), u, reverb_param::SPAET_PEGEL, "LATE", e.spaet_pegel, &stil, false, None) {
+        e.spaet_pegel = v;
+        e.preset_name.clear();
+    }
+    if let Some(v) = platte_poti(ui, pos2(rechts.left() + schritt * 4.5, poti_y), poti_r, id.with("p-mod"), u, reverb_param::MOD_TIEFE, "MOD", e.mod_tiefe, &stil, false, None) {
         e.mod_tiefe = v;
         e.preset_name.clear();
     }
     let mix_ersatz = e.nur_wet.then_some("Nur Wet");
-    if let Some(v) = platte_poti(ui, pos2(rechts.left() + schritt * 4.5, poti_y), poti_r, id.with("p-mix"), u, reverb_param::MIX, "MIX", e.mix, &stil, e.nur_wet, mix_ersatz) {
+    if let Some(v) = platte_poti(ui, pos2(rechts.left() + schritt * 5.5, poti_y), poti_r, id.with("p-mix"), u, reverb_param::MIX, "MIX", e.mix, &stil, e.nur_wet, mix_ersatz) {
         e.mix = v;
         e.preset_name.clear();
     }
@@ -758,9 +767,9 @@ fn platte_fenster(ui: &mut Ui, e: &mut ReverbEinstellung, u: &Umfeld) {
         preset_weiterschalten(e, -1);
     }
 
-    // --- 2. Obere Instrumenten-Sektion: Mechanische Nachhall-Skala | großes Glas-VU | Studio-Schild + Juwel + Kippschalter
-    let mid_y = y0 + top_h + theme::abstand::L;
-    let mid_h = (gesamt.height() * 0.41).clamp(150.0, 196.0);
+    // --- 2. Obere Instrumenten-Sektion: Mechanische Nachhall-Skala | großes Glas-VU | Studio-Schild + Kippschalter + Early/Late-Trio
+    let mid_y = y0 + top_h + theme::abstand::M;
+    let mid_h = (gesamt.height() * 0.43).clamp(164.0, 206.0);
 
     let skala_r = Rect::from_min_size(pos2(gesamt.left(), mid_y), vec2(104.0, mid_h));
     if let Some(neu_s) = platte_decay_skala(ui, skala_r, id.with("f-decay-skala"), u, e.decay_s, &stil) {
@@ -769,13 +778,13 @@ fn platte_fenster(ui: &mut Ui, e: &mut ReverbEinstellung, u: &Umfeld) {
     }
 
     let vu_x = skala_r.right() + theme::abstand::XL;
-    let vu_b = (gesamt.width() * 0.36).clamp(240.0, 320.0);
-    let vu_r = Rect::from_min_size(pos2(vu_x, mid_y + 8.0), vec2(vu_b, mid_h - 16.0));
+    let vu_b = (gesamt.width() * 0.35).clamp(232.0, 310.0);
+    let vu_r = Rect::from_min_size(pos2(vu_x, mid_y + 6.0), vec2(vu_b, mid_h - 12.0));
     analog_rack::analog_vu(ui.painter(), &ctx, vu_r, VuModus::Vu, vu_norm(wl, wr, u.umgangen), "OSYNTH · HALL VU", true);
 
     let panel_r = Rect::from_min_max(pos2(vu_r.right() + theme::abstand::XL, mid_y), pos2(gesamt.right(), mid_y + mid_h));
     // Typenschild + Rotes Glas-Juwel Pilot-Lämpchen oben
-    let schild = Rect::from_min_size(pos2(panel_r.left(), panel_r.top() + 8.0), vec2(panel_r.width() - 38.0, 30.0));
+    let schild = Rect::from_min_size(pos2(panel_r.left(), panel_r.top() + 4.0), vec2(panel_r.width() - 36.0, 26.0));
     analog_rack::typenschild_band(ui.painter(), schild, &stil);
     ui.painter().text(
         schild.center(),
@@ -784,11 +793,12 @@ fn platte_fenster(ui: &mut Ui, e: &mut ReverbEinstellung, u: &Umfeld) {
         theme::schrift_bold(theme::FS_BASIS),
         stil.schild_fg,
     );
-    analog_rack::pilot_lampe(ui.painter(), &ctx, pos2(panel_r.right() - 14.0, schild.center().y), 8.2, LampeArt::JuwelRot, !u.umgangen);
+    analog_rack::pilot_lampe(ui.painter(), &ctx, pos2(panel_r.right() - 13.0, schild.center().y), 7.8, LampeArt::JuwelRot, !u.umgangen);
 
-    // 3 verchromte Kippschalter darunter
-    let kipp_y = schild.bottom() + 44.0;
-    let kw = panel_r.width() / 3.0;
+    // 3 verchromte Kippschalter (bei aktivem Pre-Delay-Sync daneben die Notenwahl)
+    let kipp_y = schild.bottom() + 27.0;
+    let kipp_w = if e.predelay_sync { panel_r.width() * 0.72 } else { panel_r.width() };
+    let kw = kipp_w / 3.0;
     if analog_rack::kippschalter_platte(ui, pos2(panel_r.left() + kw * 0.5, kipp_y), id.with("fk-wet"), e.nur_wet, "NUR WET", "MIX", &stil, "Kill-Dry umschalten").clicked() {
         e.nur_wet = !e.nur_wet;
     }
@@ -798,25 +808,36 @@ fn platte_fenster(ui: &mut Ui, e: &mut ReverbEinstellung, u: &Umfeld) {
     if analog_rack::kippschalter_platte(ui, pos2(panel_r.left() + kw * 2.5, kipp_y), id.with("fk-sync"), e.predelay_sync, "SYNC", "MS", &stil, "Pre-Delay Tempo-Sync").clicked() {
         e.predelay_sync = !e.predelay_sync;
     }
-
-    // Darunter: Synchron-Notenwahl (wenn Sync aktiv) + Ducking-Anzeige-Kapsel
-    let info_y = panel_r.bottom() - theme::H_M - 6.0;
-    let half_w = (panel_r.width() - theme::abstand::S) * 0.5;
     if e.predelay_sync {
-        if let Some(i) = analog_rack::schaltung_auswahl(ui, Rect::from_min_size(pos2(panel_r.left(), info_y), vec2(half_w, theme::H_M)), id.with("fp-note"), "Pre-Delay Note", &ReverbPreDelayNote::NAMEN, e.predelay_note as usize, &stil) {
+        let note_x = panel_r.left() + kipp_w + theme::abstand::XS;
+        let note_r = Rect::from_min_size(pos2(note_x, kipp_y - theme::H_S * 0.5), vec2((panel_r.right() - note_x).max(60.0), theme::H_S));
+        if let Some(i) = analog_rack::schaltung_auswahl(ui, note_r, id.with("fp-note"), "Pre-Delay Note", &ReverbPreDelayNote::NAMEN, e.predelay_note as usize, &stil) {
             e.predelay_note = ReverbPreDelayNote::aus_index(i);
             e.preset_name.clear();
         }
-    } else {
-        analog_rack::wert_kapsel(ui.painter(), Rect::from_min_size(pos2(panel_r.left(), info_y), vec2(half_w, theme::H_M)), &format!("PRE {}", predelay_text(e)), None, &stil);
     }
-    let duck_txt = if duck_db > 0.1 { format!("DUCK −{} dB", theme::zahl(duck_db as f64, 1)) } else if u.sidechain_gewaehlt { "DUCK SC BEREIT".into() } else { "DUCK BEREIT".into() };
-    analog_rack::wert_kapsel(ui.painter(), Rect::from_min_size(pos2(panel_r.left() + half_w + theme::abstand::S, info_y), vec2(half_w, theme::H_M)), &duck_txt, None, &stil);
 
-    // --- 3. Untere Sektion: 2 Reihen à 7 geriffelte Bakelit-Potis (alle 14 Parameter greifbar!)
+    // Darunter: Dragonfly-Reflexions-Trio (EARLY · ER SEND · LATE) als 3 Bakelit-Potis
+    let er_r = (panel_r.height() * 0.084).clamp(13.0, 16.5);
+    let er_y = panel_r.bottom() - (er_r + 22.0);
+    let er_sp = panel_r.width() / 3.0;
+    if let Some(v) = platte_poti(ui, pos2(panel_r.left() + er_sp * 0.5, er_y), er_r, id.with("fp-er-lvl"), u, reverb_param::FRUEH_PEGEL, "EARLY", e.frueh_pegel, &stil, false, None) {
+        e.frueh_pegel = v;
+        e.preset_name.clear();
+    }
+    if let Some(v) = platte_poti(ui, pos2(panel_r.left() + er_sp * 1.5, er_y), er_r, id.with("fp-er-snd"), u, reverb_param::FRUEH_SEND, "ER SEND", e.frueh_send, &stil, false, None) {
+        e.frueh_send = v;
+        e.preset_name.clear();
+    }
+    if let Some(v) = platte_poti(ui, pos2(panel_r.left() + er_sp * 2.5, er_y), er_r, id.with("fp-lt-lvl"), u, reverb_param::SPAET_PEGEL, "LATE", e.spaet_pegel, &stil, false, None) {
+        e.spaet_pegel = v;
+        e.preset_name.clear();
+    }
+
+    // --- 3. Untere Sektion: 2 Reihen à 7 geriffelte Bakelit-Potis (alle 14 Hauptparameter greifbar)
     let deck = Rect::from_min_max(pos2(gesamt.left(), mid_y + mid_h + theme::abstand::M), gesamt.max);
     let reihe_h = deck.height() * 0.5;
-    let poti_r = (reihe_h * 0.25).clamp(18.0, 24.0);
+    let poti_r = (reihe_h * 0.24).clamp(17.0, 23.0);
     let sp = deck.width() / 7.0;
     let y1 = deck.top() + reihe_h * 0.48;
     let y2 = deck.top() + reihe_h * 1.48;
@@ -867,7 +888,8 @@ fn platte_fenster(ui: &mut Ui, e: &mut ReverbEinstellung, u: &Umfeld) {
         e.mod_rate_hz = v;
         e.preset_name.clear();
     }
-    if let Some(v) = platte_poti(ui, pos2(deck.left() + sp * 4.5, y2), poti_r, id.with("fp-duck"), u, reverb_param::DUCKING, "DUCKING", e.ducking, &stil, false, None) {
+    let duck_ersatz = (duck_db > 0.1).then(|| format!("−{} dB", theme::zahl(duck_db as f64, 1)));
+    if let Some(v) = platte_poti(ui, pos2(deck.left() + sp * 4.5, y2), poti_r, id.with("fp-duck"), u, reverb_param::DUCKING, if u.sidechain_gewaehlt { "DUCK (SC)" } else { "DUCKING" }, e.ducking, &stil, false, duck_ersatz.as_deref()) {
         e.ducking = v;
         e.preset_name.clear();
     }
@@ -1034,18 +1056,18 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut ReverbEinstellung, u: &Umfeld) {
         y += REGLER_H + z_gap;
     }
 
-    // Zeile 3 (wenn genug Höhe): Diffusion · Breite · Ducking
+    // Zeile 3 (wenn genug Höhe): Dragonfly Early / Early Send / Late direkt im Inline-Rack
     if y + REGLER_H <= deck.bottom() + 2.0 {
-        if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(deck.left(), y), vec2(sp, REGLER_H)), id.with("dif"), u, reverb_param::DIFFUSION, "Diff.", e.diffusion, theme::knob_value(), false, None) {
-            e.diffusion = v;
+        if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(deck.left(), y), vec2(sp, REGLER_H)), id.with("er-lvl"), u, reverb_param::FRUEH_PEGEL, "Early", e.frueh_pegel, theme::eis(), false, None) {
+            e.frueh_pegel = v;
             e.preset_name.clear();
         }
-        if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(deck.left() + sp + theme::abstand::XS, y), vec2(sp, REGLER_H)), id.with("br"), u, reverb_param::BREITE, "Breite", e.breite, theme::knob_value(), false, None) {
-            e.breite = v;
+        if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(deck.left() + sp + theme::abstand::XS, y), vec2(sp, REGLER_H)), id.with("er-snd"), u, reverb_param::FRUEH_SEND, "ER Send", e.frueh_send, theme::knob_value(), false, None) {
+            e.frueh_send = v;
             e.preset_name.clear();
         }
-        if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(deck.left() + 2.0 * (sp + theme::abstand::XS), y), vec2(sp, REGLER_H)), id.with("duck"), u, reverb_param::DUCKING, "Duck", e.ducking, theme::amber(), false, None) {
-            e.ducking = v;
+        if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(deck.left() + 2.0 * (sp + theme::abstand::XS), y), vec2(sp, REGLER_H)), id.with("lt-lvl"), u, reverb_param::SPAET_PEGEL, "Late", e.spaet_pegel, akz, false, None) {
+            e.spaet_pegel = v;
             e.preset_name.clear();
         }
     }
@@ -1130,13 +1152,15 @@ pub fn fenster(ui: &mut Ui, e: &mut ReverbEinstellung, u: &Umfeld) {
     );
     oled_hall_display(ui, oled_r, e, u, wl, wr, duck_db, true);
 
-    // --- 4. Unteres Bedienfeld: 4 Sektionen (Zeit & Raum | Klang & Dämpfung | Mod & Shimmer | Dynamik & Ausgang)
+    // --- 4. Unteres Bedienfeld: 4 symmetrische 2-Spalten-Sektionen
+    //        (Zeit & Raum | Klang & Dämpfung | Mod & Shimmer | Reflexion & Mix)
     let inhalt = Rect::from_min_max(pos2(gesamt.left(), oled_r.bottom() + gap), gesamt.max);
     let w_ges = inhalt.width();
-    let w_s1 = (w_ges * 0.27).max(176.0);
-    let w_s2 = (w_ges * 0.27).max(176.0);
-    let w_s3 = (w_ges * 0.25).max(166.0);
-    let sep = theme::abstand::M;
+    let sep = theme::abstand::S;
+    let w_s = ((w_ges - 6.0 * sep) * 0.25).max(150.0);
+    let w_s1 = w_s;
+    let w_s2 = w_s;
+    let w_s3 = w_s;
 
     let mut sx = inhalt.left();
     let row0_y = inhalt.top() + 18.0;
@@ -1145,13 +1169,13 @@ pub fn fenster(ui: &mut Ui, e: &mut ReverbEinstellung, u: &Umfeld) {
 
     // Sektion 1: ZEIT & RAUM
     p.text(pos2(sx, inhalt.top()), Align2::LEFT_TOP, "ZEIT & RAUM", theme::schrift_semibold(theme::FS_KLEIN), theme::t_3());
-    let k2_1 = (w_s1 - theme::abstand::S) * 0.5;
+    let k2_1 = (w_s1 - theme::abstand::XS) * 0.5;
     if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(sx, row0_y), vec2(k2_1, REGLER_H)), id.with("f-dec"), u, reverb_param::DECAY, "Decay", e.decay_s * 1000.0, akz, false, None) {
         e.decay_s = v * 0.001;
         e.preset_name.clear();
     }
     let pre_ersatz = e.predelay_sync.then(|| e.predelay_note.name());
-    if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(sx + k2_1 + theme::abstand::S, row0_y), vec2(k2_1, REGLER_H)), id.with("f-pre"), u, reverb_param::PREDELAY_MS, "Pre-Delay", e.predelay_ms, theme::knob_value(), e.predelay_sync, pre_ersatz) {
+    if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(sx + k2_1 + theme::abstand::XS, row0_y), vec2(k2_1, REGLER_H)), id.with("f-pre"), u, reverb_param::PREDELAY_MS, "Pre-Delay", e.predelay_ms, theme::knob_value(), e.predelay_sync, pre_ersatz) {
         e.predelay_ms = v;
         e.preset_name.clear();
     }
@@ -1159,7 +1183,7 @@ pub fn fenster(ui: &mut Ui, e: &mut ReverbEinstellung, u: &Umfeld) {
         e.groesse = v;
         e.preset_name.clear();
     }
-    if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(sx + k2_1 + theme::abstand::S, row1_y), vec2(k2_1, REGLER_H)), id.with("f-dif"), u, reverb_param::DIFFUSION, "Diffusion", e.diffusion, theme::knob_value(), false, None) {
+    if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(sx + k2_1 + theme::abstand::XS, row1_y), vec2(k2_1, REGLER_H)), id.with("f-dif"), u, reverb_param::DIFFUSION, "Diffusion", e.diffusion, theme::knob_value(), false, None) {
         e.diffusion = v;
         e.preset_name.clear();
     }
@@ -1180,12 +1204,12 @@ pub fn fenster(ui: &mut Ui, e: &mut ReverbEinstellung, u: &Umfeld) {
 
     // Sektion 2: KLANG & DÄMPFUNG
     p.text(pos2(sx, inhalt.top()), Align2::LEFT_TOP, "KLANG & DÄMPFUNG", theme::schrift_semibold(theme::FS_KLEIN), theme::t_3());
-    let k2_2 = (w_s2 - theme::abstand::S) * 0.5;
+    let k2_2 = (w_s2 - theme::abstand::XS) * 0.5;
     if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(sx, row0_y), vec2(k2_2, REGLER_H)), id.with("f-dmp"), u, reverb_param::DAEMPFUNG_HZ, "Dämpfung", e.daempfung_hz, akz, false, None) {
         e.daempfung_hz = v;
         e.preset_name.clear();
     }
-    if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(sx + k2_2 + theme::abstand::S, row0_y), vec2(k2_2, REGLER_H)), id.with("f-bass"), u, reverb_param::BASS_MULT, "Bass-Mult", e.bass_mult, theme::knob_value(), false, None) {
+    if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(sx + k2_2 + theme::abstand::XS, row0_y), vec2(k2_2, REGLER_H)), id.with("f-bass"), u, reverb_param::BASS_MULT, "Bass-Mult", e.bass_mult, theme::knob_value(), false, None) {
         e.bass_mult = v;
         e.preset_name.clear();
     }
@@ -1193,7 +1217,7 @@ pub fn fenster(ui: &mut Ui, e: &mut ReverbEinstellung, u: &Umfeld) {
         e.uebergang_hz = v;
         e.preset_name.clear();
     }
-    if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(sx + k2_2 + theme::abstand::S, row1_y), vec2(k2_2, REGLER_H)), id.with("f-hp"), u, reverb_param::HP_HZ, "Hochpass", e.hp_hz, theme::knob_value(), false, None) {
+    if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(sx + k2_2 + theme::abstand::XS, row1_y), vec2(k2_2, REGLER_H)), id.with("f-hp"), u, reverb_param::HP_HZ, "Hochpass", e.hp_hz, theme::knob_value(), false, None) {
         e.hp_hz = v;
         e.preset_name.clear();
     }
@@ -1208,12 +1232,12 @@ pub fn fenster(ui: &mut Ui, e: &mut ReverbEinstellung, u: &Umfeld) {
 
     // Sektion 3: MODULATION & SHIMMER
     p.text(pos2(sx, inhalt.top()), Align2::LEFT_TOP, "MOD & SHIMMER", theme::schrift_semibold(theme::FS_KLEIN), theme::t_3());
-    let k2_3 = (w_s3 - theme::abstand::S) * 0.5;
+    let k2_3 = (w_s3 - theme::abstand::XS) * 0.5;
     if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(sx, row0_y), vec2(k2_3, REGLER_H)), id.with("f-mt"), u, reverb_param::MOD_TIEFE, "Mod Tiefe", e.mod_tiefe, theme::knob_value(), false, None) {
         e.mod_tiefe = v;
         e.preset_name.clear();
     }
-    if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(sx + k2_3 + theme::abstand::S, row0_y), vec2(k2_3, REGLER_H)), id.with("f-mr"), u, reverb_param::MOD_RATE_HZ, "Mod Rate", e.mod_rate_hz, theme::knob_value(), false, None) {
+    if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(sx + k2_3 + theme::abstand::XS, row0_y), vec2(k2_3, REGLER_H)), id.with("f-mr"), u, reverb_param::MOD_RATE_HZ, "Mod Rate", e.mod_rate_hz, theme::knob_value(), false, None) {
         e.mod_rate_hz = v;
         e.preset_name.clear();
     }
@@ -1222,7 +1246,7 @@ pub fn fenster(ui: &mut Ui, e: &mut ReverbEinstellung, u: &Umfeld) {
         e.preset_name.clear();
     }
     let ist_shimmer = e.modus == ReverbModus::Shimmer;
-    if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(sx + k2_3 + theme::abstand::S, row1_y), vec2(k2_3, REGLER_H)), id.with("f-shm"), u, reverb_param::SHIMMER_ANTEIL, "Shimmer", e.shimmer_anteil, if ist_shimmer { theme::violett() } else { theme::t_3() }, !ist_shimmer, None) {
+    if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(sx + k2_3 + theme::abstand::XS, row1_y), vec2(k2_3, REGLER_H)), id.with("f-shm"), u, reverb_param::SHIMMER_ANTEIL, "Shimmer", e.shimmer_anteil, if ist_shimmer { theme::violett() } else { theme::t_3() }, !ist_shimmer, None) {
         e.shimmer_anteil = v;
         e.preset_name.clear();
     }
@@ -1235,20 +1259,35 @@ pub fn fenster(ui: &mut Ui, e: &mut ReverbEinstellung, u: &Umfeld) {
     bedien::trenner(ui, sx, inhalt.top(), inhalt.bottom());
     sx += sep;
 
-    // Sektion 4: DYNAMIK & AUSGANG
-    let w_s4 = (inhalt.right() - sx).max(112.0);
-    p.text(pos2(sx, inhalt.top()), Align2::LEFT_TOP, "DYNAMIK & MIX", theme::schrift_semibold(theme::FS_KLEIN), theme::t_3());
+    // Sektion 4: REFLEXION & MIX (2 Spalten: links Early / Early Send / Late, rechts Ducking / Mix / Ausgang)
+    let w_s4 = (inhalt.right() - sx).max(150.0);
+    let k2_4 = (w_s4 - theme::abstand::XS) * 0.5;
+    p.text(pos2(sx, inhalt.top()), Align2::LEFT_TOP, "REFLEXION & MIX", theme::schrift_semibold(theme::FS_KLEIN), theme::t_3());
+    if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(sx, row0_y), vec2(k2_4, REGLER_H)), id.with("f-er-lvl"), u, reverb_param::FRUEH_PEGEL, "Early", e.frueh_pegel, theme::eis(), false, None) {
+        e.frueh_pegel = v;
+        e.preset_name.clear();
+    }
+    if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(sx, row1_y), vec2(k2_4, REGLER_H)), id.with("f-er-snd"), u, reverb_param::FRUEH_SEND, "ER Send", e.frueh_send, theme::knob_value(), false, None) {
+        e.frueh_send = v;
+        e.preset_name.clear();
+    }
+    if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(sx, row2_y), vec2(k2_4, REGLER_H)), id.with("f-lt-lvl"), u, reverb_param::SPAET_PEGEL, "Late", e.spaet_pegel, akz, false, None) {
+        e.spaet_pegel = v;
+        e.preset_name.clear();
+    }
+
+    let rx_s4 = sx + k2_4 + theme::abstand::XS;
     let duck_label = if duck_db > 0.1 { Some(format!("−{} dB", theme::zahl(duck_db as f64, 1))) } else { None };
-    if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(sx, row0_y), vec2(w_s4, REGLER_H)), id.with("f-duck"), u, reverb_param::DUCKING, if u.sidechain_gewaehlt { "Duck (SC)" } else { "Ducking" }, e.ducking, theme::amber(), false, duck_label.as_deref()) {
+    if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(rx_s4, row0_y), vec2(k2_4, REGLER_H)), id.with("f-duck"), u, reverb_param::DUCKING, if u.sidechain_gewaehlt { "Duck (SC)" } else { "Ducking" }, e.ducking, theme::amber(), false, duck_label.as_deref()) {
         e.ducking = v;
         e.preset_name.clear();
     }
     let mix_ersatz = e.nur_wet.then_some("Nur Wet");
-    if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(sx, row1_y), vec2(w_s4, REGLER_H)), id.with("f-mix"), u, reverb_param::MIX, "Mix", e.mix, akz, e.nur_wet, mix_ersatz) {
+    if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(rx_s4, row1_y), vec2(k2_4, REGLER_H)), id.with("f-mix"), u, reverb_param::MIX, "Mix", e.mix, akz, e.nur_wet, mix_ersatz) {
         e.mix = v;
         e.preset_name.clear();
     }
-    if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(sx, row2_y), vec2(w_s4, REGLER_H)), id.with("f-out"), u, reverb_param::AUSGANG_DB, "Ausgang", e.ausgang_db, theme::knob_value(), false, None) {
+    if let Some(v) = param_regler(ui, Rect::from_min_size(pos2(rx_s4, row2_y), vec2(k2_4, REGLER_H)), id.with("f-out"), u, reverb_param::AUSGANG_DB, "Ausgang", e.ausgang_db, theme::knob_value(), false, None) {
         e.ausgang_db = v;
         e.preset_name.clear();
     }

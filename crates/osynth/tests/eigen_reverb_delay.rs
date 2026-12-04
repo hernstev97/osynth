@@ -47,11 +47,11 @@ fn reverb_und_delay_im_plugin_menue_mit_detailfenster_und_sidechain() {
 
 #[test]
 fn reverb_dual_theme_null_hz_idle_platte_und_30_presets() {
-    assert_eq!(REVERB_WERKS_PRESETS.len(), 30);
+    assert_eq!(REVERB_WERKS_PRESETS.len(), 33);
     assert_eq!(REVERB_WERKS_GRUPPEN.len(), 6);
 
     for thema in [OberflaechenThema::NachtAlu, OberflaechenThema::AluHell] {
-        // 1. Hall-Popout (A-Linie): 0-Hz-Idle + Preset-Weiterschaltung + Live-Wechsel auf Warm-Creme-Platte
+        // 1. Hall-Popout (A-Linie): 0-Hz-Idle + Dragonfly Early/Late-Regler + Preset-Wechsel auf Warm-Creme-Platte
         let mut h = Harness::builder()
             .with_size(vec2(960.0, 560.0))
             .with_step_dt(1.0 / 60.0)
@@ -70,12 +70,17 @@ fn reverb_dual_theme_null_hz_idle_platte_und_30_presets() {
         h.step();
         assert!(!h.ctx.has_requested_repaint(), "{thema:?}: Raumhall-Fenster (Saal) muss im Leerlauf 0 Hz halten");
 
+        // Dragonfly-Regler in der Digitalen A-Linie sichtbar
+        let _ = h.get_by_label("Early Level");
+        let _ = h.get_by_label("Early Send");
+        let _ = h.get_by_label("Late Level");
+
         // Preset-Menü öffnen: alle 6 Kategorien sichtbar -> Platte · Studio Vocal Gold laden
         let combo = h.get_by_label("Raumhall Preset: Konzertsaal Klassik").rect().center();
         klick(&mut h, combo);
         let kat_platte = h.get_by_label("Plattenhall & Vocals (6)").rect().center();
         let _ = h.get_by_label("Große Säle (6)");
-        let _ = h.get_by_label("Räume & Drums (5)");
+        let _ = h.get_by_label("Räume & Drums (8)");
         let _ = h.get_by_label("Federhall & Vintage (5)");
         let _ = h.get_by_label("Shimmer & Ambient (4)");
         let _ = h.get_by_label("Kreativ & Freeze (4)");
@@ -86,10 +91,13 @@ fn reverb_dual_theme_null_hz_idle_platte_und_30_presets() {
         assert_eq!(h.state().modus, ReverbModus::Plattenhall);
         assert_eq!(h.state().preset_name, "Platte · Studio Vocal Gold");
 
-        // Jetzt läuft die Warm-Creme 1:1-Plattenfront! Auch sie muss 0 Hz Idle halten.
+        // Jetzt läuft die Warm-Creme 1:1-Plattenfront! Auch sie hat alle 3 Dragonfly-Regler & hält 0 Hz Idle.
         h.run_steps(4);
         h.step();
         assert!(!h.ctx.has_requested_repaint(), "{thema:?}: Raumhall-Fenster (Warm-Creme Platte) muss 0 Hz halten");
+        let _ = h.get_by_label("Early Level");
+        let _ = h.get_by_label("Early Send");
+        let _ = h.get_by_label("Late Level");
 
         // Mechanischen Nachhall-Kippschalter „Kill-Dry umschalten“ testen
         let wet_vor = h.state().nur_wet;
@@ -232,7 +240,7 @@ fn preset_browser_zwei_spalten_ueberlappen_nie_popout_und_inline() {
     let rev_kats = [
         "Plattenhall & Vocals (6)",
         "Große Säle (6)",
-        "Räume & Drums (5)",
+        "Räume & Drums (8)",
         "Federhall & Vintage (5)",
         "Shimmer & Ambient (4)",
         "Kreativ & Freeze (4)",

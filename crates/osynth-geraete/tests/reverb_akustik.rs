@@ -492,3 +492,302 @@ fn reverb_blockgroessen_invarianz_inklusive_1() {
         }
     }
 }
+
+/// Beweist, dass `1970s`, `1980s` und `Jetzt` auch bei niedriger Dämpfung (z. B. *Studio Vocal Gold*,
+/// `daempfung_hz = 5800 Hz`) klar und musikalisch auseinanderliegen:
+/// * Spektralschwerpunkt: `70s` deutlich dunkler/wärmer < `Jetzt` < `80s` deutlich präsenter/luftiger
+/// * Nichtlineare Körnigkeit (THD+N auf 1-kHz-Sinus): `70s` > `80s` > `Jetzt`, bei Stille exakt 0,0
+/// * Modulations-Dynamik (Seitenband-Energie um 1 kHz & Stereo-Chorus-Bewegung): `80s` deutlich
+///   breiter/bewegter als `Jetzt`, `70s` spürbar stärker moduliert als `Jetzt`.
+#[test]
+fn aeren_70s_80s_jetzt_klar_unterscheidbar() {
+    use osynth_geraete::zeit_kern::{VintageDigitalModus, VintageDigitalStufe};
+
+    // 1. Spektralschwerpunkt & Bandbalance auf breitbandigem Musik-Burst bei `daempfung_hz = 5800 Hz`
+    //    (exakte Eckdaten von „Studio Vocal Gold“) für Platte und Konzertsaal
+    for modus in [ReverbModus::Plattenhall, ReverbModus::Konzertsaal] {
+        let messen_spektrum = |aera: ReverbAera| -> (f64, f64, f64) {
+            let e = ReverbEinstellung {
+                modus,
+                aera,
+                nur_wet: true,
+                predelay_ms: 0.0,
+                decay_s: 1.85,
+                groesse: 1.0,
+                diffusion: 0.88,
+                daempfung_hz: 5800.0,
+                bass_mult: 1.05,
+                uebergang_hz: 280.0,
+                mod_tiefe: 0.28,
+                mod_rate_hz: 0.55,
+                breite: 1.15,
+                hp_hz: 135.0,
+                lp_hz: 13_500.0,
+                frueh_pegel: 0.08,
+                frueh_send: 0.15,
+                spaet_pegel: 1.0,
+                ..Default::default()
+            };
+            // Reproduzierbarer breitbandiger Anregungs-Burst (30 ms: Harmonische + deterministisches Rauschen)
+            let n = (1.1 * SR) as usize;
+            let burst = (0.030 * SR) as usize;
+            let mut l = vec![0.0f32; n];
+            let mut r = vec![0.0f32; n];
+            let mut z = 0x9e37_79b9_7f4a_7c15u64;
+            for i in 0..burst {
+                z = z.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                let rauschen = ((z >> 33) as f64 / (1u64 << 31) as f64) * 2.0 - 1.0;
+                let w = 0.5 * (1.0 - (TAU * i as f64 / burst as f64).cos());
+                let t = i as f64 / SR;
+                let sig = w * (0.28 * rauschen + 0.18 * (TAU * 340.0 * t).sin() + 0.14 * (TAU * 1200.0 * t).sin() + 0.12 * (TAU * 4200.0 * t).sin());
+                l[i] = sig as f32;
+                r[i] = sig as f32;
+            }
+            let g = EigenGeraet::Reverb(Box::new(e));
+            let mut inst = Instanz::neu(Geteilt::neu(&g), SR, 512);
+            let mut off = 0;
+            while off < n {
+                let end = (off + 512).min(n);
+                inst.prozess(&mut l[off..end], &mut r[off..end], None);
+                off = end;
+            }
+            // FFT auf dem Nachhall-Fenster 0,08 s .. 0,76 s (32 768 Samples)
+            let n_fft = 32_768;
+            let start = (0.08 * SR) as usize;
+            let mut buf: Vec<Complex<f64>> = (0..n_fft)
+                .map(|i| {
+                    let w = 0.5 * (1.0 - (TAU * i as f64 / n_fft as f64).cos());
+                    Complex::new(l[start + i] as f64 * w, 0.0)
+                })
+                .collect();
+            FftPlanner::new().plan_fft_forward(n_fft).process(&mut buf);
+            let mut sum_e = 0.0;
+            let mut sum_f = 0.0;
+            let mut e_warm = 0.0; // 220..600 Hz
+            let mut e_air = 0.0;  // 2500..8500 Hz
+            for (b, c) in buf[..n_fft / 2].iter().enumerate().skip(4) {
+                let hz = b as f64 * SR / n_fft as f64;
+                if hz < 120.0 || hz > 15_000.0 {
+                    continue;
+                }
+                let p = c.norm_sqr();
+                sum_e += p;
+                sum_f += p * hz;
+                if (220.0..=600.0).contains(&hz) {
+                    e_warm += p;
+                }
+                if (2500.0..=8500.0).contains(&hz) {
+                    e_air += p;
+                }
+            }
+            let schwerpunkt = sum_f / sum_e.max(1e-30);
+            (schwerpunkt, e_warm / sum_e.max(1e-30), e_air / sum_e.max(1e-30))
+        };
+
+        let (c70, w70, a70) = messen_spektrum(ReverbAera::Era1970s);
+        let (c_j, w_j, a_j) = messen_spektrum(ReverbAera::Jetzt);
+        let (c80, w80, a80) = messen_spektrum(ReverbAera::Era1980s);
+        println!(
+            "Ären-Spektrum {modus:?} @5,8kHz: 70s={c70:.0} Hz (Warm {:.1}%, Air {:.1}%) | Jetzt={c_j:.0} Hz (Warm {:.1}%, Air {:.1}%) | 80s={c80:.0} Hz (Warm {:.1}%, Air {:.1}%)",
+            w70 * 100.0, a70 * 100.0, w_j * 100.0, a_j * 100.0, w80 * 100.0, a80 * 100.0
+        );
+        assert!(
+            c70 + 250.0 < c_j && c80 > c_j + 300.0 && (c80 - c70) > 700.0,
+            "{modus:?}: Ären spektral nicht klar genug getrennt: 70s={c70:.0} Hz, Jetzt={c_j:.0} Hz, 80s={c80:.0} Hz"
+        );
+        assert!(
+            w70 > w_j * 1.15 && a80 > a_j * 1.45,
+            "{modus:?}: 70s-Tiefmitten-Körper ({w70:.3} vs {w_j:.3}) oder 80s-Air-Glanz ({a80:.3} vs {a_j:.3}) zu schwach"
+        );
+    }
+
+    // 2. Nichtlineare Körnigkeit (THD+N auf kohärentem 1-kHz-Sinus bei Hall-Pegel 0,25) + 0 Leerlauf-Rauschen
+    let thd_n_db = |modus: VintageDigitalModus| -> (f64, f64) {
+        let mut stufe = VintageDigitalStufe::neu(SR, modus);
+        let n_fft = 16_384;
+        let b_fund = 341usize; // exakt kohärente Bin-Frequenz ≈ 999,02 Hz -> 0 Spektralleckage!
+        let f_koh = b_fund as f64 * SR / n_fft as f64;
+        let warm = 8192;
+        let mut aus = Vec::with_capacity(n_fft);
+        for i in 0..(warm + n_fft) {
+            let x = 0.25 * (TAU * f_koh * i as f64 / SR).sin();
+            let (yl, _) = stufe.schritt(x, x);
+            if i >= warm {
+                aus.push(yl);
+            }
+        }
+        let mut buf: Vec<Complex<f64>> = aus.iter().map(|&v| Complex::new(v, 0.0)).collect();
+        FftPlanner::new().plan_fft_forward(n_fft).process(&mut buf);
+        let mut e_fund = 0.0;
+        let mut e_rest = 0.0;
+        for (b, c) in buf[..n_fft / 2].iter().enumerate().skip(4) {
+            let p = c.norm_sqr();
+            if b.abs_diff(b_fund) <= 2 {
+                e_fund += p;
+            } else {
+                e_rest += p;
+            }
+        }
+        // Gegenprobe Stille: nach Rücksetzen muss 0,5 s Stille exakt 0,0 liefern
+        stufe.zuruecksetzen();
+        let mut stille_max = 0.0f64;
+        for _ in 0..(SR as usize / 2) {
+            let (sl, sr_v) = stufe.schritt(0.0, 0.0);
+            stille_max = stille_max.max(sl.abs()).max(sr_v.abs());
+        }
+        (10.0 * (e_rest / e_fund.max(1e-30)).max(1e-18).log10(), stille_max)
+    };
+    let (k70, s70) = thd_n_db(VintageDigitalModus::Era1970s);
+    let (k80, s80) = thd_n_db(VintageDigitalModus::Era1980s);
+    let (k_j, s_j) = thd_n_db(VintageDigitalModus::Klar);
+    println!("Ären-Körnigkeit (THD+N @ 1 kHz kohärent): 70s={k70:.1} dB | 80s={k80:.1} dB | Jetzt={k_j:.1} dB (Stille-Peak={s70}/{s80}/{s_j})");
+    assert_eq!(s70, 0.0, "1970s darf bei Stille kein Rauschen erzeugen");
+    assert_eq!(s80, 0.0, "1980s darf bei Stille kein Rauschen erzeugen");
+    assert_eq!(s_j, 0.0, "Jetzt darf bei Stille kein Rauschen erzeugen");
+    assert!(
+        k70 > k80 + 5.0 && k80 > k_j + 40.0 && k70 > -36.0 && k_j < -100.0,
+        "Körnigkeit-Staffelung 70s > 80s > Jetzt zu schwach: 70s={k70:.1} dB, 80s={k80:.1} dB, Jetzt={k_j:.1} dB"
+    );
+
+    // 3. Modulations-Dynamik: Seitenband-Streuung um kohärente 1 kHz auf Dauerton (`daempfung_hz = 5800 Hz`, `mod_tiefe = 0.28`)
+    let mod_seitenband_anteil = |aera: ReverbAera| -> f64 {
+        let e = ReverbEinstellung {
+            modus: ReverbModus::Plattenhall,
+            aera,
+            nur_wet: true,
+            predelay_ms: 0.0,
+            decay_s: 1.85,
+            daempfung_hz: 5800.0,
+            mod_tiefe: 0.28,
+            mod_rate_hz: 0.55,
+            hp_hz: 80.0,
+            lp_hz: 16_000.0,
+            frueh_pegel: 0.0,
+            spaet_pegel: 1.0,
+            ..Default::default()
+        };
+        let n_fft = 32_768;
+        let b_fund = 683usize; // exakt kohärente Bin-Frequenz ≈ 1000,49 Hz
+        let f_koh = b_fund as f64 * SR / n_fft as f64;
+        let warm = 24_000;
+        let total = warm + n_fft;
+        let mut l: Vec<f32> = (0..total).map(|i| (0.25 * (TAU * f_koh * i as f64 / SR).sin()) as f32).collect();
+        let mut r = l.clone();
+        let g = EigenGeraet::Reverb(Box::new(e));
+        let mut inst = Instanz::neu(Geteilt::neu(&g), SR, 512);
+        let mut off = 0;
+        while off < total {
+            let end = (off + 512).min(total);
+            inst.prozess(&mut l[off..end], &mut r[off..end], None);
+            off = end;
+        }
+        let mut buf: Vec<Complex<f64>> = (0..n_fft).map(|i| Complex::new(l[warm + i] as f64, 0.0)).collect();
+        FftPlanner::new().plan_fft_forward(n_fft).process(&mut buf);
+        // Träger ±1 Bin (±1,46 Hz) vs. FM-/Chorus-Seitenbänder ±2..±40 Bins (≈ ±3..±58 Hz)
+        let mut e_traeger = 0.0;
+        let mut e_seite = 0.0;
+        for b in (b_fund.saturating_sub(40))..=(b_fund + 40) {
+            let p = buf[b].norm_sqr();
+            if b.abs_diff(b_fund) <= 1 {
+                e_traeger += p;
+            } else {
+                e_seite += p;
+            }
+        }
+        e_seite / (e_traeger + e_seite).max(1e-30)
+    };
+    let m70 = mod_seitenband_anteil(ReverbAera::Era1970s);
+    let m_j = mod_seitenband_anteil(ReverbAera::Jetzt);
+    let m80 = mod_seitenband_anteil(ReverbAera::Era1980s);
+    println!("Ären-Modulation (FM/Chorus-Seitenband-Anteil): 70s={:.2}% | Jetzt={:.2}% | 80s={:.2}%", m70 * 100.0, m_j * 100.0, m80 * 100.0);
+    assert!(
+        m80 > m_j * 2.2 && m70 > m_j * 1.45 && m80 > m70 * 1.35,
+        "Ären-Modulation nicht klar gestaffelt (80s > 70s > Jetzt): 70s={:.3}, Jetzt={:.3}, 80s={:.3}",
+        m70, m_j, m80
+    );
+}
+
+/// Prüft die Dragonfly-Parameter `Early Level`, `Early Send` und `Late Level` über alle Modi:
+/// 1. Reines Early-Signal (`Early = 100 %`, `Late = 0 %`): kräftige Frühreflexionen, danach Stille.
+/// 2. Reines Late-Signal (`Early = 0 %`, `Late = 100 %`): volle Hallfahne ohne direkte ER-Spitzen.
+/// 3. `Early Send` (`0 %` vs. `100 %` bei `Early = 0 %`, `Late = 100 %`): klar messbarer Einfluss auf
+///    Einschwing- und Wellenform-Charakter des Late-Hall-Tanks bei stabiler Lautheit.
+#[test]
+fn dragonfly_early_level_early_send_und_late_level() {
+    let rms_fenster = |x: &[f64], a_ms: f64, b_ms: f64| -> f64 {
+        let a = (a_ms * 0.001 * SR) as usize;
+        let b = ((b_ms * 0.001 * SR) as usize).min(x.len());
+        (x[a..b].iter().map(|v| v * v).sum::<f64>() / (b - a).max(1) as f64).sqrt()
+    };
+
+    // 1. Reines Early-Signal (`Late = 0 %`) funktioniert in ALLEN 5 Modi identisch sauber!
+    for modus in ReverbModus::ALLE {
+        let rein_er = ReverbEinstellung {
+            modus,
+            aera: ReverbAera::Jetzt,
+            nur_wet: true,
+            predelay_ms: 0.0,
+            decay_s: 3.0,
+            groesse: 1.0,
+            daempfung_hz: 12_000.0,
+            hp_hz: 20.0,
+            lp_hz: 20_000.0,
+            frueh_pegel: 1.0,
+            frueh_send: 0.0,
+            spaet_pegel: 0.0,
+            ..Default::default()
+        };
+        let (ir_l, ir_r) = impulsantwort(&rein_er, 0.45, SR);
+        let er_rms = rms_fenster(&ir_l, 2.0, 75.0);
+        let er_rms_r = rms_fenster(&ir_r, 2.0, 75.0);
+        let spaet_rms = rms_fenster(&ir_l, 120.0, 420.0);
+        assert!(er_rms > 0.011 && er_rms_r > 0.011, "{modus:?}: Reines Early-Signal zu leise (L={er_rms:.4}, R={er_rms_r:.4})");
+        assert!(
+            spaet_rms < er_rms * 0.005,
+            "{modus:?}: Bei Late=0 darf keine Hallfahne nachklingen (früh={er_rms:.4}, spät={spaet_rms:.6})"
+        );
+    }
+
+    // 2. Reines Late-Signal (`Early = 0 %`, `Late = 100 %`) vs. volles ER+Late im Konzertsaal & Platte
+    for modus in [ReverbModus::Konzertsaal, ReverbModus::Plattenhall, ReverbModus::Raum] {
+        let rein_late = ReverbEinstellung {
+            modus,
+            aera: ReverbAera::Jetzt,
+            nur_wet: true,
+            predelay_ms: 0.0,
+            decay_s: 2.2,
+            groesse: 1.0,
+            daempfung_hz: 10_000.0,
+            hp_hz: 20.0,
+            lp_hz: 20_000.0,
+            frueh_pegel: 0.0,
+            frueh_send: 0.0,
+            spaet_pegel: 1.0,
+            ..Default::default()
+        };
+        let (ir_late, _) = impulsantwort(&rein_late, 0.65, SR);
+        let tail_rms = rms_fenster(&ir_late, 120.0, 500.0);
+        assert!(tail_rms > 0.001, "{modus:?}: Reines Late-Signal hat zu schwache Fahne ({tail_rms:.5})");
+
+        // 3. `Early Send = 0 %` vs. `100 %` bei `Early Level = 0 %`, `Late Level = 100 %`:
+        //    Verändert den Late-Tank deutlich (Wellenform-Abstand > 0,35) bei stabiler Energie (±4 dB)
+        let mut mit_send = rein_late.clone();
+        mit_send.frueh_send = 1.0;
+        let (ir_send, _) = impulsantwort(&mit_send, 0.65, SR);
+        let tail_send_rms = rms_fenster(&ir_send, 120.0, 500.0);
+        let a = (0.040 * SR) as usize;
+        let b = (0.500 * SR) as usize;
+        let mut diff_e = 0.0;
+        let mut ref_e = 0.0;
+        for i in a..b {
+            let d = ir_send[i] - ir_late[i];
+            diff_e += d * d;
+            ref_e += ir_late[i] * ir_late[i];
+        }
+        let rel_diff = (diff_e / ref_e.max(1e-20)).sqrt();
+        let pegel_diff_db = 20.0 * (tail_send_rms / tail_rms.max(1e-20)).log10();
+        println!("Early Send {modus:?}: Late-RMS(0%)={tail_rms:.4}, Late-RMS(100%)={tail_send_rms:.4} ({pegel_diff_db:+.1} dB), rel. Wellenform-Δ={rel_diff:.2}");
+        assert!(rel_diff > 0.35, "{modus:?}: Early Send beeinflusst den Late-Tank zu wenig (Δ={rel_diff:.2})");
+        assert!(pegel_diff_db.abs() < 4.5, "{modus:?}: Early Send kippt Lautheit zu stark ({pegel_diff_db:+.1} dB)");
+    }
+}

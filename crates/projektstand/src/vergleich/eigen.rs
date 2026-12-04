@@ -239,10 +239,16 @@ mod tests {
         neu_r.setzen(rp::AERA, ReverbAera::Era1970s as u8 as f64);
         neu_r.setzen(rp::DECAY, 4500.0);
         neu_r.setzen(rp::NUR_WET, 1.0);
+        neu_r.setzen(rp::FRUEH_PEGEL, 0.85);
+        neu_r.setzen(rp::FRUEH_SEND, 0.60);
+        neu_r.setzen(rp::SPAET_PEGEL, 0.0);
         let tr = vergleiche(&alt_r, &neu_r);
         assert!(tr.geaendert.iter().any(|z| z.contains("Plattenhall")), "{:?}", tr.geaendert);
         assert!(tr.geaendert.iter().any(|z| z.contains("1970s")), "{:?}", tr.geaendert);
         assert!(tr.geaendert.iter().any(|z| z.contains("Nur Wet")), "{:?}", tr.geaendert);
+        assert!(tr.geaendert.iter().any(|z| z.contains("Early Level") && z.contains("85")), "{:?}", tr.geaendert);
+        assert!(tr.geaendert.iter().any(|z| z.contains("Early Send") && z.contains("60")), "{:?}", tr.geaendert);
+        assert!(tr.geaendert.iter().any(|z| z.contains("Late Level") && z.contains("0 %")), "{:?}", tr.geaendert);
         assert_eq!(vergleiche(&alt_r, &alt_r), Texte::default());
 
         let alt_d = EigenArt::Delay.standard();

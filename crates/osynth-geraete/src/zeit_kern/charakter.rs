@@ -149,22 +149,33 @@ pub enum VintageDigitalModus {
     /// Glasklar, volle Bandbreite, null Färbung (64-Bit „Jetzt“).
     #[default]
     Klar,
-    /// 1970s (frühe Digitalgeräte): ~8,5 kHz Bandbegrenzung, warme weiche 12-Bit-Körnigkeit.
+    /// 1970s (Lexicon 224 / EMT 250 Geist): interne ~13,4-kHz-Sample-Hold-Reduktion (~6,2 kHz
+    /// Bandbreite), fühlbare 12-Bit-Körnigkeit, warmer Tiefmitten-Körper (+2,4 dB @ 360 Hz) und
+    /// satte analoge Wandler-Wärme – bei Stille absolut rauschfrei.
     Era1970s,
-    /// 1980s (klassische Studio-Digitalprozessoren): ~14,5 kHz Bandbreite, seidige 16-Bit-Kante.
+    /// 1980s (Lexicon 480L / 80s-Studiohall): klarer Präsenz-/Air-Glanz (+3,0 dB um 3–8 kHz,
+    /// seidiger Roll-Off bei ~13,6 kHz) und dezente 14-Bit-Griffigkeit.
     Era1980s,
     /// Vintage Lo-Fi (H-Delay-Geist): ~4,6 kHz Bandbegrenzung, Hochpass ~120 Hz, fühlbare Körnigkeit.
     LoFi,
 }
 
-/// Vintage-Digital-Klangstufe (Stereo): Bandbegrenzung + weiche, signalabhängige
-/// Quantisierungskörnigkeit ohne hartes digitales Clipping und ohne Störrauschen bei Stille.
+/// Vintage-Digital-Klangstufe (Stereo): abtastrateninvariante Sample-Hold-Bandbreitenreduktion,
+/// Ära-Voicing-Glocke, weiche Sättigung und pegelabhängige Quantisierungskörnigkeit ohne
+/// Störrauschen bei Stille.
 #[derive(Clone, Debug)]
 pub struct VintageDigitalStufe {
     modus: VintageDigitalModus,
+    lp_vor: [TptSvf; 2],
     lp: [TptSvf; 2],
+    ton: [TptSvf; 2],
+    ton_gain: f64,
     hp: [EinpolHochpass; 2],
     dc: [DcBlocker; 2],
+    sh_rate: f64,
+    sh_misch: f64,
+    sh_phase: f64,
+    sh_halt: [f64; 2],
     abtastrate: f64,
 }
 
@@ -173,9 +184,16 @@ impl VintageDigitalStufe {
         let sr = abtastrate.max(1000.0);
         let mut s = VintageDigitalStufe {
             modus: VintageDigitalModus::Klar,
+            lp_vor: [TptSvf::neu(18_000.0, 0.707, sr), TptSvf::neu(18_000.0, 0.707, sr)],
             lp: [TptSvf::neu(18_000.0, 0.707, sr), TptSvf::neu(18_000.0, 0.707, sr)],
+            ton: [TptSvf::neu(1000.0, 0.8, sr), TptSvf::neu(1000.0, 0.8, sr)],
+            ton_gain: 1.0,
             hp: [EinpolHochpass::neu(20.0, sr), EinpolHochpass::neu(20.0, sr)],
             dc: [DcBlocker::neu(sr), DcBlocker::neu(sr)],
+            sh_rate: 0.0,
+            sh_misch: 0.0,
+            sh_phase: 0.0,
+            sh_halt: [0.0; 2],
             abtastrate: sr,
         };
         s.modus_setzen(modus);
@@ -189,21 +207,41 @@ impl VintageDigitalStufe {
         self.modus = modus;
         let sr = self.abtastrate;
         match modus {
-            VintageDigitalModus::Klar => {}
+            VintageDigitalModus::Klar => {
+                self.ton_gain = 1.0;
+                self.sh_rate = 0.0;
+                self.sh_misch = 0.0;
+            }
             VintageDigitalModus::Era1970s => {
+                // +2,4 dB warmer Tiefmitten-Körper um 360 Hz (220–600 Hz), ~13,4 kHz S&H + 6,1 kHz AA-Roll-Off
+                self.ton_gain = 10.0f64.powf(2.4 / 20.0);
+                self.sh_rate = 13_400.0;
+                self.sh_misch = 0.65;
                 for ch in 0..2 {
-                    self.lp[ch].setzen(8_500.0, 0.72, sr);
+                    self.lp_vor[ch].setzen(6_400.0, 0.71, sr);
+                    self.lp[ch].setzen(6_100.0, 0.78, sr);
+                    self.ton[ch].setzen(360.0, 0.80, sr);
                     self.hp[ch].setzen(38.0, sr);
                 }
             }
             VintageDigitalModus::Era1980s => {
+                // +3,0 dB seidiger 80er-Präsenz-/Air-Glanz um 4,8 kHz (2,5–9 kHz), Roll-Off ~13,6 kHz
+                self.ton_gain = 10.0f64.powf(3.0 / 20.0);
+                self.sh_rate = 0.0;
+                self.sh_misch = 0.0;
                 for ch in 0..2 {
-                    self.lp[ch].setzen(14_800.0, 0.707, sr);
-                    self.hp[ch].setzen(22.0, sr);
+                    self.lp_vor[ch].setzen(16_000.0, 0.707, sr);
+                    self.lp[ch].setzen(13_600.0, 0.71, sr);
+                    self.ton[ch].setzen(4_800.0, 0.70, sr);
+                    self.hp[ch].setzen(48.0, sr);
                 }
             }
             VintageDigitalModus::LoFi => {
+                self.ton_gain = 1.0;
+                self.sh_rate = 0.0;
+                self.sh_misch = 0.0;
                 for ch in 0..2 {
+                    self.lp_vor[ch].setzen(16_000.0, 0.707, sr);
                     self.lp[ch].setzen(4_600.0, 0.85, sr);
                     self.hp[ch].setzen(125.0, sr);
                 }
@@ -211,16 +249,22 @@ impl VintageDigitalStufe {
         }
     }
 
-    /// Weiche Quantisierungskörnigkeit: mischt eine sanft geglättete Treppenfunktion bei, die bei
-    /// sehr kleinen Pegeln (`|x| < 1e-4`) auf 0 ausblendet (kein Brummen/Zippen bei Stille!).
+    /// Weiche Quantisierungskörnigkeit (companding-angelehnte Vintage-DAC-Kennlinie): deutlich
+    /// spürbare 12-/14-Bit-Textur im Nutzpegel, blendet unterhalb von `1e-4` (−80 dBFS) sauber
+    /// auf exakt 0 aus (null Leerlauf-Rauschen, null Ausklang-Zipper!).
     #[inline]
     fn weiche_koernung(x: f64, stufen: f64, misch: f64) -> f64 {
         let ax = x.abs();
-        if ax < 1.0e-5 || misch <= 0.0 {
+        if ax < 1.0e-4 || misch <= 0.0 {
             return x;
         }
-        let blende = ((ax - 1.0e-5) / 2.0e-4).clamp(0.0, 1.0);
-        let q = (x * stufen).round() / stufen;
+        let blende = ((ax - 1.0e-4) / 1.2e-3).clamp(0.0, 1.0);
+        // Sanfte Kompression vor der Stufenrundung sorgt dafür, dass die Körnigkeit über den gesamten
+        // musikalischen Arbeitsbereich (−36 bis −3 dBFS) gleichmäßig greifbar bleibt
+        let mu = 12.0;
+        let k = (1.0 + mu * ax).ln() / (1.0 + mu).ln();
+        let kq = (k * stufen).round() / stufen;
+        let q = (((1.0 + mu).powf(kq) - 1.0) / mu).copysign(x);
         x + (q - x) * (misch * blende)
     }
 
@@ -229,27 +273,50 @@ impl VintageDigitalStufe {
         if self.modus == VintageDigitalModus::Klar {
             return (bereinigen(l), bereinigen(r));
         }
-        let (stufen, misch, drive) = match self.modus {
+        let (stufen, misch, drive, asym) = match self.modus {
             VintageDigitalModus::Klar => return (bereinigen(l), bereinigen(r)),
-            VintageDigitalModus::Era1970s => (1536.0, 0.22, 0.55),
-            VintageDigitalModus::Era1980s => (8192.0, 0.12, 0.25),
-            VintageDigitalModus::LoFi => (384.0, 0.36, 0.95),
+            VintageDigitalModus::Era1970s => (96.0, 0.65, 1.15, 0.06),
+            VintageDigitalModus::Era1980s => (240.0, 0.45, 0.55, 0.03),
+            VintageDigitalModus::LoFi => (192.0, 0.42, 0.95, 0.04),
         };
+        let sh_aktiv = self.sh_rate > 0.0 && self.sh_misch > 0.0;
+        let mut sh_takt = false;
+        if sh_aktiv {
+            self.sh_phase += self.sh_rate / self.abtastrate;
+            if self.sh_phase >= 1.0 {
+                self.sh_phase -= self.sh_phase.floor();
+                sh_takt = true;
+            }
+        }
         let mut out = [0.0; 2];
         for (ch, x) in [l, r].into_iter().enumerate() {
             let x = bereinigen(x);
-            let h = self.hp[ch].schritt(x);
-            let s = asymmetrisch_tanh(h, drive, 0.04);
-            let q = Self::weiche_koernung(s, stufen, misch);
-            let f = self.lp[ch].tiefpass(q);
+            let mut y = self.hp[ch].schritt(x);
+            if sh_aktiv {
+                let pre = self.lp_vor[ch].tiefpass(y);
+                if sh_takt {
+                    self.sh_halt[ch] = pre;
+                }
+                y = pre + (self.sh_halt[ch] - pre) * self.sh_misch;
+            }
+            y = asymmetrisch_tanh(y, drive, asym);
+            y = Self::weiche_koernung(y, stufen, misch);
+            if (self.ton_gain - 1.0).abs() > 1e-4 {
+                y = self.ton[ch].glocke(y, self.ton_gain);
+            }
+            let f = self.lp[ch].tiefpass(y);
             out[ch] = self.dc[ch].schritt(f);
         }
         (out[0], out[1])
     }
 
     pub fn zuruecksetzen(&mut self) {
+        self.sh_phase = 0.0;
+        self.sh_halt = [0.0; 2];
         for i in 0..2 {
+            self.lp_vor[i].zuruecksetzen();
             self.lp[i].zuruecksetzen();
+            self.ton[i].zuruecksetzen();
             self.hp[i].zuruecksetzen();
             self.dc[i].zuruecksetzen();
         }
