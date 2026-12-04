@@ -37,17 +37,23 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 // OSY-110: Dreiband-Kompressor auf- und abwärts
 pub mod aufab;
 pub mod bausteine;
+// OSY-139: OSYNTH Chorus (Klassisch, 3-Phasen-Ensemble, Dimension, Juno-BBD)
+pub mod chorus;
 // OSY-108: Clipper
 pub mod clipper;
 // OSY-125: OSYNTH Echo (Flaggschiff-Delay)
 pub mod delay;
 pub mod eq;
+// OSY-139: OSYNTH Flanger (Klassisch, Through-Zero mit PDC, Tape, Jet-BBD)
+pub mod flanger;
 pub mod kompressor;
 // OSY-112: L-Faux (Kurvenformer, Trance-Gate, Filter & Pan)
 pub mod lfo;
 pub mod limiter;
 pub mod messung;
 pub mod multiband;
+// OSY-139: OSYNTH Phaser (2/4/6/8/12 Stufen & Endlos-Barberpole)
+pub mod phaser;
 // OSY-124: OSYNTH Raumhall (Flaggschiff-Reverb)
 pub mod reverb;
 pub mod sampler;
@@ -208,6 +214,12 @@ pub struct Anzeige {
     pub reverb: reverb::ReverbAnzeige,
     /// Echo: Wet-Pegelspitzen, effektive Zeiten, Ducking und Aktivität (OSY-125)
     pub delay: delay::DelayAnzeige,
+    /// Chorus: Wet-Pegelspitzen, Stimmen-LFOs und Stereo-Korrelation (OSY-139)
+    pub chorus: chorus::ChorusAnzeige,
+    /// Flanger: Wet-Pegelspitzen, Kamm-/Through-Zero-Position und LFO (OSY-139)
+    pub flanger: flanger::FlangerAnzeige,
+    /// Phaser: Wet-Pegelspitzen, Kerben-Mittenfrequenz und LFO/Barberpole-Phase (OSY-139)
+    pub phaser: phaser::PhaserAnzeige,
     abgriffe: [Abgriff; 3],
 }
 
@@ -239,6 +251,9 @@ impl Anzeige {
             lfo: lfo::LfoAnzeige::neu(),
             reverb: reverb::ReverbAnzeige::neu(),
             delay: delay::DelayAnzeige::neu(),
+            chorus: chorus::ChorusAnzeige::neu(),
+            flanger: flanger::FlangerAnzeige::neu(),
+            phaser: phaser::PhaserAnzeige::neu(),
             abgriffe: [Abgriff::neu(), Abgriff::neu(), Abgriff::neu()],
         }
     }
@@ -380,6 +395,9 @@ pub fn geraet_bauen(art: EigenArt, abtastrate: f64, max_block: usize) -> Box<dyn
         EigenArt::LfoTool => Box::new(lfo::LfoTool::neu(abtastrate, None)),
         EigenArt::Reverb => Box::new(reverb::Reverb::neu(abtastrate, max_block)),
         EigenArt::Delay => Box::new(delay::Delay::neu(abtastrate, max_block)),
+        EigenArt::Chorus => Box::new(chorus::Chorus::neu(abtastrate, max_block)),
+        EigenArt::Flanger => Box::new(flanger::Flanger::neu(abtastrate, max_block)),
+        EigenArt::Phaser => Box::new(phaser::Phaser::neu(abtastrate, max_block)),
     }
 }
 
@@ -395,6 +413,8 @@ pub fn latenz(g: &EigenGeraet, abtastrate: f64) -> usize {
         // Clipper: nur mit Überabtastung; Transient-Shaper: feste Vorausschau
         EigenGeraet::Clipper(e) => clipper::latenz_samples(e, abtastrate),
         EigenGeraet::Transient(_) => transient::latenz_samples(abtastrate),
+        // Flanger: Through-Zero-Referenzdelay (5 ms) für PDC-Latenzausgleich (OSY-139)
+        EigenGeraet::Flanger(e) => flanger::latenz_samples(e, abtastrate),
         _ => 0,
     }
 }

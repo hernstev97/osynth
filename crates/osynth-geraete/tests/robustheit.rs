@@ -254,3 +254,51 @@ fn reverb_und_delay_ueberleben_nan_und_inf_auf_eingang_und_sidechain() {
         assert!(letzter.iter().any(|x| x.abs() > 0.05), "{name}: nach NaN dauerhaft stumm");
     }
 }
+
+/// OSY-139: Chorus, Flanger und Phaser heilen sich nach NaN und Inf auf einem oder beiden Kanälen.
+#[test]
+fn chorus_flanger_phaser_ueberleben_nan_und_inf() {
+    let mut geraete: Vec<(String, EigenGeraet)> = Vec::new();
+    for m in ChorusModus::ALLE {
+        for c in ChorusCharakter::ALLE {
+            geraete.push((
+                format!("Chorus {m:?}/{c:?}"),
+                EigenGeraet::Chorus(Box::new(ChorusEinstellung { modus: m, charakter: c, feedback: 0.65, mix: 0.6, ..Default::default() })),
+            ));
+        }
+    }
+    for m in FlangerModus::ALLE {
+        geraete.push((
+            format!("Flanger {m:?}"),
+            EigenGeraet::Flanger(Box::new(FlangerEinstellung { modus: m, feedback: 0.88, mix: 0.5, ..Default::default() })),
+        ));
+    }
+    for m in PhaserModus::ALLE {
+        for c in PhaserCharakter::ALLE {
+            geraete.push((
+                format!("Phaser {m:?}/{c:?}"),
+                EigenGeraet::Phaser(Box::new(PhaserEinstellung { modus: m, charakter: c, feedback: 0.85, mix: 0.55, ..Default::default() })),
+            ));
+        }
+    }
+    let ton = |n: usize| -> Vec<f32> {
+        (0..n).map(|i| (std::f64::consts::TAU * 440.0 * i as f64 / SR).sin() as f32 * 0.3).collect()
+    };
+    for (name, g) in geraete {
+        let mut inst = Instanz::neu(Geteilt::neu(&g), SR, 256);
+        let (mut l, mut r) = (ton(256), ton(256));
+        l[13] = f32::NAN;
+        r[77] = f32::NEG_INFINITY;
+        inst.prozess(&mut l, &mut r, None);
+        assert!(l.iter().chain(&r).all(|x| x.is_finite()), "{name}: NaN/Inf durchgelassen");
+
+        let mut letzter = Vec::new();
+        for _ in 0..24 {
+            let (mut l2, mut r2) = (ton(256), ton(256));
+            inst.prozess(&mut l2, &mut r2, None);
+            assert!(l2.iter().chain(&r2).all(|x| x.is_finite() && x.abs() < 4.0), "{name}: nach NaN vergiftet");
+            letzter = l2;
+        }
+        assert!(letzter.iter().any(|x| x.abs() > 0.03), "{name}: nach NaN dauerhaft stumm");
+    }
+}

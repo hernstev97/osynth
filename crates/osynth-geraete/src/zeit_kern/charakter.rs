@@ -387,3 +387,102 @@ impl FeedbackLimiter {
         self.rms = 0.0;
     }
 }
+
+/// Analoge JFET-Charakterstufe (Stereo, MXR Phase 90 / JFET-Verstärker-Geist):
+///
+/// Griffige asymmetrische JFET-Sättigung (2. + 3. Harmonische), dezenter Mitten-Präsenz-Schub
+/// (~1,5 kHz, +2,2 dB) und straffes Bass-Aufräumen (~45 Hz). Bei Stille exakt `0,0` (null
+/// Eigenrauschen).
+#[derive(Clone, Debug)]
+pub struct FetStufe {
+    praesenz: [TptSvf; 2],
+    hp: [EinpolHochpass; 2],
+    lp: [EinpolTiefpass; 2],
+    dc: [DcBlocker; 2],
+    praesenz_gain: f64,
+}
+
+impl FetStufe {
+    pub fn neu(abtastrate: f64) -> Self {
+        let sr = abtastrate.max(1000.0);
+        FetStufe {
+            praesenz: [TptSvf::neu(1550.0, 0.90, sr), TptSvf::neu(1550.0, 0.90, sr)],
+            hp: [EinpolHochpass::neu(42.0, sr), EinpolHochpass::neu(42.0, sr)],
+            lp: [EinpolTiefpass::neu(13_500.0, sr), EinpolTiefpass::neu(13_500.0, sr)],
+            dc: [DcBlocker::neu(sr), DcBlocker::neu(sr)],
+            praesenz_gain: 10.0f64.powf(2.2 / 20.0),
+        }
+    }
+
+    #[inline]
+    pub fn schritt(&mut self, l: f64, r: f64, staerke: f64) -> (f64, f64) {
+        let s = staerke.clamp(0.0, 1.0);
+        let antrieb = 0.85 + 1.45 * s;
+        let bias = 0.14 * s;
+        let g = 1.0 + (self.praesenz_gain - 1.0) * (0.55 + 0.45 * s);
+        let mut out = [0.0; 2];
+        for (ch, x) in [l, r].into_iter().enumerate() {
+            let x = self.hp[ch].schritt(bereinigen(x));
+            let sat = self.dc[ch].schritt(asymmetrisch_tanh(x, antrieb, bias));
+            let eq = self.praesenz[ch].glocke(sat, g);
+            out[ch] = self.lp[ch].schritt(eq);
+        }
+        (out[0], out[1])
+    }
+
+    pub fn zuruecksetzen(&mut self) {
+        for i in 0..2 {
+            self.praesenz[i].zuruecksetzen();
+            self.hp[i].zuruecksetzen();
+            self.lp[i].zuruecksetzen();
+            self.dc[i].zuruecksetzen();
+        }
+    }
+}
+
+/// Analoge Opto-Warm-Charakterstufe (Stereo, Univibe / Mutron Photozellen-Geist):
+///
+/// Sanfte Lampen-/LDR-Sättigung mit warmer 2. Harmonischer, samtiger Tiefmitten-Wärme
+/// (+2,6 dB @ 320 Hz) und seidigem analogem Höhen-Roll-Off (~5,4 kHz). Bei Stille exakt `0,0`.
+#[derive(Clone, Debug)]
+pub struct OptoStufe {
+    koerper: [TptSvf; 2],
+    lp: [TptSvf; 2],
+    dc: [DcBlocker; 2],
+    koerper_gain: f64,
+}
+
+impl OptoStufe {
+    pub fn neu(abtastrate: f64) -> Self {
+        let sr = abtastrate.max(1000.0);
+        OptoStufe {
+            koerper: [TptSvf::neu(320.0, 0.78, sr), TptSvf::neu(320.0, 0.78, sr)],
+            lp: [TptSvf::neu(5400.0, 0.72, sr), TptSvf::neu(5400.0, 0.72, sr)],
+            dc: [DcBlocker::neu(sr), DcBlocker::neu(sr)],
+            koerper_gain: 10.0f64.powf(2.6 / 20.0),
+        }
+    }
+
+    #[inline]
+    pub fn schritt(&mut self, l: f64, r: f64, staerke: f64) -> (f64, f64) {
+        let s = staerke.clamp(0.0, 1.0);
+        let antrieb = 0.75 + 1.25 * s;
+        let bias = 0.18 * s;
+        let g = 1.0 + (self.koerper_gain - 1.0) * (0.60 + 0.40 * s);
+        let mut out = [0.0; 2];
+        for (ch, x) in [l, r].into_iter().enumerate() {
+            let sat = self.dc[ch].schritt(asymmetrisch_tanh(bereinigen(x), antrieb, bias));
+            let warm = self.koerper[ch].glocke(sat, g);
+            out[ch] = self.lp[ch].tiefpass(warm);
+        }
+        (out[0], out[1])
+    }
+
+    pub fn zuruecksetzen(&mut self) {
+        for i in 0..2 {
+            self.koerper[i].zuruecksetzen();
+            self.lp[i].zuruecksetzen();
+            self.dc[i].zuruecksetzen();
+        }
+    }
+}

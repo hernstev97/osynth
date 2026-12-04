@@ -56,6 +56,20 @@ pub use crate::delay::{
     DELAY_KENNUNG, DELAY_NAME, DELAY_WERKS_GRUPPEN, DELAY_WERKS_PRESETS, DelayCharakter, DelayEinstellung, DelayNote, DelayStereoModus,
     DelayWerksPresetInfo, DelayZeitWechsel, delay_param, delay_werks_preset,
 };
+/// OSYNTH Modulations-FX (OSY-139): Chorus, Flanger & Phaser
+pub use crate::chorus::{
+    CHORUS_KENNUNG, CHORUS_NAME, CHORUS_WERKS_GRUPPEN, CHORUS_WERKS_PRESETS, ChorusCharakter, ChorusEinstellung,
+    ChorusModus, ChorusWerksPresetInfo, chorus_param, chorus_werks_preset,
+};
+pub use crate::flanger::{
+    FLANGER_KENNUNG, FLANGER_NAME, FLANGER_TZF_LATENZ_S, FLANGER_WERKS_GRUPPEN, FLANGER_WERKS_PRESETS,
+    FlangerEinstellung, FlangerModus, FlangerWerksPresetInfo, flanger_param, flanger_werks_preset,
+};
+pub use crate::modulation::ModNote;
+pub use crate::phaser::{
+    PHASER_KENNUNG, PHASER_NAME, PHASER_WERKS_GRUPPEN, PHASER_WERKS_PRESETS, PhaserCharakter, PhaserEinstellung,
+    PhaserModus, PhaserWerksPresetInfo, phaser_param, phaser_werks_preset,
+};
 /// `Plugin::hersteller` der eigenen Geräte
 pub const EIGEN_HERSTELLER: &str = "OSYNTH";
 
@@ -80,6 +94,12 @@ pub enum EigenGeraet {
     /// OSYNTH Echo (OSY-125)
     #[serde(alias = "echo")]
     Delay(Box<DelayEinstellung>),
+    /// OSYNTH Chorus (OSY-139)
+    Chorus(Box<ChorusEinstellung>),
+    /// OSYNTH Flanger (OSY-139)
+    Flanger(Box<FlangerEinstellung>),
+    /// OSYNTH Phaser (OSY-139)
+    Phaser(Box<PhaserEinstellung>),
 }
 
 /// Art eines eigenen Geräts ohne Einstellungen (für Tabellen und den Audio-Thread).
@@ -103,10 +123,16 @@ pub enum EigenArt {
     Reverb,
     /// Echo: Flaggschiff-Delay mit 5 Charakteren inkl. Tape, BBD, Lo-Fi & Freq-Shift (OSY-125)
     Delay,
+    /// Chorus: Klassisch, 3-Phasen-Ensemble, Dimension & Juno-BBD (OSY-139)
+    Chorus,
+    /// Flanger: Klassisch, Through-Zero (PDC), Tape & Jet-BBD (OSY-139)
+    Flanger,
+    /// Phaser: 2/4/6/8/12 Allpass-Stufen & Endlos-Barberpole (OSY-139)
+    Phaser,
 }
 
 impl EigenArt {
-    pub const ALLE: [EigenArt; 12] = [
+    pub const ALLE: [EigenArt; 15] = [
         EigenArt::KanalEq,
         EigenArt::Kompressor,
         EigenArt::Werkzeug,
@@ -119,6 +145,9 @@ impl EigenArt {
         EigenArt::LfoTool,
         EigenArt::Reverb,
         EigenArt::Delay,
+        EigenArt::Chorus,
+        EigenArt::Flanger,
+        EigenArt::Phaser,
     ];
 
     /// Ist dieses eigene Gerät ein Instrument (nimmt MIDI an, sitzt vorn auf einer MIDI-Spur)?
@@ -145,6 +174,9 @@ impl EigenArt {
             EigenArt::LfoTool => LFO_KENNUNG,
             EigenArt::Reverb => REVERB_KENNUNG,
             EigenArt::Delay => DELAY_KENNUNG,
+            EigenArt::Chorus => CHORUS_KENNUNG,
+            EigenArt::Flanger => FLANGER_KENNUNG,
+            EigenArt::Phaser => PHASER_KENNUNG,
         }
     }
 
@@ -170,6 +202,9 @@ impl EigenArt {
             EigenArt::LfoTool => LFO_NAME,
             EigenArt::Reverb => REVERB_NAME,
             EigenArt::Delay => DELAY_NAME,
+            EigenArt::Chorus => CHORUS_NAME,
+            EigenArt::Flanger => FLANGER_NAME,
+            EigenArt::Phaser => PHASER_NAME,
         }
     }
 
@@ -188,6 +223,9 @@ impl EigenArt {
             EigenArt::LfoTool => EigenGeraet::LfoTool(Box::new(LfoEinstellung::default())),
             EigenArt::Reverb => EigenGeraet::Reverb(Box::new(ReverbEinstellung::default())),
             EigenArt::Delay => EigenGeraet::Delay(Box::new(DelayEinstellung::default())),
+            EigenArt::Chorus => EigenGeraet::Chorus(Box::new(ChorusEinstellung::default())),
+            EigenArt::Flanger => EigenGeraet::Flanger(Box::new(FlangerEinstellung::default())),
+            EigenArt::Phaser => EigenGeraet::Phaser(Box::new(PhaserEinstellung::default())),
         }
     }
 
@@ -206,6 +244,9 @@ impl EigenArt {
             EigenArt::LfoTool => lfo_param::ANZAHL,
             EigenArt::Reverb => reverb_param::ANZAHL,
             EigenArt::Delay => delay_param::ANZAHL,
+            EigenArt::Chorus => chorus_param::ANZAHL,
+            EigenArt::Flanger => flanger_param::ANZAHL,
+            EigenArt::Phaser => phaser_param::ANZAHL,
         }
     }
 }
@@ -225,6 +266,9 @@ impl EigenGeraet {
             EigenGeraet::LfoTool(_) => EigenArt::LfoTool,
             EigenGeraet::Reverb(_) => EigenArt::Reverb,
             EigenGeraet::Delay(_) => EigenArt::Delay,
+            EigenGeraet::Chorus(_) => EigenArt::Chorus,
+            EigenGeraet::Flanger(_) => EigenArt::Flanger,
+            EigenGeraet::Phaser(_) => EigenArt::Phaser,
         }
     }
 
@@ -244,6 +288,9 @@ impl EigenGeraet {
             EigenGeraet::LfoTool(l) => l.wert(id),
             EigenGeraet::Reverb(r) => r.wert(id),
             EigenGeraet::Delay(d) => d.wert(id),
+            EigenGeraet::Chorus(c) => c.wert(id),
+            EigenGeraet::Flanger(f) => f.wert(id),
+            EigenGeraet::Phaser(p) => p.wert(id),
         }
     }
 
@@ -266,6 +313,9 @@ impl EigenGeraet {
             EigenGeraet::LfoTool(l) => l.setzen(id, w),
             EigenGeraet::Reverb(r) => r.setzen(id, w),
             EigenGeraet::Delay(d) => d.setzen(id, w),
+            EigenGeraet::Chorus(c) => c.setzen(id, w),
+            EigenGeraet::Flanger(f) => f.setzen(id, w),
+            EigenGeraet::Phaser(p) => p.setzen(id, w),
         }
         true
     }
@@ -308,7 +358,10 @@ impl EigenGeraet {
                 | EigenGeraet::AufAb(_)
                 | EigenGeraet::LfoTool(_)
                 | EigenGeraet::Reverb(_)
-                | EigenGeraet::Delay(_) => true,
+                | EigenGeraet::Delay(_)
+                | EigenGeraet::Chorus(_)
+                | EigenGeraet::Flanger(_)
+                | EigenGeraet::Phaser(_) => true,
             })
             .filter_map(|id| Some(ParamBeschreibung { id, name: param_name(art, id)?, bereich: param_bereich(art, id)? }))
             .collect()
@@ -340,6 +393,8 @@ pub enum ParamEinheit {
     Hz,
     Ms,
     Prozent,
+    /// Winkel in Grad („90°“)
+    Grad,
     /// „4:1“
     Verhaeltnis,
     /// dB je Oktave
@@ -470,6 +525,7 @@ impl ParamBereich {
                 }
             }
             ParamEinheit::Prozent => format!("{} %", zahl(w * 100.0, 0)),
+            ParamEinheit::Grad => format!("{}°", zahl(w, 0)),
             ParamEinheit::Verhaeltnis => format!("{}:1", zahl(w, if w < 10.0 { 1 } else { 0 })),
             // stufenlose Flanken (Multiband) mit einer Nachkommastelle, glatte Werte ohne
             ParamEinheit::DbProOktave => format!("{} dB/Okt", zahl(w, if (w - w.round()).abs() < 0.05 { 0 } else { 1 })),
@@ -502,6 +558,9 @@ pub fn param_bereich(art: EigenArt, id: u32) -> Option<ParamBereich> {
         EigenArt::LfoTool => lfo_param::bereich(id),
         EigenArt::Reverb => reverb_param::bereich(id),
         EigenArt::Delay => delay_param::bereich(id),
+        EigenArt::Chorus => chorus_param::bereich(id),
+        EigenArt::Flanger => flanger_param::bereich(id),
+        EigenArt::Phaser => phaser_param::bereich(id),
     }
 }
 
@@ -515,6 +574,8 @@ pub fn param_automatisierbar(art: EigenArt, id: u32) -> bool {
         EigenArt::Multiband => !matches!(id, multiband_param::MODUS | multiband_param::UEBERABTASTUNG | multiband_param::LOOKAHEAD_AN),
         // die Überabtastung des Clippers bestimmt seine Latenz
         EigenArt::Clipper => id != clip_param::UEBERABTASTUNG,
+        // Through-Zero-Modus des Flangers ändert die PDC-Latenz (0 vs. 5 ms)
+        EigenArt::Flanger => id != flanger_param::MODUS,
         _ => true,
     }
 }
@@ -534,6 +595,9 @@ pub fn param_name(art: EigenArt, id: u32) -> Option<String> {
         EigenArt::LfoTool => lfo_param::name(id).map(str::to_string),
         EigenArt::Reverb => reverb_param::name(id).map(str::to_string),
         EigenArt::Delay => delay_param::name(id).map(str::to_string),
+        EigenArt::Chorus => chorus_param::name(id).map(str::to_string),
+        EigenArt::Flanger => flanger_param::name(id).map(str::to_string),
+        EigenArt::Phaser => phaser_param::name(id).map(str::to_string),
     }
 }
 

@@ -830,6 +830,24 @@ pub mod lfo;
 pub mod reverb;
 // OSY-125: OSYNTH Echo (Flaggschiff-Delay)
 pub mod delay;
+// OSY-139: Modulations-FX (Chorus, Flanger & Phaser)
+pub mod modulation;
+pub mod chorus;
+pub mod flanger;
+pub mod phaser;
+pub use modulation::ModNote;
+pub use chorus::{
+    CHORUS_KENNUNG, CHORUS_NAME, CHORUS_WERKS_GRUPPEN, CHORUS_WERKS_PRESETS, ChorusCharakter, ChorusEinstellung,
+    ChorusModus, ChorusWerksPresetInfo, chorus_param, chorus_werks_preset,
+};
+pub use flanger::{
+    FLANGER_KENNUNG, FLANGER_NAME, FLANGER_TZF_LATENZ_S, FLANGER_WERKS_GRUPPEN, FLANGER_WERKS_PRESETS,
+    FlangerEinstellung, FlangerModus, FlangerWerksPresetInfo, flanger_param, flanger_werks_preset,
+};
+pub use phaser::{
+    PHASER_KENNUNG, PHASER_NAME, PHASER_WERKS_GRUPPEN, PHASER_WERKS_PRESETS, PhaserCharakter, PhaserEinstellung,
+    PhaserModus, PhaserWerksPresetInfo, phaser_param, phaser_werks_preset,
+};
 pub use klein::{
     AUFAB_BAENDER, AUFAB_BAND_NAMEN, AUFAB_KENNUNG, AUFAB_NAME, AUFAB_TRENNUNG_HZ, AufAbBand, AufAbEinstellung, CLIPPER_KENNUNG, ClipEinstellung, ClipUeberabtastung, TRANSIENT_ATTACK_MAX_DB,
     TRANSIENT_KENNUNG, TRANSIENT_SUSTAIN_MAX_DB, TransientEinstellung, aufab_param, clip_kennlinie, clip_param, transient_param,

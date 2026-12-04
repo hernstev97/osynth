@@ -5,7 +5,10 @@
 use assert_no_alloc::assert_no_alloc;
 use osynth_geraete::zeit_kern::*;
 use osynth_geraete::{Geteilt, Instanz};
+use osynth_modell::chorus::{CHORUS_WERKS_PRESETS, ChorusCharakter, ChorusEinstellung, ChorusModus, chorus_werks_preset};
 use osynth_modell::delay::{DELAY_WERKS_PRESETS, DelayCharakter, DelayEinstellung, delay_werks_preset};
+use osynth_modell::flanger::{FLANGER_WERKS_PRESETS, FlangerEinstellung, FlangerModus, flanger_werks_preset};
+use osynth_modell::phaser::{PHASER_WERKS_PRESETS, PhaserCharakter, PhaserEinstellung, PhaserModus, phaser_werks_preset};
 use osynth_modell::reverb::{REVERB_WERKS_PRESETS, ReverbEinstellung, ReverbModus, reverb_werks_preset};
 use osynth_modell::{EigenGeraet, param_bereich};
 use std::f64::consts::TAU;
@@ -36,6 +39,10 @@ fn zeit_kern_bausteine_reservieren_nichts() {
     let mut lim = FeedbackLimiter::neu(SR, 1.0);
     let mut hilb = HilbertFreqShifter::neu(SR);
     let mut ps = DualWindowPitchShifter::neu(SR);
+    let mut ens = EnsembleLfo::neu(0.0);
+    let mut bp = BarberpoleKette::neu(SR);
+    let mut fet = FetStufe::neu(SR);
+    let mut opto = OptoStufe::neu(SR);
 
     assert_no_alloc(|| {
         damp.konfigurieren(0.04, 2.5, 1.2, 320.0, 5000.0, false, SR);
@@ -51,19 +58,26 @@ fn zeit_kern_bausteine_reservieren_nichts() {
                 vdig.modus_setzen(VintageDigitalModus::LoFi);
             }
             lfo.weiter(1.2, SR);
+            ens.weiter(0.65, 6.0, SR);
+            if i % 32 == 0 {
+                bp.aktualisieren(i as f64 * 0.0005, 900.0, 1.5, 1.0);
+            }
             let q = lfo.quadratur();
+            let ev = ens.werte(0.24, 0.25);
             verz.schreiben(x);
-            let a = verz.lesen_hermite(25.3 + q.0 * 2.0) + verz.lesen_lagrange(41.7);
+            let a = verz.lesen_hermite(25.3 + q.0 * 2.0 + ev[0]) + verz.lesen_lagrange(41.7);
             gleit.schreiben(a);
             let b = gleit.lesen_und_weiter(q.1 * 3.0);
             let c = ap1.schritt_moduliert(b, 120.0 + q.0 * 4.0, 0.65);
-            let d = disp.schritt(apb2.schritt(apb1.schritt(c)));
+            let d = bp.schritt(disp.schritt(apb2.schritt(apb1.schritt(c))));
             let e = diff.schritt(d, (0.65, 0.6), 1.0, q, 0.5);
             let f = svf.tiefpass(dc.schritt(damp.schritt(e)));
             let (tl, tr) = tape.schritt(f, -f, 0.6);
             let _ = tape.wow_flutter_ms(0.5);
             let (bl, br) = bbd.schritt(tl, tr);
-            let (vl, vr) = vdig.schritt(bl, br);
+            let (fl, fr) = fet.schritt(bl, br, 0.7);
+            let (ol, or) = opto.schritt(fl, fr, 0.7);
+            let (vl, vr) = vdig.schritt(ol, or);
             let (ll, lr) = lim.schritt(vl * 1.1, vr * 1.1);
             let (hl, hr) = hilb.schritt(ll, lr, 35.0, 0.2);
             let (pl, pr) = ps.schritt_zweiklang(hl, hr, 12.0, 7.0, 0.4);
@@ -143,6 +157,46 @@ fn delay_alle_5_charaktere_und_alle_30_presets_reservieren_nichts() {
         .collect();
     for info in DELAY_WERKS_PRESETS {
         modelle.push(EigenGeraet::Delay(Box::new(delay_werks_preset(info.name).unwrap())));
+    }
+    echtzeit_durchlauf(modelle);
+}
+
+#[test]
+fn chorus_alle_modi_charaktere_und_alle_24_presets_reservieren_nichts() {
+    let mut modelle: Vec<EigenGeraet> = Vec::new();
+    for &modus in &ChorusModus::ALLE {
+        for &charakter in &ChorusCharakter::ALLE {
+            modelle.push(EigenGeraet::Chorus(Box::new(ChorusEinstellung { modus, charakter, ..Default::default() })));
+        }
+    }
+    for info in CHORUS_WERKS_PRESETS {
+        modelle.push(EigenGeraet::Chorus(Box::new(chorus_werks_preset(info.name).unwrap())));
+    }
+    echtzeit_durchlauf(modelle);
+}
+
+#[test]
+fn flanger_alle_modi_und_alle_24_presets_reservieren_nichts() {
+    let mut modelle: Vec<EigenGeraet> = FlangerModus::ALLE
+        .iter()
+        .map(|&modus| EigenGeraet::Flanger(Box::new(FlangerEinstellung { modus, ..Default::default() })))
+        .collect();
+    for info in FLANGER_WERKS_PRESETS {
+        modelle.push(EigenGeraet::Flanger(Box::new(flanger_werks_preset(info.name).unwrap())));
+    }
+    echtzeit_durchlauf(modelle);
+}
+
+#[test]
+fn phaser_alle_modi_charaktere_und_alle_24_presets_reservieren_nichts() {
+    let mut modelle: Vec<EigenGeraet> = Vec::new();
+    for &modus in &PhaserModus::ALLE {
+        for &charakter in &PhaserCharakter::ALLE {
+            modelle.push(EigenGeraet::Phaser(Box::new(PhaserEinstellung { modus, charakter, ..Default::default() })));
+        }
+    }
+    for info in PHASER_WERKS_PRESETS {
+        modelle.push(EigenGeraet::Phaser(Box::new(phaser_werks_preset(info.name).unwrap())));
     }
     echtzeit_durchlauf(modelle);
 }

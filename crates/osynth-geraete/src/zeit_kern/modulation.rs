@@ -88,6 +88,74 @@ impl MehrphasenLfo {
     }
 }
 
+/// 3-Phasen-Ensemble-LFO (Solina / ARP String Machine Geist):
+///
+/// Kombiniert einen langsamen Modulations-LFO (Nutzer-Rate) mit einem schnellen Vibrato-/Shimmer-LFO
+/// (~6 Hz), jeweils exakt um `0°`, `120°` und `240°` phasenversetzt für drei schwebende Stimmen.
+/// Komplett allokationsfrei und 64-Bit-genau.
+#[derive(Clone, Copy, Debug)]
+pub struct EnsembleLfo {
+    phase_langsam: f64,
+    phase_schnell: f64,
+}
+
+impl Default for EnsembleLfo {
+    fn default() -> Self {
+        Self::neu(0.0)
+    }
+}
+
+impl EnsembleLfo {
+    pub fn neu(start_phase: f64) -> Self {
+        let p = start_phase.rem_euclid(1.0);
+        EnsembleLfo {
+            phase_langsam: p,
+            phase_schnell: (p * 1.732_050_807_5).rem_euclid(1.0),
+        }
+    }
+
+    /// Rückt beide Oszillatoren um ein Sample weiter.
+    #[inline]
+    pub fn weiter(&mut self, langsam_hz: f64, schnell_hz: f64, abtastrate: f64) {
+        let sr = abtastrate.max(1000.0);
+        self.phase_langsam += langsam_hz.clamp(0.0, sr * 0.25) / sr;
+        if self.phase_langsam >= 1.0 {
+            self.phase_langsam -= self.phase_langsam.floor();
+        }
+        self.phase_schnell += schnell_hz.clamp(0.0, sr * 0.25) / sr;
+        if self.phase_schnell >= 1.0 {
+            self.phase_schnell -= self.phase_schnell.floor();
+        }
+    }
+
+    /// Liefert die 3 um 120° versetzten Ensemble-Werte in `[-1, 1]`.
+    /// `schnell_anteil`: Mischanteil des ~6-Hz-Vibratos (`0.0..=0.5`, klassisch ~`0.24`).
+    /// `versatz`: zusätzlicher globaler Phasenversatz in `[0, 1)` (z. B. für Stereo-Phase).
+    #[inline]
+    pub fn werte(&self, schnell_anteil: f64, versatz: f64) -> [f64; 3] {
+        const DRITTEL: f64 = 1.0 / 3.0;
+        let k = schnell_anteil.clamp(0.0, 0.5);
+        let m = 1.0 - k;
+        let mut aus = [0.0; 3];
+        for (i, slot) in aus.iter_mut().enumerate() {
+            let ph_off = i as f64 * DRITTEL + versatz;
+            let s_l = (TAU * (self.phase_langsam + ph_off)).sin();
+            let s_s = (TAU * (self.phase_schnell + i as f64 * DRITTEL + versatz * 0.5)).sin();
+            *slot = m * s_l + k * s_s;
+        }
+        aus
+    }
+
+    #[inline]
+    pub fn phase(&self) -> f64 {
+        self.phase_langsam
+    }
+
+    pub fn zuruecksetzen(&mut self, start_phase: f64) {
+        *self = Self::neu(start_phase);
+    }
+}
+
 /// Einpoliger Tiefpass (64-Bit, sprunginvariant).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct EinpolTiefpass {

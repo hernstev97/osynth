@@ -163,3 +163,51 @@ fn delay_haengt_nicht_an_der_blockgroesse() {
         }
     }
 }
+
+#[test]
+fn chorus_flanger_phaser_haengen_nicht_an_der_blockgroesse() {
+    for modus in ChorusModus::ALLE {
+        for charakter in ChorusCharakter::ALLE {
+            let g = EigenGeraet::Chorus(Box::new(ChorusEinstellung {
+                modus,
+                charakter,
+                rate_hz: 1.1,
+                tiefe: 0.72,
+                verzoegerung_ms: 14.0,
+                feedback: 0.45,
+                mix: 0.65,
+                ..Default::default()
+            }));
+            let d = abweichung(&g, 16_000, &[1, 7, 64, 256, 480, 4096], false);
+            assert!(d < 1e-6, "Chorus {modus:?}/{charakter:?}: Abweichung {d}");
+        }
+    }
+    for modus in FlangerModus::ALLE {
+        let g = EigenGeraet::Flanger(Box::new(FlangerEinstellung {
+            modus,
+            rate_hz: 0.85,
+            tiefe: 0.75,
+            manuell_ms: 2.5,
+            feedback: 0.72,
+            mix: 0.5,
+            ..Default::default()
+        }));
+        let d = abweichung(&g, 16_000, &[1, 7, 64, 256, 480, 4096], false);
+        assert!(d < 1e-6, "Flanger {modus:?}: Abweichung {d}");
+    }
+    for modus in PhaserModus::ALLE {
+        for charakter in PhaserCharakter::ALLE {
+            let g = EigenGeraet::Phaser(Box::new(PhaserEinstellung {
+                modus,
+                charakter,
+                rate_hz: 0.9,
+                tiefe: 0.8,
+                feedback: 0.68,
+                mix: 0.55,
+                ..Default::default()
+            }));
+            let d = abweichung(&g, 16_000, &[1, 7, 64, 256, 480, 4096], false);
+            assert!(d < 1e-6, "Phaser {modus:?}/{charakter:?}: Abweichung {d}");
+        }
+    }
+}

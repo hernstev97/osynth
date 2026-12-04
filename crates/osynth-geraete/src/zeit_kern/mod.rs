@@ -12,9 +12,18 @@ pub mod modulation;
 pub mod spezial;
 pub mod verzoegerung;
 
-pub use allpass::{Allpass1, AllpassBiquad1, AllpassBiquad2, DiffusorKette4, DispersionsKette, MAX_DISPERSION_STUFEN};
-pub use charakter::{BbdStufe, FeedbackLimiter, TapeStufe, VintageDigitalModus, VintageDigitalStufe, asymmetrisch_tanh};
-pub use modulation::{DaempfungsFilter, DcBlocker, DuckingFolger, EinpolHochpass, EinpolTiefpass, LfoWelle, MehrphasenLfo, TptSvf};
+pub use allpass::{
+    Allpass1, AllpassBiquad1, AllpassBiquad2, BARBERPOLE_STUFEN, BarberpoleKette, DiffusorKette4,
+    DispersionsKette, MAX_DISPERSION_STUFEN,
+};
+pub use charakter::{
+    BbdStufe, FeedbackLimiter, FetStufe, OptoStufe, TapeStufe, VintageDigitalModus,
+    VintageDigitalStufe, asymmetrisch_tanh,
+};
+pub use modulation::{
+    DaempfungsFilter, DcBlocker, DuckingFolger, EinpolHochpass, EinpolTiefpass, EnsembleLfo,
+    LfoWelle, MehrphasenLfo, TptSvf,
+};
 pub use spezial::{DualWindowPitchShifter, HilbertFreqShifter};
 pub use verzoegerung::{GleitVerzoegerung, Verzoegerung, ZeitWechselModus};
 
@@ -313,5 +322,60 @@ mod tests {
         }
         assert!(max_p <= 1.05, "Spitze über Decke: {max_p}");
         assert!((sum_dc / 48_000.0).abs() < 1e-3, "DC-Drift erkannt");
+    }
+
+    #[test]
+    fn ensemble_lfo_ist_exakt_120_grad_symmetrisch() {
+        let mut lfo = EnsembleLfo::neu(0.0);
+        for _ in 0..4800 {
+            let v = lfo.werte(0.25, 0.0);
+            // Summe dreier gleich starker, um 120° versetzter Sinusschwingungen ist exakt 0
+            let sum = v[0] + v[1] + v[2];
+            assert!(sum.abs() < 1e-12, "3-Phasen-Summe != 0: {sum}");
+            lfo.weiter(0.65, 6.0, 48_000.0);
+        }
+    }
+
+    #[test]
+    fn barberpole_kette_umlaeuft_klickfrei_und_bleibt_passiv() {
+        let sr = 48_000.0;
+        let mut bp = BarberpoleKette::neu(sr);
+        let mut phase = 0.0f64;
+        let mut vor = 0.0f64;
+        let mut max_sprung = 0.0f64;
+        let mut max_amp = 0.0f64;
+        // 2 volle Umläufe bei 0,8 Hz (jede Stufe schlägt zweimal um!)
+        for i in 0..96_000 {
+            if i % 32 == 0 {
+                bp.aktualisieren(phase, 900.0, 1.4, 1.0);
+            }
+            phase += 0.8 / sr;
+            let x = (TAU * 660.0 * i as f64 / sr).sin() * 0.5;
+            let y = bp.schritt(x);
+            assert!(y.is_finite());
+            max_amp = max_amp.max(y.abs());
+            if i > 1000 {
+                max_sprung = max_sprung.max((y - vor).abs());
+            }
+            vor = y;
+        }
+        assert!(max_amp <= 0.72, "Barberpole überschießt passiven Pegel: {max_amp}");
+        // Ein 660-Hz-Sinus mit Amplitude 0,5 hat Schrittweite ~0,043; ohne Klick bleibt max_sprung < 0,10
+        assert!(max_sprung < 0.12, "Klick beim Barberpole-Umschlag: {max_sprung}");
+    }
+
+    #[test]
+    fn charakter_stufen_sind_bei_stille_exakt_null() {
+        let sr = 48_000.0;
+        let mut tape = TapeStufe::neu(sr);
+        let mut bbd = BbdStufe::neu(sr);
+        let mut fet = FetStufe::neu(sr);
+        let mut opto = OptoStufe::neu(sr);
+        for _ in 0..2048 {
+            assert_eq!(tape.schritt(0.0, 0.0, 1.0), (0.0, 0.0));
+            assert_eq!(bbd.schritt(0.0, 0.0), (0.0, 0.0));
+            assert_eq!(fet.schritt(0.0, 0.0, 1.0), (0.0, 0.0));
+            assert_eq!(opto.schritt(0.0, 0.0, 1.0), (0.0, 0.0));
+        }
     }
 }

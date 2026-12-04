@@ -277,3 +277,114 @@ impl DiffusorKette4 {
         }
     }
 }
+
+/// Anzahl der zyklisch umlaufenden Allpass-2.-Ordnung-Stufen im [`BarberpoleKette`]-Phaser.
+pub const BARBERPOLE_STUFEN: usize = 6;
+
+/// Endlos-Phaser-Allpass-Kaskade („Barberpole“) ohne Umkehrpunkt (Shepard-Risset-Allpass-Ring).
+///
+/// `(B)` 6 kaskadierte TPT-SVF-Allpässe 2. Ordnung ([`AllpassBiquad2`]), die gleichmäßig im
+/// logarithmischen Frequenzraum (`f_min … f_max`, ~9,5 Oktaven) umlaufen. Weil ein Allpass
+/// 2. Ordnung sowohl weit unterhalb als auch weit oberhalb seiner Mittenfrequenz exakt `+1` (0°/360°)
+/// liefert und an den Umlaufrändern zusätzlich weich per Raised-Cosine auf Bypass geblendet wird,
+/// verschwindet jede Stufe am Bandrand klick- und sprungfrei und taucht am gegenüberliegenden Rand
+/// nahtlos wieder auf. Dadurch entsteht ein endloser Aufwärts- oder Abwärts-Phaser-Sweep mit
+/// vollen −∞-dB-Kerben und vollständig passiver Rückkopplungs-Stabilität (`|H| ≤ 1`).
+#[derive(Clone, Debug)]
+pub struct BarberpoleKette {
+    stufen: [AllpassBiquad2; BARBERPOLE_STUFEN],
+    /// Letzte Umlauf-Epoche je Stufe, um beim Rand-Umschlag die Zustandsvariablen bei Blend = 0 zu nullen
+    epochen: [i64; BARBERPOLE_STUFEN],
+    /// Aktuelle Blend-Gewichte (0 am Rand, 1 im hörbaren Hauptband)
+    blenden: [f64; BARBERPOLE_STUFEN],
+    /// Aktuelle Kerbenfrequenzen in Hz (für Telemetrie/Tests)
+    frequenzen: [f64; BARBERPOLE_STUFEN],
+    abtastrate: f64,
+}
+
+impl BarberpoleKette {
+    pub fn neu(abtastrate: f64) -> Self {
+        let sr = abtastrate.max(8000.0);
+        BarberpoleKette {
+            stufen: [AllpassBiquad2::default(); BARBERPOLE_STUFEN],
+            epochen: [0; BARBERPOLE_STUFEN],
+            blenden: [1.0; BARBERPOLE_STUFEN],
+            frequenzen: [1000.0; BARBERPOLE_STUFEN],
+            abtastrate: sr,
+        }
+    }
+
+    /// Berechnet die 6 Kerbenfrequenzen und Rand-Blenden für eine unbegrenzte kontinuierliche
+    /// `umlauf_phase` (steigt für Aufwärts-, fällt für Abwärts-Sweep).
+    ///
+    /// * `zentrum_hz`: verschiebt den gesamten logarithmischen Ring relativ zur Mitte (Standard ~900 Hz)
+    /// * `guete`: Schärfe/Breite der Kerben (`0.45…4.0`)
+    /// * `tiefe`: Ausblendtiefe der Randfenster (`0.0..=1.0`; bei `0.0` statische sanfte Kerben)
+    pub fn aktualisieren(&mut self, umlauf_phase: f64, zentrum_hz: f64, guete: f64, tiefe: f64) {
+        let sr = self.abtastrate;
+        let f_min = 18.0f64;
+        let f_max = (sr * 0.44).max(8000.0);
+        let spanne_log = (f_max / f_min).ln();
+        // Zentrum verschiebt die Phase sanft im Log-Frequenzraum (Referenz 900 Hz)
+        let z_shift = ((zentrum_hz.clamp(80.0, 6000.0) / 900.0).ln() / spanne_log).clamp(-0.35, 0.35);
+        let q = guete.clamp(0.45, 4.5);
+        let t = tiefe.clamp(0.0, 1.0);
+        let n = BARBERPOLE_STUFEN as f64;
+        const RAND: f64 = 0.08;
+
+        for i in 0..BARBERPOLE_STUFEN {
+            let ges = umlauf_phase + (i as f64) / n + z_shift;
+            let epoche = ges.floor() as i64;
+            let u = ges - ges.floor(); // [0, 1)
+            if epoche != self.epochen[i] {
+                self.epochen[i] = epoche;
+                self.stufen[i].zuruecksetzen();
+            }
+            let f = (f_min * (u * spanne_log).exp()).clamp(f_min, f_max);
+            self.frequenzen[i] = f;
+            self.stufen[i].setzen(f, q, sr);
+            // Weiches Raised-Cosine-Fenster an beiden Bandrändern (0 exakt am Wrap, 1 im gesamten Hörbereich)
+            let w = if u < RAND {
+                0.5 * (1.0 - (PI * u / RAND).cos())
+            } else if u > 1.0 - RAND {
+                0.5 * (1.0 - (PI * (1.0 - u) / RAND).cos())
+            } else {
+                1.0
+            };
+            self.blenden[i] = w * (0.25 + 0.75 * t);
+        }
+    }
+
+    #[inline]
+    pub fn schritt(&mut self, mut x: f64) -> f64 {
+        x = bereinigen(x);
+        for i in 0..BARBERPOLE_STUFEN {
+            let b = self.blenden[i];
+            if b <= 1e-6 {
+                continue;
+            }
+            let ap = self.stufen[i].schritt(x);
+            x = bereinigen(x + (ap - x) * b);
+        }
+        x
+    }
+
+    /// Aktuelle Kerbenfrequenzen (Hz) aller 6 umlaufenden Stufen.
+    #[inline]
+    pub fn frequenzen(&self) -> &[f64; BARBERPOLE_STUFEN] {
+        &self.frequenzen
+    }
+
+    /// Aktuelle Rand-Blenden (`0..=1`) aller 6 Stufen.
+    #[inline]
+    pub fn blenden(&self) -> &[f64; BARBERPOLE_STUFEN] {
+        &self.blenden
+    }
+
+    pub fn zuruecksetzen(&mut self) {
+        for i in 0..BARBERPOLE_STUFEN {
+            self.stufen[i].zuruecksetzen();
+            self.epochen[i] = 0;
+        }
+    }
+}
