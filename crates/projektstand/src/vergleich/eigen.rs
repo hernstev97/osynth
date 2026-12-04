@@ -263,4 +263,38 @@ mod tests {
         assert!(td.geaendert.iter().any(|z| z.contains("Frequenz-Shift") && z.contains("50")), "{:?}", td.geaendert);
         assert_eq!(vergleiche(&alt_d, &alt_d), Texte::default());
     }
+
+    /// OSY-139 Chorus, Flanger & Phaser: Klartext-Vergleich inkl. Grad-Anzeige und Rückwärtskompatibilität.
+    #[test]
+    fn modulation_fx_klartext_vergleich() {
+        use osynth_modell::{
+            ChorusCharakter, ChorusModus, FlangerModus, PhaserCharakter, PhaserModus,
+            chorus_param as cp, flanger_param as fp, phaser_param as pp,
+        };
+        let alt_c = EigenArt::Chorus.standard();
+        let mut neu_c = alt_c.clone();
+        neu_c.setzen(cp::MODUS, ChorusModus::Ensemble as u8 as f64);
+        neu_c.setzen(cp::CHARAKTER, ChorusCharakter::AnalogBbd as u8 as f64);
+        neu_c.setzen(cp::STEREO_PHASE, 180.0);
+        let tc = vergleiche(&alt_c, &neu_c);
+        assert!(tc.geaendert.iter().any(|z| z.contains("Ensemble")), "{:?}", tc.geaendert);
+        assert!(tc.geaendert.iter().any(|z| z.contains("Analog-BBD")), "{:?}", tc.geaendert);
+        assert!(tc.geaendert.iter().any(|z| z.contains("90° → 180°")), "{:?}", tc.geaendert);
+
+        let alt_f = EigenArt::Flanger.standard();
+        let mut neu_f = alt_f.clone();
+        neu_f.setzen(fp::MODUS, FlangerModus::ThroughZero as u8 as f64);
+        neu_f.setzen(fp::FEEDBACK, -0.75);
+        let tf = vergleiche(&alt_f, &neu_f);
+        assert!(tf.geaendert.iter().any(|z| z.contains("Through-Zero")), "{:?}", tf.geaendert);
+        assert!(tf.geaendert.iter().any(|z| z.contains("−75 %")), "{:?}", tf.geaendert);
+
+        let alt_p = EigenArt::Phaser.standard();
+        let mut neu_p = alt_p.clone();
+        neu_p.setzen(pp::MODUS, PhaserModus::BarberpoleAuf as u8 as f64);
+        neu_p.setzen(pp::CHARAKTER, PhaserCharakter::OptoWarm as u8 as f64);
+        let tp = vergleiche(&alt_p, &neu_p);
+        assert!(tp.geaendert.iter().any(|z| z.contains("Barberpole ↑")), "{:?}", tp.geaendert);
+        assert!(tp.geaendert.iter().any(|z| z.contains("Opto-Warm")), "{:?}", tp.geaendert);
+    }
 }

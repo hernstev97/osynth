@@ -191,8 +191,11 @@ pub fn art_lesen(spec: &str) -> Result<EigenArt, String> {
         Some("lfo-tool") | Some("l-faux") => Ok(EigenArt::LfoTool),
         Some("raumhall") | Some("reverb") => Ok(EigenArt::Reverb),
         Some("echo") | Some("delay") => Ok(EigenArt::Delay),
+        Some("chorus") => Ok(EigenArt::Chorus),
+        Some("flanger") => Ok(EigenArt::Flanger),
+        Some("phaser") => Ok(EigenArt::Phaser),
         _ => Err(format!(
-            "„{spec}“: eigene Geräte sind „eigen:kanal-eq“, „eigen:kompressor“, „eigen:werkzeug“, „eigen:limiter“, „eigen:multiband“, „eigen:sampler“, „eigen:clipper“, „eigen:transient“, „eigen:auf-ab“, „eigen:l-faux“, „eigen:raumhall“ und „eigen:echo“"
+            "„{spec}“: eigene Geräte sind „eigen:kanal-eq“, „eigen:kompressor“, „eigen:werkzeug“, „eigen:limiter“, „eigen:multiband“, „eigen:sampler“, „eigen:clipper“, „eigen:transient“, „eigen:auf-ab“, „eigen:l-faux“, „eigen:raumhall“, „eigen:echo“, „eigen:chorus“, „eigen:flanger“ und „eigen:phaser“"
         )),
     }
 }
@@ -272,6 +275,7 @@ fn wert_lesen(b: &ParamBereich, text: &str) -> Result<f64, String> {
                 (Einheit::Hz, ParamEinheit::Hz) | (Einheit::Db, ParamEinheit::Db) | (Einheit::Ms, ParamEinheit::Ms) => Ok(z.wert),
                 // natürlicher Wert ist der Anteil 0…1 (bzw. 0…2), die Anzeige Prozent
                 (Einheit::Prozent, ParamEinheit::Prozent) => Ok(z.wert / 100.0),
+                (Einheit::Andere(u), ParamEinheit::Grad) if u == "°" || u == "grad" || u == "deg" => Ok(z.wert),
                 (e, ParamEinheit::Verhaeltnis) if *e == verhaeltnis => Ok(z.wert),
                 (e, ParamEinheit::DbProOktave) if oktave.contains(e) => Ok(z.wert),
                 _ => Err(format!("Einheit von „{text}“ passt nicht zum Parameter (Anzeige etwa „{}“)", b.text(b.standard))),

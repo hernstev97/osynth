@@ -803,3 +803,91 @@ fn reverb_und_delay_in_kette_sidechain_und_zero_alloc() {
     let max_diff = l2.iter().zip(&l3).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
     assert!(max_diff < 1e-4, "Export-Parität (256 vs 1024) weicht ab: {max_diff}");
 }
+
+/// OSY-139 Chorus, Flanger (inkl. Through-Zero PDC-Latenzausgleich!) & Phaser in der Engine:
+/// Kette, Automation, Zero-Alloc, PDC-Phasenabgleich gegen parallele Spur und Export-Parität.
+#[test]
+fn chorus_flanger_phaser_in_engine_mit_through_zero_pdc_und_zero_alloc() {
+    let d = ordner("eigen-modulation");
+    let mut p = Projekt::neu("Modulation-PDC", 120.0);
+
+    // Exakter Klick-Impuls auf Spur 0 (mit Through-Zero-Flanger, 5 ms = 240 Samples Latenz)
+    // und identischer Klick auf Spur 1 (ohne Effekte, umgekehrt gepolt) -> mit PDC-Ausgleich
+    // landen beide Impulse am Master zeitgleich auf demselben Sample!
+    let n_clip = SR as usize;
+    let mut klick = vec![0.0f32; n_clip];
+    klick[1000] = 0.8;
+    let s_klick = wav(&d, "klick.wav", &[klick.clone(), klick], SR);
+
+    let sp0 = p.spur_hinzufuegen("FlangerSpur", SpurArt::Audio);
+    let mut ac0 = AudioClip::neu(s_klick.clone());
+    ac0.ohne_kantenblende = true;
+    sp0.clip_hinzufuegen("Klick0", 0.0, 2.0, ClipInhalt::Audio(ac0));
+    let fl_id = sp0.kanal.eigenes_geraet_hinzufuegen(EigenArt::Flanger).id.clone();
+    setzen(&mut p, &fl_id, flanger_param::MODUS, FlangerModus::ThroughZero as u8 as f64);
+    setzen(&mut p, &fl_id, flanger_param::MIX, 0.0); // 100 % Dry durch die 240-Sample TZF-Referenz!
+
+    let sp1 = p.spur_hinzufuegen("ReferenzSpur", SpurArt::Audio);
+    let mut ac1 = AudioClip::neu(s_klick);
+    ac1.ohne_kantenblende = true;
+    sp1.clip_hinzufuegen("Klick1", 0.0, 2.0, ClipInhalt::Audio(ac1));
+    // Invertieren über Werkzeug-Phase drehen, oder wir messen einzeln: Spur 0 vs Spur 1 Peak-Index!
+    let mut p_nur_fl = p.clone();
+    p_nur_fl.spuren[1].kanal.stumm = true;
+    let mut p_nur_ref = p.clone();
+    p_nur_ref.spuren[0].kanal.stumm = true;
+
+    let mut ps_fl = pruefstand(&d);
+    starten(&mut ps_fl, &p_nur_fl);
+    let [l_fl, _] = ps_fl.rendern(4096, 256);
+
+    let mut ps_ref = pruefstand(&d);
+    starten(&mut ps_ref, &p_nur_ref);
+    let [l_ref, _] = ps_ref.rendern(4096, 256);
+
+    let peak_fl = l_fl.iter().enumerate().max_by(|a, b| a.1.abs().total_cmp(&b.1.abs())).unwrap();
+    let peak_ref = l_ref.iter().enumerate().max_by(|a, b| a.1.abs().total_cmp(&b.1.abs())).unwrap();
+    assert_eq!(
+        peak_fl.0, peak_ref.0,
+        "Through-Zero-Flanger PDC-Ausgleich fehlt! Flanger-Spur bei {}, Referenz-Spur bei {}",
+        peak_fl.0, peak_ref.0
+    );
+    assert!(peak_fl.0 >= 1000 + 240, "Master-Latenz muss mindestens 240 Samples ausgleichen ({})", peak_fl.0);
+
+    // Jetzt komplette Modulations-Kette (Chorus -> Flanger TZF -> Phaser Barberpole) mit Automation & Zero-Alloc
+    let mut p_kette = Projekt::neu("Mod-Kette", 124.0);
+    let ton = ton_spur(&mut p_kette, &d, "Synth", 1.0);
+    let ch_id = p_kette.spuren[ton].kanal.eigenes_geraet_hinzufuegen(EigenArt::Chorus).id.clone();
+    let fl2_id = p_kette.spuren[ton].kanal.eigenes_geraet_hinzufuegen(EigenArt::Flanger).id.clone();
+    let ph_id = p_kette.spuren[ton].kanal.eigenes_geraet_hinzufuegen(EigenArt::Phaser).id.clone();
+    setzen(&mut p_kette, &ch_id, chorus_param::MODUS, ChorusModus::Ensemble as u8 as f64);
+    setzen(&mut p_kette, &ch_id, chorus_param::CHARAKTER, ChorusCharakter::AnalogBbd as u8 as f64);
+    setzen(&mut p_kette, &fl2_id, flanger_param::MODUS, FlangerModus::ThroughZero as u8 as f64);
+    setzen(&mut p_kette, &fl2_id, flanger_param::FEEDBACK, 0.65);
+    setzen(&mut p_kette, &ph_id, phaser_param::MODUS, PhaserModus::BarberpoleAuf as u8 as f64);
+    setzen(&mut p_kette, &ph_id, phaser_param::CHARAKTER, PhaserCharakter::OptoWarm as u8 as f64);
+    // Automation auf Phaser-Frequenz & Chorus-Mix
+    p_kette.spuren[ton].kanal.automation.kurve_oder_neu(&AutomationsZiel::Parameter { plugin: ph_id, param: phaser_param::FREQUENZ_HZ }).punkte =
+        vec![Punkt::neu(0.0, 0.2), Punkt::neu(2.0, 0.85)];
+    p_kette.spuren[ton].kanal.automation.kurve_oder_neu(&AutomationsZiel::Parameter { plugin: ch_id, param: chorus_param::MIX }).punkte =
+        vec![Punkt::neu(0.0, 0.3), Punkt::neu(2.0, 0.7)];
+
+    let mut ps_k = pruefstand(&d);
+    starten(&mut ps_k, &p_kette);
+    let mut l_k = vec![0.0f32; 24_576];
+    let mut r_k = vec![0.0f32; 24_576];
+    let vor = violation_count();
+    for a in (0..24_576).step_by(256) {
+        assert_no_alloc(|| ps_k.block(&mut l_k[a..a + 256], &mut r_k[a..a + 256]));
+    }
+    assert_eq!(violation_count(), vor, "Chorus+Flanger+Phaser im Audio-Thread darf nicht allokieren");
+    assert!(l_k.iter().chain(&r_k).all(|v| v.is_finite()));
+    assert!(l_k[2000..].iter().any(|v| v.abs() > 0.05), "Modulations-Kette liefert kein Signal");
+
+    // Export-Parität (256 vs 1024 Blockgröße)
+    let mut ps_ex = pruefstand(&d);
+    starten(&mut ps_ex, &p_kette);
+    let [l_ex, _] = ps_ex.rendern(24_576, 1024);
+    let max_diff = l_k.iter().zip(&l_ex).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+    assert!(max_diff < 1e-4, "Export-Parität (256 vs 1024) weicht ab: {max_diff}");
+}

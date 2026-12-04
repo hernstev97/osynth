@@ -236,6 +236,21 @@ fn ohne_anhebung(art: EigenArt, id: u32, n: f64) -> f64 {
             osynth_modell::delay_param::FREEZE => 0.0,
             _ => n,
         },
+        EigenArt::Chorus => match id {
+            osynth_modell::chorus_param::AUSGANG_DB => n * 0.5,
+            osynth_modell::chorus_param::FEEDBACK => n * 0.55,
+            _ => n,
+        },
+        EigenArt::Flanger => match id {
+            osynth_modell::flanger_param::AUSGANG_DB => n * 0.5,
+            osynth_modell::flanger_param::FEEDBACK => 0.25 + n * 0.5,
+            _ => n,
+        },
+        EigenArt::Phaser => match id {
+            osynth_modell::phaser_param::AUSGANG_DB => n * 0.5,
+            osynth_modell::phaser_param::FEEDBACK => 0.25 + n * 0.5,
+            _ => n,
+        },
     }
 }
 
