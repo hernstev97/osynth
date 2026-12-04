@@ -47,9 +47,10 @@ impl EigeneGeraete {
         let mut da: HashSet<&str> = HashSet::new();
         for (_, g) in crate::graph::aktive_plugins(p) {
             let Some(e) = &g.eigen else { continue };
+            let Some(art) = e.art() else { continue };
             da.insert(g.id.as_str());
             // dieselbe ID mit anderer Art (kommt nur aus kaputten Projekten): neu anlegen
-            if self.plaetze.get(&g.id).is_some_and(|pl| pl.geteilt.art != e.art()) {
+            if self.plaetze.get(&g.id).is_some_and(|pl| pl.geteilt.art != art) {
                 self.plaetze.remove(&g.id);
             }
             let pl = self
@@ -86,12 +87,13 @@ impl EigeneGeraete {
 /// eines eigenen Geräts, muss der Graph neu gebaut werden (Latenzausgleich). `None` bei
 /// fremden Plugins.
 pub(crate) fn struktur(g: &Plugin, abtastrate: u32) -> Option<(EigenArt, usize)> {
-    g.eigen.as_ref().map(|e| (e.art(), osynth_geraete::latenz(e, abtastrate as f64)))
+    g.eigen.as_ref().and_then(|e| Some((e.art()?, osynth_geraete::latenz(e, abtastrate as f64))))
 }
 
 /// Parameter eines eigenen Geräts, wie [`crate::Engine::plugin_parameter`] sie für fremde
 /// Plugins liefert: Wert und Standard normiert, Text mit Einheit.
 pub(crate) fn parameter_infos(e: &EigenGeraet) -> Vec<ParamInfo> {
+    let Some(art) = e.art() else { return Vec::new() };
     e.parameter()
         .into_iter()
         .map(|p| {
@@ -105,7 +107,7 @@ pub(crate) fn parameter_infos(e: &EigenGeraet) -> Vec<ParamInfo> {
                 stufen: p.bereich.stufen(),
                 // was die Latenz ändert (Phasenmodus, Auflösung, Charakter des Kanal-EQ), nimmt ein
                 // laufendes Gerät nicht an: nicht zur Automation anbieten
-                automatisierbar: osynth_modell::param_automatisierbar(e.art(), p.id),
+                automatisierbar: osynth_modell::param_automatisierbar(art, p.id),
             }
         })
         .collect()

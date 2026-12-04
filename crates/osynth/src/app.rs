@@ -341,7 +341,7 @@ impl App {
             Start::Demo(v) => v.clone(),
             _ => None,
         };
-        let sitzung = match start {
+        let mut sitzung = match start {
             Start::Demo(_) => {
                 demo = true;
                 crate::demo::sitzung(&demo_ordner()).unwrap_or_else(|e| {
@@ -382,6 +382,9 @@ impl App {
                 }
             }
         };
+        for h in sitzung.hinweise_abholen() {
+            meldungen.push(Meldung { text: h, fehler: true, seit: Instant::now() });
+        }
         // Programmeinstellungen (OSY-16): Demo, Vorführung und Tests schreiben sie nie nach
         // ~/.config, nur wenn OSYNTH_EINSTELLUNGEN einen Pfad vorgibt
         let einst_datei = (start_art == 0 || crate::einstellungen::pfad_vorgegeben()).then(crate::einstellungen::pfad);
@@ -948,6 +951,9 @@ impl App {
         self.befehl(Befehl::Springen(0.0));
         self.startmarker = 0.0;
         self.sitzung = neu;
+        for h in self.sitzung.hinweise_abholen() {
+            self.melden(h, true);
+        }
         self.verlauf.zuruecksetzen(&self.sitzung.projekt);
         self.auswahl = Auswahl::default();
         self.arr = Arrangement::default();

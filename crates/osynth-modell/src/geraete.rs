@@ -81,10 +81,53 @@ pub use crate::analyse::{
 /// `Plugin::hersteller` der eigenen Geräte
 pub const EIGEN_HERSTELLER: &str = "OSYNTH";
 
+/// Verlustfreier Bypass-Platzhalter für ein unbekanntes oder aus einer neueren OSYNTH-Version
+/// stammendes eigenes Gerät (z. B. unbekanntes `"art"` oder neuere Feld-/Enum-Varianten).
+///
+/// Beim Speichern wird `roh` unverändert zurückgeschrieben, sodass keine Einstellungen verloren
+/// gehen, während die Engine das Gerät latenzfrei umgeht.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UnbekanntesEigenGeraet {
+    /// Originales `"art"`-Feld aus dem Projekt-JSON (z. B. `"lfo_tool"`, `"neuer_synth"`)
+    pub art: String,
+    /// Vollständiges Original-JSON-Objekt für verlustfreie Rückspeicherung
+    pub roh: serde_json::Value,
+    /// Optionale Diagnose, falls `"art"` bekannt war, aber innere Felder nicht passten
+    pub ursache: Option<String>,
+}
+
 /// Einstellungen eines eigenen Geräts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "art", rename_all = "snake_case")]
+#[derive(Clone, Debug, PartialEq)]
 pub enum EigenGeraet {
+    KanalEq(EqEinstellung),
+    Kompressor(KompEinstellung),
+    Werkzeug(WerkzeugEinstellung),
+    Limiter(LimiterEinstellung),
+    Multiband(MbEinstellung),
+    Sampler(Box<SamplerEinstellung>),
+    Clipper(ClipEinstellung),
+    Transient(TransientEinstellung),
+    AufAb(AufAbEinstellung),
+    LfoTool(Box<LfoEinstellung>),
+    /// OSYNTH Raumhall (OSY-124)
+    Reverb(Box<ReverbEinstellung>),
+    /// OSYNTH Echo (OSY-125)
+    Delay(Box<DelayEinstellung>),
+    /// OSYNTH Chorus (OSY-139)
+    Chorus(Box<ChorusEinstellung>),
+    /// OSYNTH Flanger (OSY-139)
+    Flanger(Box<FlangerEinstellung>),
+    /// OSYNTH Phaser (OSY-139)
+    Phaser(Box<PhaserEinstellung>),
+    /// OSYNTH Analyse (OSY-111)
+    Analyse(Box<AnalyseEinstellung>),
+    /// Vorwärtskompatibler Bypass-Platzhalter (verlustfrei)
+    Unbekannt(Box<UnbekanntesEigenGeraet>),
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "art", rename_all = "snake_case")]
+enum EigenGeraetBekannt {
     KanalEq(EqEinstellung),
     Kompressor(KompEinstellung),
     Werkzeug(WerkzeugEinstellung),
@@ -96,21 +139,100 @@ pub enum EigenGeraet {
     AufAb(AufAbEinstellung),
     #[serde(alias = "l_faux")]
     LfoTool(Box<LfoEinstellung>),
-    /// OSYNTH Raumhall (OSY-124)
     #[serde(alias = "raumhall")]
     Reverb(Box<ReverbEinstellung>),
-    /// OSYNTH Echo (OSY-125)
     #[serde(alias = "echo")]
     Delay(Box<DelayEinstellung>),
-    /// OSYNTH Chorus (OSY-139)
     Chorus(Box<ChorusEinstellung>),
-    /// OSYNTH Flanger (OSY-139)
     Flanger(Box<FlangerEinstellung>),
-    /// OSYNTH Phaser (OSY-139)
     Phaser(Box<PhaserEinstellung>),
-    /// OSYNTH Analyse (OSY-111)
     #[serde(alias = "osynth_analyse")]
     Analyse(Box<AnalyseEinstellung>),
+}
+
+#[derive(Serialize)]
+#[serde(tag = "art", rename_all = "snake_case")]
+enum EigenGeraetRef<'a> {
+    KanalEq(&'a EqEinstellung),
+    Kompressor(&'a KompEinstellung),
+    Werkzeug(&'a WerkzeugEinstellung),
+    Limiter(&'a LimiterEinstellung),
+    Multiband(&'a MbEinstellung),
+    Sampler(&'a SamplerEinstellung),
+    Clipper(&'a ClipEinstellung),
+    Transient(&'a TransientEinstellung),
+    AufAb(&'a AufAbEinstellung),
+    LfoTool(&'a LfoEinstellung),
+    Reverb(&'a ReverbEinstellung),
+    Delay(&'a DelayEinstellung),
+    Chorus(&'a ChorusEinstellung),
+    Flanger(&'a FlangerEinstellung),
+    Phaser(&'a PhaserEinstellung),
+    Analyse(&'a AnalyseEinstellung),
+}
+
+impl Serialize for EigenGeraet {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            EigenGeraet::KanalEq(v) => EigenGeraetRef::KanalEq(v).serialize(serializer),
+            EigenGeraet::Kompressor(v) => EigenGeraetRef::Kompressor(v).serialize(serializer),
+            EigenGeraet::Werkzeug(v) => EigenGeraetRef::Werkzeug(v).serialize(serializer),
+            EigenGeraet::Limiter(v) => EigenGeraetRef::Limiter(v).serialize(serializer),
+            EigenGeraet::Multiband(v) => EigenGeraetRef::Multiband(v).serialize(serializer),
+            EigenGeraet::Sampler(v) => EigenGeraetRef::Sampler(v).serialize(serializer),
+            EigenGeraet::Clipper(v) => EigenGeraetRef::Clipper(v).serialize(serializer),
+            EigenGeraet::Transient(v) => EigenGeraetRef::Transient(v).serialize(serializer),
+            EigenGeraet::AufAb(v) => EigenGeraetRef::AufAb(v).serialize(serializer),
+            EigenGeraet::LfoTool(v) => EigenGeraetRef::LfoTool(v).serialize(serializer),
+            EigenGeraet::Reverb(v) => EigenGeraetRef::Reverb(v).serialize(serializer),
+            EigenGeraet::Delay(v) => EigenGeraetRef::Delay(v).serialize(serializer),
+            EigenGeraet::Chorus(v) => EigenGeraetRef::Chorus(v).serialize(serializer),
+            EigenGeraet::Flanger(v) => EigenGeraetRef::Flanger(v).serialize(serializer),
+            EigenGeraet::Phaser(v) => EigenGeraetRef::Phaser(v).serialize(serializer),
+            EigenGeraet::Analyse(v) => EigenGeraetRef::Analyse(v).serialize(serializer),
+            EigenGeraet::Unbekannt(u) => u.roh.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for EigenGeraet {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let val = serde_json::Value::deserialize(deserializer)?;
+        let Some(art) = val
+            .as_object()
+            .and_then(|o| o.get("art"))
+            .and_then(|a| a.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+        else {
+            return Err(serde::de::Error::custom(
+                "EigenGeraet erwartet ein JSON-Objekt mit nicht-leerem Feld \"art\"",
+            ));
+        };
+        match serde_json::from_value::<EigenGeraetBekannt>(val.clone()) {
+            Ok(EigenGeraetBekannt::KanalEq(v)) => Ok(EigenGeraet::KanalEq(v)),
+            Ok(EigenGeraetBekannt::Kompressor(v)) => Ok(EigenGeraet::Kompressor(v)),
+            Ok(EigenGeraetBekannt::Werkzeug(v)) => Ok(EigenGeraet::Werkzeug(v)),
+            Ok(EigenGeraetBekannt::Limiter(v)) => Ok(EigenGeraet::Limiter(v)),
+            Ok(EigenGeraetBekannt::Multiband(v)) => Ok(EigenGeraet::Multiband(v)),
+            Ok(EigenGeraetBekannt::Sampler(v)) => Ok(EigenGeraet::Sampler(v)),
+            Ok(EigenGeraetBekannt::Clipper(v)) => Ok(EigenGeraet::Clipper(v)),
+            Ok(EigenGeraetBekannt::Transient(v)) => Ok(EigenGeraet::Transient(v)),
+            Ok(EigenGeraetBekannt::AufAb(v)) => Ok(EigenGeraet::AufAb(v)),
+            Ok(EigenGeraetBekannt::LfoTool(v)) => Ok(EigenGeraet::LfoTool(v)),
+            Ok(EigenGeraetBekannt::Reverb(v)) => Ok(EigenGeraet::Reverb(v)),
+            Ok(EigenGeraetBekannt::Delay(v)) => Ok(EigenGeraet::Delay(v)),
+            Ok(EigenGeraetBekannt::Chorus(v)) => Ok(EigenGeraet::Chorus(v)),
+            Ok(EigenGeraetBekannt::Flanger(v)) => Ok(EigenGeraet::Flanger(v)),
+            Ok(EigenGeraetBekannt::Phaser(v)) => Ok(EigenGeraet::Phaser(v)),
+            Ok(EigenGeraetBekannt::Analyse(v)) => Ok(EigenGeraet::Analyse(v)),
+            Err(err) => Ok(EigenGeraet::Unbekannt(Box::new(UnbekanntesEigenGeraet {
+                art,
+                roh: val,
+                ursache: Some(err.to_string()),
+            }))),
+        }
+    }
 }
 
 /// Art eines eigenen Geräts ohne Einstellungen (für Tabellen und den Audio-Thread).
@@ -270,25 +392,39 @@ impl EigenArt {
 }
 
 impl EigenGeraet {
-    pub fn art(&self) -> EigenArt {
+    /// Bekannte Geräteart oder `None` bei einem vorwärtskompatiblen [`EigenGeraet::Unbekannt`]-Platzhalter.
+    pub fn art(&self) -> Option<EigenArt> {
         match self {
-            EigenGeraet::KanalEq(_) => EigenArt::KanalEq,
-            EigenGeraet::Kompressor(_) => EigenArt::Kompressor,
-            EigenGeraet::Werkzeug(_) => EigenArt::Werkzeug,
-            EigenGeraet::Limiter(_) => EigenArt::Limiter,
-            EigenGeraet::Multiband(_) => EigenArt::Multiband,
-            EigenGeraet::Sampler(_) => EigenArt::Sampler,
-            EigenGeraet::Clipper(_) => EigenArt::Clipper,
-            EigenGeraet::Transient(_) => EigenArt::Transient,
-            EigenGeraet::AufAb(_) => EigenArt::AufAb,
-            EigenGeraet::LfoTool(_) => EigenArt::LfoTool,
-            EigenGeraet::Reverb(_) => EigenArt::Reverb,
-            EigenGeraet::Delay(_) => EigenArt::Delay,
-            EigenGeraet::Chorus(_) => EigenArt::Chorus,
-            EigenGeraet::Flanger(_) => EigenArt::Flanger,
-            EigenGeraet::Phaser(_) => EigenArt::Phaser,
-            EigenGeraet::Analyse(_) => EigenArt::Analyse,
+            EigenGeraet::KanalEq(_) => Some(EigenArt::KanalEq),
+            EigenGeraet::Kompressor(_) => Some(EigenArt::Kompressor),
+            EigenGeraet::Werkzeug(_) => Some(EigenArt::Werkzeug),
+            EigenGeraet::Limiter(_) => Some(EigenArt::Limiter),
+            EigenGeraet::Multiband(_) => Some(EigenArt::Multiband),
+            EigenGeraet::Sampler(_) => Some(EigenArt::Sampler),
+            EigenGeraet::Clipper(_) => Some(EigenArt::Clipper),
+            EigenGeraet::Transient(_) => Some(EigenArt::Transient),
+            EigenGeraet::AufAb(_) => Some(EigenArt::AufAb),
+            EigenGeraet::LfoTool(_) => Some(EigenArt::LfoTool),
+            EigenGeraet::Reverb(_) => Some(EigenArt::Reverb),
+            EigenGeraet::Delay(_) => Some(EigenArt::Delay),
+            EigenGeraet::Chorus(_) => Some(EigenArt::Chorus),
+            EigenGeraet::Flanger(_) => Some(EigenArt::Flanger),
+            EigenGeraet::Phaser(_) => Some(EigenArt::Phaser),
+            EigenGeraet::Analyse(_) => Some(EigenArt::Analyse),
+            EigenGeraet::Unbekannt(_) => None,
         }
+    }
+
+    pub fn unbekannt(&self) -> Option<&UnbekanntesEigenGeraet> {
+        match self {
+            EigenGeraet::Unbekannt(u) => Some(u),
+            _ => None,
+        }
+    }
+
+    /// Parst ein eigenes Gerät aus JSON (inkl. verlustfreiem Bypass-Platzhalter bei unbekannter `art`).
+    pub fn aus_json(json: &str) -> Result<Self, String> {
+        serde_json::from_str(json).map_err(|e| e.to_string())
     }
 
     /// Natürlicher Wert eines Parameters (dB, Hz, ms, Stufe, 0/1). `None` = ID nicht belegt.
@@ -311,6 +447,7 @@ impl EigenGeraet {
             EigenGeraet::Flanger(f) => f.wert(id),
             EigenGeraet::Phaser(p) => p.wert(id),
             EigenGeraet::Analyse(a) => a.wert(id),
+            EigenGeraet::Unbekannt(_) => None,
         }
     }
 
@@ -318,7 +455,8 @@ impl EigenGeraet {
     /// Liefert `false`, wenn die ID nicht belegt ist. Beim EQ legt das Setzen eines
     /// Band-Parameters das Band an, falls es fehlt (außer bei [`eq_param::BENUTZT`] = 0).
     pub fn setzen(&mut self, id: u32, wert: f64) -> bool {
-        let Some(b) = param_bereich(self.art(), id) else { return false };
+        let Some(art) = self.art() else { return false };
+        let Some(b) = param_bereich(art, id) else { return false };
         let w = b.begrenzen(wert);
         match self {
             EigenGeraet::KanalEq(e) => e.setzen(id, w),
@@ -337,18 +475,20 @@ impl EigenGeraet {
             EigenGeraet::Flanger(f) => f.setzen(id, w),
             EigenGeraet::Phaser(p) => p.setzen(id, w),
             EigenGeraet::Analyse(a) => a.setzen(id, w),
+            EigenGeraet::Unbekannt(_) => return false,
         }
         true
     }
 
     /// Normierter Wert 0…1 eines Parameters (wie ein fremdes Plugin ihn meldet).
     pub fn normiert(&self, id: u32) -> Option<f64> {
-        let b = param_bereich(self.art(), id)?;
+        let b = param_bereich(self.art()?, id)?;
         Some(b.normiert(self.wert(id)?))
     }
 
     pub fn setzen_normiert(&mut self, id: u32, n: f64) -> bool {
-        match param_bereich(self.art(), id) {
+        let Some(art) = self.art() else { return false };
+        match param_bereich(art, id) {
             Some(b) => self.setzen(id, b.wert(n)),
             None => false,
         }
@@ -357,7 +497,7 @@ impl EigenGeraet {
     /// Alle belegten Parameter mit Namen, in der Reihenfolge der IDs. Beim EQ nur die globalen
     /// und die der angelegten Bänder (für die Parameterwahl der Automation).
     pub fn parameter(&self) -> Vec<ParamBeschreibung> {
-        let art = self.art();
+        let Some(art) = self.art() else { return Vec::new() };
         (0..art.param_anzahl())
             .filter(|&id| match self {
                 EigenGeraet::KanalEq(e) => match (eq_param::zerlegen(id), eq_param::zerlegen_ext(id)) {
@@ -384,6 +524,7 @@ impl EigenGeraet {
                 | EigenGeraet::Flanger(_)
                 | EigenGeraet::Phaser(_)
                 | EigenGeraet::Analyse(_) => true,
+                EigenGeraet::Unbekannt(_) => false,
             })
             .filter_map(|id| Some(ParamBeschreibung { id, name: param_name(art, id)?, bereich: param_bereich(art, id)? }))
             .collect()

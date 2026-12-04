@@ -104,7 +104,7 @@ fn echtzeit_durchlauf(mut modelle: Vec<EigenGeraet>) {
     };
 
     for modell in &mut modelle {
-        let art = modell.art();
+        let art = modell.art().unwrap();
         let geteilt = Geteilt::neu(modell);
         geteilt.anzeige.analyzer_an.store(true, Ordering::Relaxed);
         let mut inst = Instanz::neu(geteilt.clone(), SR, 512);

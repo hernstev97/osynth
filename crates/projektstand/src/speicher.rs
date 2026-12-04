@@ -216,6 +216,9 @@ impl Projektspeicher {
         if ordner.exists() && fs::read_dir(ordner).mit_pfad(ordner)?.next().is_some() {
             return Err(Fehler::OrdnerBelegt(ordner.to_path_buf()));
         }
+        // Projekt zuerst validieren (z. B. NaN/Inf), bevor auf der Platte ein halbfertiger
+        // Ordner zurückbleibt.
+        let json = projekt.als_json_geprueft().map_err(Fehler::Beschaedigt)?;
         let s = Self::struktur_anlegen(ordner)?;
         let liste = Variantenliste {
             aktiv: ORIGINAL.into(),
@@ -227,7 +230,7 @@ impl Projektspeicher {
             }],
         };
         s.varianten_schreiben(&liste)?;
-        s.arbeitsstand_schreiben(projekt)?;
+        datei::atomar_schreiben(&s.tmp(), &s.projektdatei(), json.as_bytes()).mit_pfad(s.projektdatei())?;
         Ok(s)
     }
 
@@ -331,6 +334,7 @@ impl Projektspeicher {
             }
         }
         v.sort_unstable();
+        v.dedup();
         Ok(v)
     }
 
@@ -489,7 +493,10 @@ impl Projektspeicher {
         // 2. Projektstand als Objekt
         self.lager.ablegen_bytes(json.as_bytes())?;
         // 3. Versionseintrag
-        let nummer = self.versionsnummern()?.last().map_or(1, |n| n + 1);
+        let nummer = match self.versionsnummern()?.last().copied() {
+            None => 1,
+            Some(n) => n.checked_add(1).ok_or_else(|| Fehler::Beschaedigt("Maximale Versionsnummer erreicht".into()))?,
+        };
         let version = Version {
             nummer,
             zeit: jetzt(),

@@ -1295,6 +1295,14 @@ fn rack_klammer_info(pl: &Plugin) -> RackKlammerInfo {
                     fuss_rechts: an.rack_breite.name().to_uppercase(),
                 }
             }
+            Eg::Unbekannt(u) => RackKlammerInfo {
+                linie: "NEU",
+                badge_zusatz: "UMGEHUNG",
+                ist_analog: true,
+                fuss_links: "UNBEKANNT · DATEN ERHALTEN".into(),
+                fuss_anteil: None,
+                fuss_rechts: u.art.to_uppercase(),
+            },
         }
     } else {
         RackKlammerInfo {
@@ -1541,11 +1549,13 @@ fn geraet(
             pl.umgangen = !pl.umgangen;
             ui.close();
         }
-        malen::menue_trenner(ui);
-        ui.menu_button("Preset", |ui| {
-            ui.set_min_width(248.0);
-            crate::presets::geraet_preset_popup(ui, pl, id.with("kontext-preset"));
-        });
+        if !matches!(&pl.eigen, Some(osynth_modell::EigenGeraet::Unbekannt(_))) {
+            malen::menue_trenner(ui);
+            ui.menu_button("Preset", |ui| {
+                ui.set_min_width(248.0);
+                crate::presets::geraet_preset_popup(ui, pl, id.with("kontext-preset"));
+            });
+        }
         malen::menue_trenner(ui);
         if malen::menue_eintrag(ui, "Entfernen", "Alt+Klick", !eingefroren).clicked() {
             aktion = Some(GeraetAktion::Entfernen(i));

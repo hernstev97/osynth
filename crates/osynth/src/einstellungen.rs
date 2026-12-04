@@ -62,7 +62,7 @@ pub struct Einstellungen {
     pub werkzeug_strg: Option<crate::arrangement::Werkzeug>,
     /// Wie der Kanal-EQ Q zählt (OSY-83): Anzeige und Eingabe; innen gilt immer die eigene
     /// Zählung. Vorgabe bis zu Stevens Entscheidung: wie das Vorbild.
-    #[serde(default = "eq_guete_vorgabe")]
+    #[serde(default = "eq_guete_vorgabe", deserialize_with = "eq_guete_nachsichtig")]
     pub eq_guete: osynth_modell::EqGueteZaehlung,
     /// Farbthema der Oberfläche: `NachtAlu` (Standard) oder `AluHell` (live umschaltbar).
     #[serde(default, deserialize_with = "thema_nachsichtig")]
@@ -84,6 +84,11 @@ fn werkzeug_nachsichtig<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option
 fn thema_nachsichtig<'de, D: serde::Deserializer<'de>>(d: D) -> Result<crate::theme::OberflaechenThema, D::Error> {
     let wert = serde_json::Value::deserialize(d)?;
     Ok(serde_json::from_value(wert).unwrap_or_default())
+}
+
+fn eq_guete_nachsichtig<'de, D: serde::Deserializer<'de>>(d: D) -> Result<osynth_modell::EqGueteZaehlung, D::Error> {
+    let wert = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(wert).unwrap_or_else(|_| eq_guete_vorgabe()))
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -343,10 +348,11 @@ mod tests {
         assert!(f.is_none(), "{f:?}");
         assert!(!e.kopfhoerer);
         assert_eq!((e.werkzeug_links(), e.werkzeug_strg()), (Werkzeug::Schere, Werkzeug::Marquee));
-        std::fs::write(&d, r#"{"werkzeug_links": 7, "werkzeug_strg": null}"#).unwrap();
+        std::fs::write(&d, r#"{"werkzeug_links": 7, "werkzeug_strg": null, "eq_guete": "unbekannt_v9"}"#).unwrap();
         let (e, f) = laden(&d);
         assert!(f.is_none(), "{f:?}");
         assert_eq!((e.werkzeug_links(), e.werkzeug_strg()), (Werkzeug::Zeiger, Werkzeug::Marquee));
+        assert_eq!(e.eq_guete, eq_guete_vorgabe());
         assert!(!d.with_extension("json.kaputt").exists());
         // kaputt: Standard, Meldung, alte Datei bleibt erhalten
         std::fs::write(&d, b"{kaputt").unwrap();

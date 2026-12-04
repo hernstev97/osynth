@@ -282,6 +282,9 @@ pub fn geraete_preset_bauen(pl: &Plugin, name: &str, zustand_bytes: Option<&[u8]
 }
 
 pub fn geraet_sichern(pl: &Plugin, name: &str, zustand_bytes: Option<&[u8]>) -> Result<PathBuf, String> {
+    if matches!(&pl.eigen, Some(EigenGeraet::Unbekannt(_))) {
+        return Err("Für unbekannte Geräte können keine Presets gespeichert werden".into());
+    }
     let datei = sicherer_dateiname(name).ok_or_else(|| "Bitte einen gültigen Preset-Namen eingeben".to_string())?;
     let preset = geraete_preset_bauen(pl, name, zustand_bytes);
     let json = serde_json::to_vec_pretty(&preset).map_err(|e| format!("Preset serialisieren: {e}"))?;
@@ -320,6 +323,12 @@ pub fn preset_anwenden(
     pl: &mut Plugin,
     mut zustand_ablegen: impl FnMut(&str, &[u8]) -> Result<(), String>,
 ) -> Result<(), String> {
+    if matches!(&pl.eigen, Some(EigenGeraet::Unbekannt(_))) {
+        return Err("Auf unbekannte Geräte können keine Presets angewendet werden".into());
+    }
+    if let Some(EigenGeraet::Unbekannt(u)) = &preset.eigen {
+        return Err(format!("Preset gehört zu einem unbekannten Gerät („{}“)", u.art));
+    }
     if let Some(eigen) = &preset.eigen {
         pl.eigen = Some(eigen.clone());
     }

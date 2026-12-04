@@ -48,3 +48,42 @@ fn zyklische_versionskette_bricht_mit_fehler_ab() {
     let erg = sp.zeitleiste("Original");
     assert!(erg.is_err(), "zyklische Versionskette muss Fehler liefern");
 }
+
+#[test]
+fn anlegen_mit_nan_hinterlaesst_keinen_halbfertigen_ordner() {
+    let dir = tempfile::tempdir().unwrap();
+    let ziel = dir.path().join("halbfertig");
+    let mut p = Projekt::neu("Kaputt", 120.0);
+    p.tempo = f64::NAN;
+    assert!(Projektspeicher::anlegen(&ziel, &p).is_err());
+    assert!(!ziel.join("verlauf").exists(), "bei ungültigem Projekt darf kein verlauf/-Ordner entstehen");
+}
+
+#[test]
+fn unbekanntes_geraet_ueberlebt_projektstand_speichern_und_pruefen() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = Projekt::neu("Vorwärts", 126.0);
+    let s = p.spur_hinzufuegen("Lead", osynth_modell::SpurArt::Audio);
+    s.kanal.eigenes_geraet_hinzufuegen(osynth_modell::EigenArt::KanalEq);
+    let sp = Projektspeicher::anlegen(dir.path(), &p).unwrap();
+
+    // Unbekanntes Gerät in projekt.json injizieren (wie aus neuerer OSYNTH-Version)
+    let mut val: serde_json::Value = serde_json::from_slice(&std::fs::read(sp.projektdatei()).unwrap()).unwrap();
+    let fremd_eigen = serde_json::json!({
+        "art": "zukunft_fx",
+        "tiefe": 0.42,
+        "muster": [1, 0, 1, 1]
+    });
+    val["spuren"][0]["kanal"]["geraete"][0]["eigen"] = fremd_eigen.clone();
+    std::fs::write(sp.projektdatei(), serde_json::to_vec_pretty(&val).unwrap()).unwrap();
+
+    let geladen = sp.arbeitsstand().expect("muss trotz unbekanntem Gerät laden");
+    assert_eq!(geladen.unbekannte_eigene_geraete().len(), 1);
+    sp.speichern(&geladen, Some("Mit unbekanntem Gerät")).unwrap();
+    let bericht = sp.pruefen(true).unwrap();
+    assert!(bericht.probleme.is_empty(), "Prüfung muss sauber bleiben: {:?}", bericht.probleme);
+
+    let erneut = sp.arbeitsstand().unwrap();
+    let out_val = serde_json::to_value(&erneut).unwrap();
+    assert_eq!(out_val["spuren"][0]["kanal"]["geraete"][0]["eigen"], fremd_eigen);
+}

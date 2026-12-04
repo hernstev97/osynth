@@ -156,7 +156,7 @@ impl Projektspeicher {
 
     /// Hält gerade ein *anderes* Programm die Sperre? (Dieser Prozess zählt nicht.)
     pub fn gesperrt_von(&self) -> Option<Sperrinfo> {
-        if self.sperrzustand().lock().map(|z| z.datei.is_some()).unwrap_or(false) {
+        if self.sperrzustand().lock().unwrap_or_else(|e| e.into_inner()).datei.is_some() {
             return None;
         }
         let mut f = File::options().read(true).write(true).open(sperrdatei(self)).ok()?;

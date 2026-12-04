@@ -740,8 +740,9 @@ impl Steuerung {
         let uebernehmen = std::mem::take(&mut self.zustaende_uebernehmen);
         let mut im_projekt = HashSet::new();
         for (_, g) in graph::aktive_plugins(p) {
-                // eigene Geräte rechnen in der Engine (`werte_setzen`), nicht in einem Prozess
-                if g.eigen.is_some() {
+                // eigene Geräte rechnen in der Engine (`werte_setzen`), nie in einem Worker-Prozess
+                // (auch bei unbekannten eigenen Geräten oder `format == PluginFormat::Eigen` ohne `eigen`)
+                if g.format == osynth_modell::PluginFormat::Eigen || g.eigen.is_some() {
                     continue;
                 }
                 im_projekt.insert(g.id.clone());

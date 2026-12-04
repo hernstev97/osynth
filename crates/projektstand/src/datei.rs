@@ -85,7 +85,7 @@ pub(crate) fn abschliessen(
     if nur_lesen {
         fs::set_permissions(tmp, fs::Permissions::from_mode(0o444))?;
     }
-    let ordner = ziel.parent().expect("Ziel hat einen Ordner");
+    let ordner = ziel.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Zielpfad hat keinen Elternordner"))?;
     ordner_anlegen(ordner)?;
     fs::rename(tmp, ziel)?;
     ordner_sync(ordner)

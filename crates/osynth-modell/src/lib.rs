@@ -881,7 +881,7 @@ pub use geraete::{
     eq_wirksame_flanke,
     Erkennung, KOMP_KENNUNG, KompAnzeige, KompEinstellung, KompSeite, KompTyp, LIMITER_KENNUNG, LimiterAnsicht, LimiterAnzeigeart, LimiterDither, LimiterDitherForm, LimiterEinstellung, LimiterLautheit, LimiterMassstab,
     LimiterLautheitsSkala, LimiterLautheitsZeit, LimiterLautheitsZiel, LimiterStil, LimiterUeberabtastung, MB_BAENDER, MB_NAME, MULTIBAND_KENNUNG, MbArt, MbBand, MB_ANZEIGEBEREICHE, MbAnsicht, MbEinstellung, MbKanal, MbModus, MbUeberabtastung, Messart, ParamBereich,
-    ParamBeschreibung, ParamEinheit, ParamSkala, SAMPLER_KENNUNG, ScFilterTyp, Verzerrung, WERKZEUG_KENNUNG, WerkzeugEinstellung, eq_param, komp_param, limiter_param,
+    ParamBeschreibung, ParamEinheit, ParamSkala, SAMPLER_KENNUNG, ScFilterTyp, UnbekanntesEigenGeraet, Verzerrung, WERKZEUG_KENNUNG, WerkzeugEinstellung, eq_param, komp_param, limiter_param,
     multiband_param, param_automatisierbar, param_bereich, param_name, sampler_param, werkzeug_param,
 };
 pub use sampler::{
@@ -1550,9 +1550,39 @@ impl Kanal {
 }
 
 impl Plugin {
-    /// Art des eigenen Geräts, `None` bei fremden Plugins.
+    /// Art des eigenen Geräts, `None` bei fremden Plugins oder unbekannten eigenen Geräten.
     pub fn eigen_art(&self) -> Option<EigenArt> {
-        self.eigen.as_ref().map(EigenGeraet::art)
+        self.eigen.as_ref().and_then(EigenGeraet::art)
+    }
+}
+
+impl Projekt {
+    /// Sammelt alle unbekannten/neueren eigenen Geräte `(kanal_name, plugin_name, art)` im Projekt.
+    pub fn unbekannte_eigene_geraete(&self) -> Vec<(String, String, String)> {
+        let mut liste = Vec::new();
+        let mut pruefen = |kanal_name: &str, k: &Kanal| {
+            for g in &k.geraete {
+                if let Some(u) = g.eigen.as_ref().and_then(EigenGeraet::unbekannt) {
+                    liste.push((kanal_name.to_string(), g.name.clone(), u.art.clone()));
+                }
+            }
+        };
+        for s in &self.spuren {
+            pruefen(&s.name, &s.kanal);
+            if let Some(kit) = &s.drumkit {
+                for kl in &kit.klaenge {
+                    pruefen(&format!("{} · {}", s.name, kl.name), &kl.kanal);
+                }
+            }
+            for na in &s.neben_ausgaenge {
+                pruefen(&format!("{} · {}", s.name, na.name), &na.kanal);
+            }
+        }
+        for b in &self.busse {
+            pruefen(&b.name, &b.kanal);
+        }
+        pruefen("Master", &self.master);
+        liste
     }
 }
 

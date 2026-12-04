@@ -2316,6 +2316,11 @@ fn insert_slot(
         let pl_inst = kanal.geraete[i].instrument;
         let pl_umgangen = kanal.geraete[i].umgangen;
         let pl_eigen = kanal.geraete[i].eigen.is_some();
+        let pl_unbekannt_art = kanal.geraete[i]
+            .eigen
+            .as_ref()
+            .and_then(osynth_modell::EigenGeraet::unbekannt)
+            .map(|u| u.art.clone());
         let geraet_eingefroren = rechte.eingefroren_voll || (rechte.inst_eingefroren && pl_inst);
         let kann_popout = geraete::hat_fenster(&kanal.geraete[i]);
         let slot_id = kanal_ui_id.with(("slot-pl", pl_id.as_str()));
@@ -2378,7 +2383,11 @@ fn insert_slot(
             widgets::icon(&p, Rect::from_center_size(knopf.center() + vec2(1.0, 0.0), vec2(11.0, 11.0)), widgets::Icon::Power, farbe);
             text_l = rect.left() + 17.0;
         }
-        let punkt = geraete::zustand_farbe(zustand);
+        let punkt = if pl_unbekannt_art.is_some() {
+            Some(theme::amber())
+        } else {
+            geraete::zustand_farbe(zustand)
+        };
         let text_r = if punkt.is_some() { rect.right() - 12.0 } else { rect.right() - 5.0 };
         widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(text_l..=text_r, rect.y_range()), Align2::LEFT_CENTER, &pl_name, theme::schrift(theme::FS_NEBEN), text_farbe);
         if let Some(f) = punkt {
@@ -2397,6 +2406,10 @@ fn insert_slot(
 
         let resp = if zieht_insert {
             resp
+        } else if let Some(art) = &pl_unbekannt_art {
+            resp.on_hover_text(format!(
+                "Unbekanntes OSYNTH-Gerät („{art}“) – wird umgangen, Einstellungen bleiben beim Speichern erhalten"
+            ))
         } else if let Some(zs) = zustand {
             resp.on_hover_text(geraete::zustand_text(zs))
         } else {

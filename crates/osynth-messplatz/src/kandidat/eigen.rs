@@ -220,7 +220,7 @@ impl EigenKandidat {
     }
 
     fn art(&self) -> EigenArt {
-        self.geraet.art()
+        self.geraet.art().expect("Messplatz-Kandidat ist immer ein bekanntes eigenes Gerät")
     }
 
     fn bereich(&self, id: u32) -> Result<ParamBereich, String> {
@@ -383,8 +383,12 @@ impl Kandidat for EigenKandidat {
 
     fn zustand_setzen(&mut self, daten: &[u8]) -> Result<(), String> {
         let neu: EigenGeraet = serde_json::from_slice(daten).map_err(|e| format!("Zustand ist kein eigenes Gerät als JSON: {e}"))?;
-        if neu.art() != self.art() {
-            return Err(format!("Zustand gehört zu „{}“, geöffnet ist „{}“", neu.art().name(), self.art().name()));
+        let Some(neu_art) = neu.art() else {
+            let art = neu.unbekannt().map(|u| u.art.as_str()).unwrap_or("unbekannt");
+            return Err(format!("Zustand gehört zu einem unbekannten Gerät („{art}“), geöffnet ist „{}“", self.art().name()));
+        };
+        if neu_art != self.art() {
+            return Err(format!("Zustand gehört zu „{}“, geöffnet ist „{}“", neu_art.name(), self.art().name()));
         }
         self.geraet = neu;
         self.geteilt.abgleichen(&self.geraet);

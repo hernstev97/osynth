@@ -320,6 +320,12 @@ impl Projektspeicher {
                 // Projektstände sind klein und werden beim Laden immer nachgerechnet.
                 match self.projekt_laden(&v.projekt) {
                     Ok(p) => projekte.push((Some(*n), p)),
+                    Err(crate::Fehler::FormatZuNeu(gefunden)) => {
+                        hinweise.push(format!(
+                            "Version {n} nutzt ein neueres Projektformat ({gefunden}, unterstützt bis {}) – Prüfsumme intakt",
+                            osynth_modell::FORMAT
+                        ));
+                    }
                     Err(_) => {
                         zustand_cache.insert(v.projekt.clone(), Objektzustand::Beschaedigt);
                     }

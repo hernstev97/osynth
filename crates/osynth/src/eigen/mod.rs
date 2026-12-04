@@ -821,7 +821,7 @@ pub fn inhalt(ui: &mut Ui, d: &mut Inhalt) -> bool {
         Some(EigenGeraet::Flanger(fl)) => flanger::fenster(&mut kind, fl, &u),
         Some(EigenGeraet::Phaser(ph)) => phaser::fenster(&mut kind, ph, &u),
         Some(EigenGeraet::Analyse(an)) => analyse::fenster(&mut kind, an, &u),
-        None => {}
+        Some(EigenGeraet::Unbekannt(_)) | None => {}
     }
     zu
 }
@@ -915,6 +915,9 @@ pub fn kurz_breite(pl: &Plugin) -> Option<f32> {
     if let Some(EigenGeraet::Analyse(a)) = &pl.eigen {
         return Some(analyse::kurz_breite(a));
     }
+    if matches!(&pl.eigen, Some(EigenGeraet::Unbekannt(_))) {
+        return Some(220.0);
+    }
     pl.eigen_art().map(|a| match a {
         EigenArt::KanalEq => eq::KURZ_BREITE,
         EigenArt::Kompressor => kompressor::KURZ_BREITE,
@@ -960,6 +963,40 @@ pub fn kurz(ui: &mut Ui, rect: Rect, pl: &mut Plugin, engine: &Engine) {
         Some(EigenGeraet::Flanger(f)) => flanger::kurz(ui, rect, f, &u),
         Some(EigenGeraet::Phaser(p)) => phaser::kurz(ui, rect, p, &u),
         Some(EigenGeraet::Analyse(a)) => analyse::kurz(ui, rect, a, &u),
+        Some(EigenGeraet::Unbekannt(unb)) => {
+            let p = ui.painter_at(rect);
+            let kasten = rect.shrink(6.0);
+            if kasten.width() > 20.0 && kasten.height() > 20.0 {
+                let warn = theme::amber();
+                p.rect_filled(kasten, theme::ecke_s(), warn.gamma_multiply(0.10));
+                p.rect_stroke(kasten, theme::ecke_s(), egui::Stroke::new(1.0, warn.gamma_multiply(0.45)), egui::StrokeKind::Inside);
+                let cx = kasten.center().x;
+                let cy = kasten.center().y;
+                p.text(
+                    egui::pos2(cx, (cy - 18.0).max(kasten.top() + 14.0)),
+                    egui::Align2::CENTER_CENTER,
+                    format!("Unbekannt: {}", unb.art),
+                    theme::schrift_medium(theme::FS_TEXT),
+                    warn,
+                );
+                if kasten.height() >= 54.0 {
+                    p.text(
+                        egui::pos2(cx, cy),
+                        egui::Align2::CENTER_CENTER,
+                        "Umgehung aktiv · Daten bleiben erhalten",
+                        theme::schrift(theme::FS_NEBEN),
+                        theme::t(),
+                    );
+                    p.text(
+                        egui::pos2(cx, cy + 16.0),
+                        egui::Align2::CENTER_CENTER,
+                        "Neuere OSYNTH-Version erforderlich",
+                        theme::schrift(theme::FS_NEBEN),
+                        theme::t_3(),
+                    );
+                }
+            }
+        }
         None => {}
     }
 }

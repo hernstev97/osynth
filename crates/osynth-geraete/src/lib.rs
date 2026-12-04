@@ -291,7 +291,11 @@ pub struct Geteilt {
 
 impl Geteilt {
     pub fn neu(g: &EigenGeraet) -> Arc<Geteilt> {
-        let art = g.art();
+        Self::versuchen_neu(g).expect("Geteilt::neu nur für bekannte eigene Geräte")
+    }
+
+    pub fn versuchen_neu(g: &EigenGeraet) -> Option<Arc<Geteilt>> {
+        let art = g.art()?;
         let geteilt = Geteilt {
             art,
             soll: (0..art.param_anzahl()).map(|_| AtomicU64::new(f64::NAN.to_bits())).collect(),
@@ -303,13 +307,13 @@ impl Geteilt {
             anzeige: Anzeige::neu(art),
         };
         geteilt.abgleichen(g);
-        Arc::new(geteilt)
+        Some(Arc::new(geteilt))
     }
 
     /// Steuerung: Einstellungen aus dem Modell übernehmen. Billig, wenn sich nichts geändert hat.
     /// `g` muss dieselbe Art haben wie beim Anlegen (sonst geschieht nichts).
     pub fn abgleichen(&self, g: &EigenGeraet) {
-        if g.art() != self.art {
+        if g.art() != Some(self.art) {
             return;
         }
         if let EigenGeraet::LfoTool(lfo) = g

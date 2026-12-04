@@ -174,3 +174,52 @@ fn schutzgrenze_standard_18_db_und_ueberlebt_neu_aufsetzen() {
     ps.neu_aufsetzen(44100);
     assert_eq!(ps.status().schutz_grenze_db, 12.0);
 }
+
+#[test]
+fn unbekanntes_eigenes_geraet_wird_latenzfrei_umgangen() {
+    let d = ordner("unbekanntes-eigen-geraet");
+    let sig = vec![0.35f32; SR as usize];
+    let sv = wav(&d, "konstant.wav", &[sig.clone(), sig], SR);
+
+    // Referenz ohne unbekanntes Gerät
+    let mut p_ref = Projekt::neu("Ref", 120.0);
+    let s_ref = p_ref.spur_hinzufuegen("A", SpurArt::Audio);
+    let mut ac = AudioClip::neu(sv.clone());
+    ac.ohne_kantenblende = true;
+    s_ref.clips.push(Clip {
+        id: "c1".into(),
+        name: "c1".into(),
+        position: 0.0,
+        laenge: 2.0,
+        farbe: None,
+        stumm: false,
+        inhalt: ClipInhalt::Audio(ac),
+        schleife: None,
+    });
+    let mut ps_ref = Pruefstand::mit(SR, Box::new(Quelle(d.clone())), PruefOptionen { metronom: false, ..Default::default() });
+    ps_ref.projekt(&p_ref);
+    ps_ref.warten(Duration::from_secs(5)).unwrap();
+    ps_ref.befehl(Befehl::Abspielen);
+    let [ref_l, ref_r] = ps_ref.rendern(1024, 256);
+
+    // Gleiches Projekt mit unbekanntem eigenem Gerät auf Spur und Master
+    let mut p_unb = p_ref.clone();
+    let unb = osynth_modell::EigenGeraet::aus_json(r#"{"art":"zukunft_effekt_v9","mix":1.0,"stufe":7}"#).unwrap();
+    assert!(unb.unbekannt().is_some());
+    let pl1 = p_unb.spuren[0].kanal.eigenes_geraet_hinzufuegen(osynth_modell::EigenArt::KanalEq);
+    pl1.name = "Zukunft FX".into();
+    pl1.eigen = Some(unb.clone());
+    let pl2 = p_unb.master.eigenes_geraet_hinzufuegen(osynth_modell::EigenArt::KanalEq);
+    pl2.name = "Zukunft Master".into();
+    pl2.eigen = Some(unb);
+
+    let mut ps_unb = Pruefstand::mit(SR, Box::new(Quelle(d.clone())), PruefOptionen { metronom: false, ..Default::default() });
+    ps_unb.projekt(&p_unb);
+    ps_unb.warten(Duration::from_secs(5)).unwrap();
+    assert!(ps_unb.status().plugins.is_empty(), "unbekanntes eigenes Gerät darf keinen Worker starten");
+    ps_unb.befehl(Befehl::Abspielen);
+    let [unb_l, unb_r] = ps_unb.rendern(1024, 256);
+
+    assert_eq!(unb_l, ref_l, "unbekanntes Gerät muss bitgenau und latenzfrei umgangen werden (L)");
+    assert_eq!(unb_r, ref_r, "unbekanntes Gerät muss bitgenau und latenzfrei umgangen werden (R)");
+}

@@ -28,7 +28,7 @@ fn prozess_reserviert_nichts() {
     modelle.push(EigenArt::AufAb.standard());
     let mut bloecke = 0usize;
     for mut modell in modelle {
-        let art = modell.art();
+        let art = modell.art().unwrap();
         let geteilt = Geteilt::neu(&modell);
         geteilt.anzeige.analyzer_an.store(true, Ordering::Relaxed);
         // außerhalb des Audio-Threads: anlegen (darf reservieren)

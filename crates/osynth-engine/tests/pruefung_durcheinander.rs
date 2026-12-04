@@ -265,7 +265,8 @@ fn schritt(z: &mut Zufall, p: &mut Projekt, t: &Teile, befehle: &mut Vec<Befehl>
             }
             let i = z.n(g.len());
             let Some(e) = g[i].eigen.as_mut() else { return "fremdes Gerät".into() };
-            let anzahl = e.art().param_anzahl();
+            let Some(art) = e.art() else { return };
+            let anzahl = art.param_anzahl();
             let (id, n) = (z.n(anzahl as usize) as u32, z.f());
             let mut n = match z.n(6) {
                 0 => 0.0,
@@ -273,7 +274,7 @@ fn schritt(z: &mut Zufall, p: &mut Projekt, t: &Teile, befehle: &mut Vec<Befehl>
                 _ => n,
             };
             if streng {
-                n = ohne_anhebung(e.art(), id, n);
+                n = ohne_anhebung(art, id, n);
             }
             e.setzen_normiert(id, n);
             format!("Gerät {i}: Parameter {id} auf {n:.3}")

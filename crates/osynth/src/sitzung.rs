@@ -61,6 +61,8 @@ pub struct Sitzung {
     verlauf: Mutex<Option<Vec<VersionInfoRoh>>>,
     /// Projektzeit (OSY-107): geöffnet und gearbeitet, zählt über Versionen fort
     zeit: crate::projektzeit::Projektzeit,
+    /// Hinweise beim Öffnen (z. B. unbekannte Geräte im Bypass-Platzhalter oder W13c-Wiederherstellung)
+    hinweise: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -169,6 +171,7 @@ impl Sitzung {
         let speicher = Projektspeicher::oeffnen(ordner).map_err(fehler)?;
         speicher.sperren(PROGRAMM).map_err(fehler)?;
         let letzte = speicher.letzte_version().map_err(fehler)?;
+        let mut hinweise = Vec::new();
         let (arbeitsstand, basis, ausstehend) = match speicher.arbeitsstand() {
             Ok(arbeitsstand) => {
                 let basis = match &letzte {
@@ -185,19 +188,61 @@ impl Sitzung {
                 });
                 (arbeitsstand, basis, ausstehend)
             }
+            Err(e @ projektstand::Fehler::FormatZuNeu(_)) => {
+                // Niemals still auf eine ältere Version zurückfallen, wenn projekt.json aus
+                // einem neueren Hauptformat stammt!
+                return Err(fehler(e));
+            }
             Err(e) => {
-                // W13c: Ist `projekt.json` beschädigt, aber mindestens eine gesicherte Version
-                // vorhanden, die kaputte Arbeitsdatei sichern und die letzte Version öffnen.
-                let Some(v) = &letzte else { return Err(fehler(e)) };
-                let basis = speicher.version_laden(v.nummer).map_err(fehler)?;
-                let kaputt = speicher.projektdatei().with_extension("json.kaputt");
+                // W13c: Ist `projekt.json` beschädigt, die neueste lesbare gesicherte Version
+                // suchen, die kaputte Arbeitsdatei verlustfrei wegsichern und klar melden.
+                let kandidaten = speicher.aktive_variante().ok().and_then(|v| speicher.zeitleiste(&v.name).ok());
+                let mut gefunden: Option<(u32, Projekt)> = None;
+                if let Some(zeitleiste) = kandidaten {
+                    for v in zeitleiste {
+                        if let Ok(p) = speicher.version_laden(v.nummer) {
+                            gefunden = Some((v.nummer, p));
+                            break;
+                        }
+                    }
+                } else if let Some(v) = &letzte
+                    && let Ok(p) = speicher.version_laden(v.nummer)
+                {
+                    gefunden = Some((v.nummer, p));
+                }
+                let Some((nr, basis)) = gefunden else { return Err(fehler(e)) };
+                let kaputt = freier_kaputt_pfad(&speicher.projektdatei());
                 let _ = std::fs::rename(speicher.projektdatei(), &kaputt);
                 let _ = speicher.arbeitsstand_schreiben(&basis);
+                hinweise.push(format!(
+                    "projekt.json war beschädigt und wurde als „{}“ gesichert – letzte intakte Version v{nr} geöffnet.",
+                    kaputt.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()
+                ));
                 (basis.clone(), basis, None)
             }
         };
+        let mut unbekannte = basis.unbekannte_eigene_geraete();
+        if unbekannte.is_empty()
+            && let Some(a) = &ausstehend
+        {
+            unbekannte = a.projekt.unbekannte_eigene_geraete();
+        }
+        if !unbekannte.is_empty() {
+            let mut namen: Vec<String> = unbekannte.iter().map(|(k, _, art)| format!("„{art}“ auf {k}")).collect();
+            namen.sort();
+            namen.dedup();
+            let vorschau = if namen.len() > 3 {
+                format!("{} und {} weitere", namen[..3].join(", "), namen.len() - 3)
+            } else {
+                namen.join(", ")
+            };
+            hinweise.push(format!(
+                "Unbekannte OSYNTH-Geräte ({vorschau}) laufen in Umgehung; ihre Einstellungen bleiben beim Speichern erhalten."
+            ));
+        }
         let mut s = Sitzung::mit(speicher, basis.clone(), basis, ausstehend);
         s.auf_platte = arbeitsstand;
+        s.hinweise = hinweise;
         Ok(s)
     }
 
@@ -212,7 +257,18 @@ impl Sitzung {
             letzte_autosicherung: Instant::now(),
             ausstehend,
             verlauf: Mutex::new(None),
+            hinweise: Vec::new(),
         }
+    }
+
+    /// Hinweise vom Öffnen (z. B. unbekannte Geräte oder Wiederherstellung) einmalig abholen.
+    pub fn hinweise_abholen(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.hinweise)
+    }
+
+    /// Aktuelle Hinweise ohne Leeren lesen (für Tests/Diagnose).
+    pub fn hinweise(&self) -> &[String] {
+        &self.hinweise
     }
 
     pub fn ordner(&self) -> &Path {
@@ -618,6 +674,25 @@ pub fn zuletzt_in(datei: &Path) -> Vec<PathBuf> {
     liste.into_iter().filter(|p| p.join("verlauf").is_dir()).collect()
 }
 
+fn freier_kaputt_pfad(projektdatei: &Path) -> PathBuf {
+    let basis = projektdatei.with_extension("json.kaputt");
+    if std::fs::symlink_metadata(&basis).is_err() {
+        return basis;
+    }
+    let stempel = Local::now().format("%Y%m%d-%H%M%S");
+    let mit_zeit = projektdatei.with_extension(format!("json.kaputt.{stempel}"));
+    if std::fs::symlink_metadata(&mit_zeit).is_err() {
+        return mit_zeit;
+    }
+    for n in 2..1000u32 {
+        let p = projektdatei.with_extension(format!("json.kaputt.{stempel}-{n}"));
+        if std::fs::symlink_metadata(&p).is_err() {
+            return p;
+        }
+    }
+    mit_zeit
+}
+
 pub fn zuletzt_merken_in(datei: &Path, ordner: &Path) -> Result<(), String> {
     let ordner = std::fs::canonicalize(ordner).unwrap_or_else(|_| ordner.to_path_buf());
     let mut liste = zuletzt_in(datei);
@@ -627,9 +702,20 @@ pub fn zuletzt_merken_in(datei: &Path, ordner: &Path) -> Result<(), String> {
     if let Some(o) = datei.parent() {
         std::fs::create_dir_all(o).map_err(fehler)?;
     }
-    let tmp = datei.with_extension(format!("tmp-{}", std::process::id()));
-    std::fs::write(&tmp, serde_json::to_vec_pretty(&liste).map_err(fehler)?).map_err(fehler)?;
-    std::fs::rename(&tmp, datei).map_err(fehler)
+    let bytes = serde_json::to_vec_pretty(&liste).map_err(fehler)?;
+    let tmp = datei.with_extension(format!("tmp-{}-{}", std::process::id(), Local::now().timestamp_subsec_nanos()));
+    let res = (|| -> std::io::Result<()> {
+        use std::io::Write;
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(&bytes)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, datei)
+    })();
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    res.map_err(fehler)
 }
 
 // ---------------------------------------------------------------------------
@@ -1385,5 +1471,70 @@ mod tests {
         assert_eq!(zuletzt_in(&liste), [ka.clone(), kb]);
         std::fs::remove_dir_all(&b).unwrap();
         assert_eq!(zuletzt_in(&liste), [ka], "gelöschte Projekte fallen raus");
+    }
+
+    #[test]
+    fn oeffnen_mit_unbekanntem_geraet_warnt_und_bewahrt_daten() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ordner = tmp.path().join("Unbenannt3");
+        {
+            let mut s = Sitzung::neu(&ordner, "Unbenannt 3").unwrap();
+            let sp = s.projekt.spur_hinzufuegen("Lead", osynth_modell::SpurArt::Audio);
+            sp.kanal.eigenes_geraet_hinzufuegen(osynth_modell::EigenArt::KanalEq);
+            s.speichern(Some("v1")).unwrap();
+        }
+        // Unbekanntes Gerät in projekt.json schreiben
+        let pdatei = ordner.join("projekt.json");
+        let mut val: serde_json::Value = serde_json::from_slice(&std::fs::read(&pdatei).unwrap()).unwrap();
+        let roh = serde_json::json!({ "art": "zukunft_lfo", "rate": 4.0, "kurve": [0.0, 1.0] });
+        val["spuren"][0]["kanal"]["geraete"][0]["eigen"] = roh.clone();
+        std::fs::write(&pdatei, serde_json::to_vec_pretty(&val).unwrap()).unwrap();
+
+        let mut s = Sitzung::oeffnen(&ordner).expect("unbekanntes Gerät darf Laden nicht abbrechen");
+        assert!(s.hinweise().iter().any(|h| h.contains("zukunft_lfo")), "Warnung fehlt: {:?}", s.hinweise());
+        assert!(s.wiederherstellbar().is_some());
+        s.autosicherung_uebernehmen();
+        s.speichern(Some("v2")).unwrap();
+        let neu_val = serde_json::to_value(&s.projekt).unwrap();
+        assert_eq!(neu_val["spuren"][0]["kanal"]["geraete"][0]["eigen"], roh);
+    }
+
+    #[test]
+    fn format_zu_neu_loest_keinen_stillen_rueckfall_aus() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ordner = tmp.path().join("NeuFormat");
+        {
+            let mut s = Sitzung::neu(&ordner, "Zukunft").unwrap();
+            s.speichern(Some("v1")).unwrap();
+        }
+        let pdatei = ordner.join("projekt.json");
+        let mut val: serde_json::Value = serde_json::from_slice(&std::fs::read(&pdatei).unwrap()).unwrap();
+        val["format"] = serde_json::json!(osynth_modell::FORMAT + 10);
+        let original_bytes = serde_json::to_vec_pretty(&val).unwrap();
+        std::fs::write(&pdatei, &original_bytes).unwrap();
+
+        let err = Sitzung::oeffnen(&ordner).err().expect("FormatZuNeu muss Fehler liefern");
+        assert!(err.contains("neuer"), "{err}");
+        // projekt.json darf NICHT überschrieben oder nach .kaputt verschoben worden sein!
+        assert_eq!(std::fs::read(&pdatei).unwrap(), original_bytes);
+        assert!(!ordner.join("projekt.json.kaputt").exists());
+    }
+
+    #[test]
+    fn w13c_wiederherstellung_ueberschreibt_altes_kaputt_nicht_und_meldet_hinweis() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ordner = tmp.path().join("KaputtBackup");
+        {
+            let mut s = Sitzung::neu(&ordner, "Test").unwrap();
+            s.projekt.tempo = 123.0;
+            s.speichern(Some("v1")).unwrap();
+        }
+        std::fs::write(ordner.join("projekt.json.kaputt"), b"altes-backup").unwrap();
+        std::fs::write(ordner.join("projekt.json"), b"{abgeschnitten").unwrap();
+
+        let s = Sitzung::oeffnen(&ordner).expect("muss aus v1 wiederherstellen");
+        assert_eq!(s.projekt.tempo, 123.0);
+        assert!(s.hinweise().iter().any(|h| h.contains("beschädigt")), "Hinweis fehlt: {:?}", s.hinweise());
+        assert_eq!(std::fs::read(ordner.join("projekt.json.kaputt")).unwrap(), b"altes-backup");
     }
 }

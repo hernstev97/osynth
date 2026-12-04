@@ -26,11 +26,21 @@ fn band_text(b: &EqBand) -> String {
 
 pub(super) fn vergleiche(alt: &EigenGeraet, neu: &EigenGeraet) -> Texte {
     let mut t = Texte::default();
+    if let (EigenGeraet::Unbekannt(a), EigenGeraet::Unbekannt(n)) = (alt, neu) {
+        if a.art != n.art {
+            t.geaendert.push(format!("durch ein anderes Gerät ersetzt („{}“ → „{}“)", a.art, n.art));
+        } else if a != n {
+            t.geaendert.push(format!("unbekanntes Gerät „{}“ geändert", n.art));
+        }
+        return t;
+    }
     if alt.art() != neu.art() {
         t.geaendert.push("durch ein anderes Gerät ersetzt".into());
         return t;
     }
-    let art = neu.art();
+    let Some(art) = neu.art() else {
+        return t;
+    };
     // angelegte und gelöschte Bänder des EQ als Ganzes nennen, nicht Wert für Wert
     let mut uebersprungen: Vec<u8> = Vec::new();
     if let (EigenGeraet::KanalEq(a), EigenGeraet::KanalEq(n)) = (alt, neu) {
