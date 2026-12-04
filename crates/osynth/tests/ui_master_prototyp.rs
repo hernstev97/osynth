@@ -12,12 +12,13 @@ use egui_kittest::kittest::Queryable;
 use osynth::analog_rack;
 use osynth::app::{App, Start};
 use osynth::dotmatrix::{self, LedFarbe};
-use osynth::eigen::{Umfeld, aufab, clipper, delay, eq, kompressor, lfo, limiter, reverb, transient, werkzeug};
+use osynth::eigen::{Umfeld, aufab, chorus, clipper, delay, eq, flanger, kompressor, lfo, limiter, phaser, reverb, transient, werkzeug};
 use osynth::theme::{self, OberflaechenThema};
 use osynth::zustand::UntenReiter;
 use osynth_modell::{
-    AufAbEinstellung, ClipEinstellung, DelayEinstellung, EigenGeraet, EqEinstellung, KompEinstellung, KompTyp,
-    LfoEinstellung, LimiterEinstellung, ReverbEinstellung, ReverbModus, TransientEinstellung, WerkzeugEinstellung,
+    AufAbEinstellung, ChorusEinstellung, ClipEinstellung, DelayEinstellung, EigenGeraet, EqEinstellung,
+    FlangerEinstellung, KompEinstellung, KompTyp, LfoEinstellung, LimiterEinstellung, PhaserEinstellung,
+    ReverbEinstellung, ReverbModus, TransientEinstellung, WerkzeugEinstellung,
 };
 use std::time::Instant;
 
@@ -61,6 +62,9 @@ fn null_hz_idle_repaints_fuer_alle_neuen_module_in_beiden_themes() {
         rev_hall: ReverbEinstellung,
         rev_platte: ReverbEinstellung,
         del: DelayEinstellung,
+        cho: ChorusEinstellung,
+        fla: FlangerEinstellung,
+        pha: PhaserEinstellung,
     }
     let mut z = AlleModule {
         eq: EqEinstellung::default(),
@@ -74,11 +78,14 @@ fn null_hz_idle_repaints_fuer_alle_neuen_module_in_beiden_themes() {
         rev_hall: ReverbEinstellung::default(),
         rev_platte: ReverbEinstellung { modus: ReverbModus::Plattenhall, ..Default::default() },
         del: DelayEinstellung::default(),
+        cho: ChorusEinstellung::default(),
+        fla: FlangerEinstellung::default(),
+        pha: PhaserEinstellung::default(),
     };
 
     for thema in [OberflaechenThema::NachtAlu, OberflaechenThema::AluHell] {
         let mut h = Harness::builder()
-            .with_size(vec2(2100.0, 1080.0))
+            .with_size(vec2(2100.0, 1340.0))
             .with_step_dt(1.0 / 60.0)
             .with_context_setup(move |ctx| {
                 theme::einrichten(ctx);
@@ -107,6 +114,9 @@ fn null_hz_idle_repaints_fuer_alle_neuen_module_in_beiden_themes() {
                     reverb::kurz(ui, Rect::from_min_size(pos2(10.0, 770.0), vec2(reverb::KURZ_BREITE, 236.0)), &mut st.rev_hall, &u("rh1"));
                     reverb::kurz(ui, Rect::from_min_size(pos2(670.0, 770.0), vec2(reverb::KURZ_BREITE, 236.0)), &mut st.rev_platte, &u("rp1"));
                     delay::kurz(ui, Rect::from_min_size(pos2(1330.0, 770.0), vec2(delay::KURZ_BREITE, 236.0)), &mut st.del, &u("d1"));
+                    chorus::kurz(ui, Rect::from_min_size(pos2(10.0, 1020.0), vec2(chorus::KURZ_BREITE, 236.0)), &mut st.cho, &u("ch1"));
+                    flanger::kurz(ui, Rect::from_min_size(pos2(610.0, 1020.0), vec2(flanger::KURZ_BREITE, 236.0)), &mut st.fla, &u("fl1"));
+                    phaser::kurz(ui, Rect::from_min_size(pos2(1210.0, 1020.0), vec2(phaser::KURZ_BREITE, 236.0)), &mut st.pha, &u("ph1"));
                 },
                 AlleModule {
                     eq: z.eq.clone(),
@@ -120,6 +130,9 @@ fn null_hz_idle_repaints_fuer_alle_neuen_module_in_beiden_themes() {
                     rev_hall: z.rev_hall.clone(),
                     rev_platte: z.rev_platte.clone(),
                     del: z.del.clone(),
+                    cho: z.cho.clone(),
+                    fla: z.fla.clone(),
+                    pha: z.pha.clone(),
                 },
             );
         h.run_steps(6);

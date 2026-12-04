@@ -1230,6 +1230,54 @@ fn rack_klammer_info(pl: &Plugin) -> RackKlammerInfo {
                 fuss_anteil: Some((d.feedback / 1.15).clamp(0.0, 1.0) as f32),
                 fuss_rechts: if d.freeze { "FREEZE".into() } else { format!("FB {:.0}%", d.feedback * 100.0) },
             },
+            Eg::Chorus(c) => {
+                let ist_analog = c.charakter != osynth_modell::ChorusCharakter::Sauber || c.modus == osynth_modell::ChorusModus::JunoBbd;
+                RackKlammerInfo {
+                    linie: "A",
+                    badge_zusatz: if ist_analog { c.charakter.kurz() } else { "" },
+                    ist_analog,
+                    fuss_links: if pl.umgangen {
+                        "UMGANGEN".into()
+                    } else {
+                        format!("{} · {}", c.modus.kurz().to_uppercase(), c.charakter.kurz().to_uppercase())
+                    },
+                    fuss_anteil: Some(c.mix.clamp(0.0, 1.0) as f32),
+                    fuss_rechts: format!("MIX {:.0}%", c.mix * 100.0),
+                }
+            }
+            Eg::Flanger(f) => {
+                let ist_tzf = f.modus == osynth_modell::FlangerModus::ThroughZero;
+                let ist_analog = f.modus != osynth_modell::FlangerModus::Klassisch;
+                RackKlammerInfo {
+                    linie: "A",
+                    badge_zusatz: if ist_tzf { "TZF" } else if ist_analog { f.modus.kurz() } else { "" },
+                    ist_analog,
+                    fuss_links: if pl.umgangen {
+                        "UMGANGEN".into()
+                    } else if ist_tzf {
+                        "THRU-ZERO · PDC 5MS".into()
+                    } else {
+                        format!("A-LINIE · {}", f.modus.kurz().to_uppercase())
+                    },
+                    fuss_anteil: Some(f.feedback.abs().clamp(0.0, 1.0) as f32),
+                    fuss_rechts: format!("FB {:+.0}%", f.feedback * 100.0),
+                }
+            }
+            Eg::Phaser(ph) => {
+                let ist_analog = ph.charakter != osynth_modell::PhaserCharakter::Sauber;
+                RackKlammerInfo {
+                    linie: "A",
+                    badge_zusatz: if ph.modus.ist_barberpole() { "BARBER" } else if ist_analog { ph.charakter.kurz() } else { "" },
+                    ist_analog,
+                    fuss_links: if pl.umgangen {
+                        "UMGANGEN".into()
+                    } else {
+                        format!("{} · {}", ph.modus.kurz().to_uppercase(), ph.charakter.kurz().to_uppercase())
+                    },
+                    fuss_anteil: Some(ph.tiefe.clamp(0.0, 1.0) as f32),
+                    fuss_rechts: format!("TIEFE {:.0}%", ph.tiefe * 100.0),
+                }
+            }
         }
     } else {
         RackKlammerInfo {

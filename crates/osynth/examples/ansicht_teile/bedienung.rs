@@ -293,6 +293,30 @@ fn geraet_bild(aus: &Path, datei: &str, art: EigenArt) {
                 }
                 dsp_fuettern(pl.eigen.as_ref().unwrap(), 140)
             }
+            EigenArt::Chorus => {
+                if let Some(EigenGeraet::Chorus(c)) = &mut pl.eigen
+                    && let Some(p) = osynth_modell::chorus_werks_preset("Vintage · Juno-60 Modus II")
+                {
+                    **c = p;
+                }
+                dsp_fuettern(pl.eigen.as_ref().unwrap(), 140)
+            }
+            EigenArt::Flanger => {
+                if let Some(EigenGeraet::Flanger(f)) = &mut pl.eigen
+                    && let Some(p) = osynth_modell::flanger_werks_preset("TZF · Abbey Road Nullpunkt")
+                {
+                    **f = p;
+                }
+                dsp_fuettern(pl.eigen.as_ref().unwrap(), 140)
+            }
+            EigenArt::Phaser => {
+                if let Some(EigenGeraet::Phaser(ph)) = &mut pl.eigen
+                    && let Some(p) = osynth_modell::phaser_werks_preset("Barberpole · Endlos Aufstieg ↑")
+                {
+                    **ph = p;
+                }
+                dsp_fuettern(pl.eigen.as_ref().unwrap(), 140)
+            }
         };
         let pid = pl.id.clone();
         let sid = s.id.clone();

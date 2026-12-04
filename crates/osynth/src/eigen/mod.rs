@@ -51,12 +51,16 @@ use std::sync::atomic::Ordering;
 // OSY-110: Dreiband-Kompressor auf- und abwärts
 pub mod aufab;
 pub mod bedien;
+// OSY-139: Modulations-FX (Chorus, Flanger & Phaser)
+pub mod chorus;
 // OSY-108: Clipper
 pub mod clipper;
 // OSY-125: Flaggschiff-Delay (Echo)
 pub mod delay;
 mod ebene;
 pub mod eq;
+// OSY-139: OSYNTH Flanger
+pub mod flanger;
 pub mod kompressor;
 pub mod kurve;
 // OSY-112: L-Faux (Kurvenformer, Trance-Gate, Filter & Pan)
@@ -64,6 +68,8 @@ pub mod lfo;
 pub mod limiter;
 // Limiter (OSY-60) und Multiband-Dynamik (OSY-61) im Aussehen ihrer Vorbilder
 pub mod multiband;
+// OSY-139: OSYNTH Phaser
+pub mod phaser;
 // plastische Bausteine im Rack-Stil (Kompressor)
 pub mod rack;
 // OSY-124: Flaggschiff-Reverb (Raumhall)
@@ -312,6 +318,9 @@ fn grundgroesse(art: EigenArt) -> egui::Vec2 {
         EigenArt::LfoTool => lfo::GRUNDGROESSE,
         EigenArt::Reverb => reverb::GRUNDGROESSE,
         EigenArt::Delay => delay::GRUNDGROESSE,
+        EigenArt::Chorus => chorus::GRUNDGROESSE,
+        EigenArt::Flanger => flanger::GRUNDGROESSE,
+        EigenArt::Phaser => phaser::GRUNDGROESSE,
     };
     g + vec2(0.0, KOPF_H)
 }
@@ -330,6 +339,9 @@ fn mindestgroesse(art: EigenArt) -> egui::Vec2 {
         EigenArt::LfoTool => lfo::MINDESTGROESSE + vec2(0.0, KOPF_H),
         EigenArt::Reverb => reverb::MINDESTGROESSE + vec2(0.0, KOPF_H),
         EigenArt::Delay => delay::MINDESTGROESSE + vec2(0.0, KOPF_H),
+        EigenArt::Chorus => chorus::MINDESTGROESSE + vec2(0.0, KOPF_H),
+        EigenArt::Flanger => flanger::MINDESTGROESSE + vec2(0.0, KOPF_H),
+        EigenArt::Phaser => phaser::MINDESTGROESSE + vec2(0.0, KOPF_H),
     }
 }
 
@@ -801,6 +813,9 @@ pub fn inhalt(ui: &mut Ui, d: &mut Inhalt) -> bool {
         Some(EigenGeraet::LfoTool(l)) => lfo::fenster(&mut kind, l, &u),
         Some(EigenGeraet::Reverb(r)) => reverb::fenster(&mut kind, r, &u),
         Some(EigenGeraet::Delay(del)) => delay::fenster(&mut kind, del, &u),
+        Some(EigenGeraet::Chorus(ch)) => chorus::fenster(&mut kind, ch, &u),
+        Some(EigenGeraet::Flanger(fl)) => flanger::fenster(&mut kind, fl, &u),
+        Some(EigenGeraet::Phaser(ph)) => phaser::fenster(&mut kind, ph, &u),
         None => {}
     }
     zu
@@ -870,6 +885,9 @@ pub fn hat_detailfenster(art: EigenArt) -> bool {
             | EigenArt::LfoTool
             | EigenArt::Reverb
             | EigenArt::Delay
+            | EigenArt::Chorus
+            | EigenArt::Flanger
+            | EigenArt::Phaser
     )
 }
 
@@ -888,6 +906,9 @@ pub fn kurz_breite(pl: &Plugin) -> Option<f32> {
         EigenArt::LfoTool => lfo::KURZ_BREITE,
         EigenArt::Reverb => reverb::KURZ_BREITE,
         EigenArt::Delay => delay::KURZ_BREITE,
+        EigenArt::Chorus => chorus::KURZ_BREITE,
+        EigenArt::Flanger => flanger::KURZ_BREITE,
+        EigenArt::Phaser => phaser::KURZ_BREITE,
     })
 }
 
@@ -912,6 +933,9 @@ pub fn kurz(ui: &mut Ui, rect: Rect, pl: &mut Plugin, engine: &Engine) {
         Some(EigenGeraet::LfoTool(l)) => lfo::kurz(ui, rect, l, &u),
         Some(EigenGeraet::Reverb(r)) => reverb::kurz(ui, rect, r, &u),
         Some(EigenGeraet::Delay(d)) => delay::kurz(ui, rect, d, &u),
+        Some(EigenGeraet::Chorus(c)) => chorus::kurz(ui, rect, c, &u),
+        Some(EigenGeraet::Flanger(f)) => flanger::kurz(ui, rect, f, &u),
+        Some(EigenGeraet::Phaser(p)) => phaser::kurz(ui, rect, p, &u),
         None => {}
     }
 }
@@ -1004,7 +1028,23 @@ mod tests {
         let l = plugin_infos();
         assert_eq!(
             l.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(),
-            ["Kanal-EQ", "Kompressor", "Kanal-Werkzeug", "Limiter", "Multiband", "OSYNTH Sampler", "Clipper", "Transient-Shaper", "Überdreht", "L-Faux", "Raumhall", "Echo"]
+            [
+                "Kanal-EQ",
+                "Kompressor",
+                "Kanal-Werkzeug",
+                "Limiter",
+                "Multiband",
+                "OSYNTH Sampler",
+                "Clipper",
+                "Transient-Shaper",
+                "Überdreht",
+                "L-Faux",
+                "Raumhall",
+                "Echo",
+                "Chorus",
+                "Flanger",
+                "Phaser"
+            ]
         );
         assert!(l.iter().all(|i| i.format == PluginFormat::Eigen && i.hersteller == "OSYNTH" && i.pfad.is_empty()));
         assert!(l[..5].iter().chain(&l[6..]).all(|i| !i.instrument));
@@ -1015,6 +1055,9 @@ mod tests {
         assert_eq!(l[9].plugin_id, osynth_modell::LFO_KENNUNG);
         assert_eq!(l[10].plugin_id, osynth_modell::REVERB_KENNUNG);
         assert_eq!(l[11].plugin_id, osynth_modell::DELAY_KENNUNG);
+        assert_eq!(l[12].plugin_id, osynth_modell::CHORUS_KENNUNG);
+        assert_eq!(l[13].plugin_id, osynth_modell::FLANGER_KENNUNG);
+        assert_eq!(l[14].plugin_id, osynth_modell::PHASER_KENNUNG);
         assert_eq!(l[0].plugin_id, osynth_modell::EQ_KENNUNG);
         assert_eq!(l[4].plugin_id, osynth_modell::MULTIBAND_KENNUNG);
         assert_eq!(l[5].plugin_id, osynth_modell::SAMPLER_KENNUNG);

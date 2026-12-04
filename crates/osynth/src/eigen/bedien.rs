@@ -77,6 +77,10 @@ pub fn wert_lesen(text: &str, b: &ParamBereich) -> Option<f64> {
         }
         ParamEinheit::Db => (t.strip_suffix("db").unwrap_or(&t), 1.0),
         ParamEinheit::Prozent => (t.strip_suffix('%').unwrap_or(&t), 0.01),
+        ParamEinheit::Grad => (
+            t.strip_suffix('°').or_else(|| t.strip_suffix("grad")).or_else(|| t.strip_suffix("deg")).unwrap_or(&t),
+            1.0,
+        ),
         ParamEinheit::Verhaeltnis => (t.strip_suffix(":1").unwrap_or(&t), 1.0),
         _ => (t.as_str(), 1.0),
     };
@@ -89,6 +93,7 @@ pub fn eingabe_text(wert: f64, b: &ParamBereich) -> String {
     let stellen = match b.einheit {
         ParamEinheit::Hz => if wert >= 100.0 { 0 } else { 1 },
         ParamEinheit::Prozent => return theme::zahl(wert * 100.0, 0),
+        ParamEinheit::Grad => 0,
         ParamEinheit::Keine => 2,
         _ => 1,
     };
