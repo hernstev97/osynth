@@ -1278,6 +1278,23 @@ fn rack_klammer_info(pl: &Plugin) -> RackKlammerInfo {
                     fuss_rechts: format!("TIEFE {:.0}%", ph.tiefe * 100.0),
                 }
             }
+            Eg::Analyse(an) => {
+                let warn = an.abhoeren.ist_warnung();
+                RackKlammerInfo {
+                    linie: "A",
+                    badge_zusatz: if warn { an.abhoeren.kurz() } else { an.layout.name() },
+                    ist_analog: warn,
+                    fuss_links: if pl.umgangen {
+                        "UMGANGEN".into()
+                    } else if warn {
+                        format!("ABHÖR-WARNUNG · {}", an.abhoeren.name().to_uppercase())
+                    } else {
+                        format!("A-LINIE · {} · STEREO", an.layout.name().to_uppercase())
+                    },
+                    fuss_anteil: None,
+                    fuss_rechts: an.rack_breite.name().to_uppercase(),
+                }
+            }
         }
     } else {
         RackKlammerInfo {
@@ -1326,6 +1343,15 @@ fn geraet(
     let cy = kopf.center().y;
     let power_r = Rect::from_center_size(pos2(x + theme::H_XS / 2.0, cy), vec2(theme::H_XS, theme::H_XS));
     let fenster_r = Rect::from_center_size(pos2(kopf.right() - theme::abstand::S - theme::H_XS / 2.0, cy), vec2(theme::H_XS, theme::H_XS));
+    // OSY-111: 3-stufiger Rack-Breiten-Umschalter (`S | B | XL`) direkt im Rack-Header von OSYNTH Analyse
+    let ist_analyse = matches!(pl.eigen, Some(osynth_modell::EigenGeraet::Analyse(_)));
+    let breite_w = 72.0f32;
+    let breite_rechts = if kann_popout { fenster_r.left() - theme::abstand::XS } else { kopf.right() - theme::abstand::S };
+    let breite_r = if ist_analyse && breite_rechts - power_r.right() >= breite_w + 88.0 {
+        Some(Rect::from_min_size(pos2(breite_rechts - breite_w, cy - 9.0), vec2(breite_w, 18.0)))
+    } else {
+        None
+    };
 
     // OSY-120: Ziehschwelle trennt Alt+Klick (Entfernen) und Alt+Ziehen (Kopieren) sauber
     let mods = ui.input(|inp| inp.modifiers);
@@ -1333,7 +1359,12 @@ fn geraet(
         && !wird_gezogen
         && kopf_resp.dragged_by(egui::PointerButton::Primary)
         && ui.input(|inp| match (inp.pointer.press_origin(), inp.pointer.interact_pos()) {
-            (Some(a), Some(b)) => !power_r.contains(a) && !(kann_popout && fenster_r.contains(a)) && a.distance(b) >= mixer::ZIEH_SCHWELLE,
+            (Some(a), Some(b)) => {
+                !power_r.contains(a)
+                    && !(kann_popout && fenster_r.contains(a))
+                    && !breite_r.is_some_and(|br| br.contains(a))
+                    && a.distance(b) >= mixer::ZIEH_SCHWELLE
+            }
             _ => false,
         })
     {
@@ -1375,10 +1406,44 @@ fn geraet(
         kopf.right() - theme::abstand::S
     };
 
-    // Klick-Gesten am Gerätekopf (nicht über Power/Popout): Alt+Klick entfernt, Strg+Klick
-    // schaltet um, Doppelklick öffnet (falls Detailfenster vorhanden).
+    // OSY-111: 3-stufiger Rack-Breiten-Umschalter (`S | B | XL`) direkt im Rack-Header
+    if let (Some(br), Some(osynth_modell::EigenGeraet::Analyse(an))) = (breite_r, &mut pl.eigen) {
+        p.rect_filled(br, theme::ecke_s(), theme::ctl());
+        malen::rahmen(&p, br, theme::RADIUS_S, theme::key_edge());
+        let stufen = osynth_modell::AnalyseRackBreite::ALLE;
+        let seg_b = br.width() / stufen.len() as f32;
+        for (idx, stufe) in stufen.into_iter().enumerate() {
+            let sr = Rect::from_min_size(pos2(br.left() + idx as f32 * seg_b, br.top()), vec2(seg_b, br.height())).shrink(1.0);
+            let aktiv = an.rack_breite == stufe;
+            let resp = ui.interact(sr, id.with(("analyse-breite", idx)), Sense::click());
+            let label = format!("Rack-Breite: {}", stufe.name());
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, aktiv, &label));
+            if aktiv {
+                p.rect_filled(sr, theme::ecke_s(), theme::akzent());
+            } else if resp.hovered() {
+                p.rect_filled(sr, theme::ecke_s(), theme::ctl_hover());
+            }
+            p.text(
+                sr.center(),
+                Align2::CENTER_CENTER,
+                stufe.kurz(),
+                if aktiv { theme::schrift_semibold(theme::FS_MIKRO) } else { theme::schrift(theme::FS_MIKRO) },
+                if aktiv { theme::akzent_text() } else if resp.hovered() { theme::t_hi() } else { theme::rack_rail_sub() },
+            );
+            let tipp = format!("Rack-Breite {} ({:.0} px)", stufe.name(), stufe.breite_pt());
+            if resp.on_hover_text(tipp).clicked() && !eingefroren {
+                an.rack_breite = stufe;
+            }
+        }
+        rechts = br.left() - theme::abstand::XS;
+    }
+
+    // Klick-Gesten am Gerätekopf (nicht über Power/Popout/Rack-Breite): Alt+Klick entfernt,
+    // Strg+Klick schaltet um, Doppelklick öffnet (falls Detailfenster vorhanden).
     if !wird_gezogen && kopf_resp.clicked() {
-        let auf_knopf = kopf_resp.interact_pointer_pos().is_some_and(|q| power_r.contains(q) || (kann_popout && fenster_r.contains(q)));
+        let auf_knopf = kopf_resp.interact_pointer_pos().is_some_and(|q| {
+            power_r.contains(q) || (kann_popout && fenster_r.contains(q)) || breite_r.is_some_and(|br| br.contains(q))
+        });
         if !auf_knopf {
             if mods.alt && !mods.command && !eingefroren {
                 aktion = Some(GeraetAktion::Entfernen(i));
@@ -1388,7 +1453,9 @@ fn geraet(
         }
     }
     if kann_popout && !wird_gezogen && !mods.alt && !mods.command && kopf_resp.double_clicked() {
-        let auf_knopf = kopf_resp.interact_pointer_pos().is_some_and(|q| power_r.contains(q) || fenster_r.contains(q));
+        let auf_knopf = kopf_resp
+            .interact_pointer_pos()
+            .is_some_and(|q| power_r.contains(q) || fenster_r.contains(q) || breite_r.is_some_and(|br| br.contains(q)));
         if !auf_knopf {
             fenster_oeffnen_von(engine, ui.ctx(), pl);
         }
@@ -1431,10 +1498,19 @@ fn geraet(
         p.text(br.center(), Align2::CENTER_CENTER, &badge_txt, badge_font, bfg);
         rechts = br.left() - theme::abstand::S;
     }
-    // Slot-Index (`01`) + Name
+    // Slot-Index (`01`) + optional Warn-LED (OSY-111 Abhör-Warnung) + Name
     let idx_txt = format!("{:02}", i + 1);
     let idx_r = p.text(pos2(x, cy), Align2::LEFT_CENTER, &idx_txt, theme::schrift_semibold(theme::FS_KLEIN), theme::rack_rail_sub());
     x = idx_r.max.x + theme::abstand::XS;
+    if let Some(osynth_modell::EigenGeraet::Analyse(an)) = &pl.eigen
+        && an.abhoeren.ist_warnung()
+    {
+        let warn_col = if an.abhoeren == osynth_modell::AnalyseAbhoeren::Side { theme::red() } else { theme::amber() };
+        let c = pos2(x + 4.0, cy);
+        p.circle_filled(c, 5.2, theme::deckend(warn_col, 0.25));
+        p.circle_filled(c, 3.0, warn_col);
+        x += 12.0;
+    }
     let _ = widgets::text_gekuerzt(
         &p,
         Rect::from_x_y_ranges(x..=rechts.max(x + 20.0), kopf.y_range()),

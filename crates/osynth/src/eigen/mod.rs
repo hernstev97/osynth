@@ -48,6 +48,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+// OSY-111: OSYNTH Analyse (Modulares Metering- & Visualisierungs-Plugin)
+pub mod analyse;
 // OSY-110: Dreiband-Kompressor auf- und abwärts
 pub mod aufab;
 pub mod bedien;
@@ -321,6 +323,7 @@ fn grundgroesse(art: EigenArt) -> egui::Vec2 {
         EigenArt::Chorus => chorus::GRUNDGROESSE,
         EigenArt::Flanger => flanger::GRUNDGROESSE,
         EigenArt::Phaser => phaser::GRUNDGROESSE,
+        EigenArt::Analyse => analyse::GRUNDGROESSE,
     };
     g + vec2(0.0, KOPF_H)
 }
@@ -342,6 +345,7 @@ fn mindestgroesse(art: EigenArt) -> egui::Vec2 {
         EigenArt::Chorus => chorus::MINDESTGROESSE + vec2(0.0, KOPF_H),
         EigenArt::Flanger => flanger::MINDESTGROESSE + vec2(0.0, KOPF_H),
         EigenArt::Phaser => phaser::MINDESTGROESSE + vec2(0.0, KOPF_H),
+        EigenArt::Analyse => analyse::MINDESTGROESSE + vec2(0.0, KOPF_H),
     }
 }
 
@@ -816,6 +820,7 @@ pub fn inhalt(ui: &mut Ui, d: &mut Inhalt) -> bool {
         Some(EigenGeraet::Chorus(ch)) => chorus::fenster(&mut kind, ch, &u),
         Some(EigenGeraet::Flanger(fl)) => flanger::fenster(&mut kind, fl, &u),
         Some(EigenGeraet::Phaser(ph)) => phaser::fenster(&mut kind, ph, &u),
+        Some(EigenGeraet::Analyse(an)) => analyse::fenster(&mut kind, an, &u),
         None => {}
     }
     zu
@@ -860,6 +865,19 @@ fn fensterkopf(ui: &mut Ui, kopf: Rect, d: &mut Inhalt) -> bool {
     }
     let nb = widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(x..=rechts.max(x + 20.0), kopf.y_range()), Align2::LEFT_CENTER, &d.pl.name, theme::schrift_semibold(theme::FS_TITEL), if umgangen { theme::t_2() } else { theme::t_hi() });
     x += nb + theme::abstand::L;
+    if let Some(EigenGeraet::Analyse(an)) = &d.pl.eigen
+        && an.abhoeren.ist_warnung()
+        && x + 76.0 < rechts
+    {
+        let warn_col = if an.abhoeren == osynth_modell::AnalyseAbhoeren::Side { theme::red() } else { theme::amber() };
+        let badge_txt = format!("● {}", an.abhoeren.name().to_uppercase());
+        let badge_w = (widgets::textbreite(ui, &badge_txt, theme::schrift_semibold(theme::FS_KLEIN)) + 12.0).round();
+        let br = Rect::from_min_size(pos2(x, cy - 9.0), vec2(badge_w, 18.0));
+        p.rect_filled(br, theme::ecke_s(), theme::deckend(warn_col, 0.22));
+        p.rect_stroke(br, theme::ecke_s(), theme::strich(ui.pixels_per_point(), warn_col), egui::StrokeKind::Inside);
+        p.text(br.center(), Align2::CENTER_CENTER, &badge_txt, theme::schrift_semibold(theme::FS_KLEIN), warn_col);
+        x = br.right() + theme::abstand::M;
+    }
     if x + 30.0 < rechts {
         widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(x..=rechts, kopf.y_range()), Align2::LEFT_CENTER, d.kanal_name, theme::schrift(theme::FS_BASIS), theme::t_2());
     }
@@ -888,11 +906,15 @@ pub fn hat_detailfenster(art: EigenArt) -> bool {
             | EigenArt::Chorus
             | EigenArt::Flanger
             | EigenArt::Phaser
+            | EigenArt::Analyse
     )
 }
 
 /// Breite eines eigenen Geräts in der Geräte-Kette; `None` bei fremden Plugins.
 pub fn kurz_breite(pl: &Plugin) -> Option<f32> {
+    if let Some(EigenGeraet::Analyse(a)) = &pl.eigen {
+        return Some(analyse::kurz_breite(a));
+    }
     pl.eigen_art().map(|a| match a {
         EigenArt::KanalEq => eq::KURZ_BREITE,
         EigenArt::Kompressor => kompressor::KURZ_BREITE,
@@ -909,6 +931,7 @@ pub fn kurz_breite(pl: &Plugin) -> Option<f32> {
         EigenArt::Chorus => chorus::KURZ_BREITE,
         EigenArt::Flanger => flanger::KURZ_BREITE,
         EigenArt::Phaser => phaser::KURZ_BREITE,
+        EigenArt::Analyse => osynth_modell::AnalyseRackBreite::default().breite_pt(),
     })
 }
 
@@ -936,6 +959,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, pl: &mut Plugin, engine: &Engine) {
         Some(EigenGeraet::Chorus(c)) => chorus::kurz(ui, rect, c, &u),
         Some(EigenGeraet::Flanger(f)) => flanger::kurz(ui, rect, f, &u),
         Some(EigenGeraet::Phaser(p)) => phaser::kurz(ui, rect, p, &u),
+        Some(EigenGeraet::Analyse(a)) => analyse::kurz(ui, rect, a, &u),
         None => {}
     }
 }
@@ -1043,7 +1067,8 @@ mod tests {
                 "Echo",
                 "Chorus",
                 "Flanger",
-                "Phaser"
+                "Phaser",
+                "Analyse"
             ]
         );
         assert!(l.iter().all(|i| i.format == PluginFormat::Eigen && i.hersteller == "OSYNTH" && i.pfad.is_empty()));
@@ -1058,6 +1083,7 @@ mod tests {
         assert_eq!(l[12].plugin_id, osynth_modell::CHORUS_KENNUNG);
         assert_eq!(l[13].plugin_id, osynth_modell::FLANGER_KENNUNG);
         assert_eq!(l[14].plugin_id, osynth_modell::PHASER_KENNUNG);
+        assert_eq!(l[15].plugin_id, osynth_modell::ANALYSE_KENNUNG);
         assert_eq!(l[0].plugin_id, osynth_modell::EQ_KENNUNG);
         assert_eq!(l[4].plugin_id, osynth_modell::MULTIBAND_KENNUNG);
         assert_eq!(l[5].plugin_id, osynth_modell::SAMPLER_KENNUNG);

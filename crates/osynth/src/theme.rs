@@ -712,6 +712,46 @@ pub const ZIEH_SCHLEIER: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 90)
 #[inline] pub fn sampler_kurve_bg() -> Color32 { pal().sampler_kurve_bg }
 pub const SAMPLER_FADE_BG: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 96);
 
+// OSYNTH Analyse (OSY-111): OLED-Signalrollen (immer tiefschwarzer OLED-Grund in beiden Themes)
+pub const ANALYSE_MID: Color32 = rgb(0x22c88a);
+pub const ANALYSE_SIDE: Color32 = rgb(0xff6b2c);
+pub const ANALYSE_SIDE_UEBER: Color32 = rgb(0xff3b30);
+pub const ANALYSE_LINKS: Color32 = rgb(0x52b8ec);
+pub const ANALYSE_RECHTS: Color32 = rgb(0xff6b2c);
+pub const ANALYSE_STEREO: Color32 = rgb(0xe8e5dc);
+pub const ANALYSE_PEAK: Color32 = rgb(0xe8c33f);
+pub const ANALYSE_GONIO: Color32 = rgb(0x36d499);
+pub const ANALYSE_GONIO_KERN: Color32 = rgb(0xb8fae0);
+pub const ANALYSE_GONIO_GEGEN: Color32 = rgb(0xff4238);
+pub const ANALYSE_LUFS_M: Color32 = rgb(0x52b8ec);
+pub const ANALYSE_LUFS_S: Color32 = rgb(0x22c88a);
+pub const ANALYSE_LUFS_I: Color32 = rgb(0xf3f0e6);
+pub const ANALYSE_ZIEL: Color32 = rgb(0xe8c33f);
+
+/// Studio-Heatmap-Farbskala für das OSYNTH-Analyse-Spektrogramm (`0,0` = Boden … `1,0` = Decke).
+/// Bewusst ohne schreienden Regenbogen: OLED-Schwarz → Schiefer → Petrol → Smaragd → Bernstein → Signal-Orange → Warmweiß.
+pub fn analyse_spektrogramm_farbe(t: f32) -> Color32 {
+    const STOPS: [(f32, Color32); 7] = [
+        (0.00, rgb(0x090a0c)),
+        (0.18, rgb(0x131b2c)),
+        (0.38, rgb(0x1c4a6b)),
+        (0.58, rgb(0x238782)),
+        (0.76, rgb(0xd99326)),
+        (0.90, rgb(0xff5a1f)),
+        (1.00, rgb(0xf7f4ec)),
+    ];
+    let x = t.clamp(0.0, 1.0);
+    for w in STOPS.windows(2) {
+        let (t0, c0) = w[0];
+        let (t1, c1) = w[1];
+        if x <= t1 {
+            let f = if t1 > t0 { (x - t0) / (t1 - t0) } else { 0.0 };
+            return mischen(c0, c1, f);
+        }
+    }
+    STOPS[STOPS.len() - 1].1
+}
+
 /// Spurfarben (Index = `osynth_modell::Farbe`): präzise industrielle Studio-Pigmente
 /// aus der Master-Studie, auf `Nacht-Alu` wie auf `Alu-Hell` gleich klar lesbar.
 pub const SPURFARBEN: [Color32; 11] = [

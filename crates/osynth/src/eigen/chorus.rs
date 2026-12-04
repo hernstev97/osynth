@@ -346,7 +346,7 @@ fn oled_chorus_display(
         let live_y = cy - lfo_live[k].clamp(-1.0, 1.0) * amp_h;
         let marker_x = feld.left() + ((0.18 + k as f32 * 0.22).min(0.88)) * feld.width();
         p.circle_filled(pos2(marker_x, live_y), if gross { 3.6 } else { 2.6 }, theme::deckend(farben[k], 0.95 * dimm));
-        p.circle_stroke(pos2(marker_x, live_y), if gross { 3.6 } else { 2.6 }, Stroke::new(1.0, theme::deckend(theme::OLED_TEXT, 0.75 * dimm)));
+        p.circle_stroke(pos2(marker_x, live_y), if gross { 3.6 } else { 2.6 }, theme::strich(ppp, theme::deckend(theme::OLED_TEXT, 0.75 * dimm)));
     }
 
     // 3. Kopf-Telemetrie (im kompakten Inline-OLED kurz & überlappungsfrei)

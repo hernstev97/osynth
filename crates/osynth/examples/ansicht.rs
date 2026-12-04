@@ -140,6 +140,8 @@ mod lfo_workflow;
 mod reverb_delay;
 #[path = "ansicht_teile/modulation.rs"]
 mod modulation;
+#[path = "ansicht_teile/analyse.rs"]
+mod analyse_szenen;
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
@@ -187,6 +189,10 @@ fn main() {
     // Auftrag 0306: Modulations-FX (OSY-139): Chorus, Flanger & Phaser (Inline + Popout + Presets)
     if modulation::dabei(&szene) {
         return modulation::bild(&aus, b, h, ppp, &szene);
+    }
+    // Auftrag 0307: OSYNTH Analyse (OSY-111): Modulares Metering & Visualisierung
+    if analyse_szenen::dabei(&szene) {
+        return analyse_szenen::bild(&aus, b, h, ppp, &szene);
     }
     // Arrangement und Pianoroll mit der Demo (Engine ohne Audio-Gerät, nie hörbar)
     let bild_demo = std::env::var_os("OSYNTH_BILD_DEMO").is_some() && (szene.starts_with("einstellungen") || szene.starts_with("bibliothek"));

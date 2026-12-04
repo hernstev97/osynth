@@ -317,6 +317,14 @@ fn geraet_bild(aus: &Path, datei: &str, art: EigenArt) {
                 }
                 dsp_fuettern(pl.eigen.as_ref().unwrap(), 140)
             }
+            EigenArt::Analyse => {
+                if let Some(EigenGeraet::Analyse(an)) = &mut pl.eigen
+                    && let Some(p) = osynth_modell::analyse_werks_preset("Master · Master Check")
+                {
+                    **an = p;
+                }
+                dsp_fuettern(pl.eigen.as_ref().unwrap(), 180)
+            }
         };
         let pid = pl.id.clone();
         let sid = s.id.clone();
