@@ -137,7 +137,7 @@ impl ExportDialog {
     }
 
     pub fn laeuft(&self) -> bool {
-        self.start_wartet || self.stand.as_ref().is_some_and(|s| matches!(*s.lock().unwrap(), ExportStand::Laeuft(_)))
+        self.start_wartet || self.stand.as_ref().is_some_and(|s| matches!(*s.lock().unwrap_or_else(|e| e.into_inner()), ExportStand::Laeuft(_)))
     }
 
     pub fn export_format(&self) -> ExportFormat {
@@ -190,8 +190,10 @@ impl ExportDialog {
         let mut samples = Some(samples);
         if self.start_wartet && zustaende_bereit {
             self.start_wartet = false;
-            if let Some(ziel) = self.ziel().cloned() {
-                self.starten(projekt, (samples.take().unwrap())(), ziel, ctx.clone());
+            if let Some(ziel) = self.ziel().cloned()
+                && let Some(holen) = samples.take()
+            {
+                self.starten(projekt, holen(), ziel, ctx.clone());
             }
         }
         if let Some(rx) = &self.datei_rx
@@ -217,7 +219,7 @@ impl ExportDialog {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
             let gesperrt = self.laeuft();
             let mut schliessen = malen::dialog_kopf(ui, "Exportieren", (!gesperrt).then_some("Exportieren schließen"));
-            let stand = self.stand.as_ref().map(|s| s.lock().unwrap().clone());
+            let stand = self.stand.as_ref().map(|s| s.lock().unwrap_or_else(|e| e.into_inner()).clone());
             egui::Frame::NONE.inner_margin(egui::Margin::same(theme::abstand::XL as i8)).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = vec2(theme::abstand::M, theme::abstand::M);
                 let zeile = |ui: &mut egui::Ui, name: &str, inhalt: &mut dyn FnMut(&mut egui::Ui)| {
@@ -531,7 +533,9 @@ impl ExportDialog {
                     && let Some(ziel) = self.ziel().cloned()
                 {
                     if zustaende_bereit {
-                        self.starten(projekt, (samples.take().unwrap())(), ziel, ctx.clone());
+                        if let Some(holen) = samples.take() {
+                            self.starten(projekt, holen(), ziel, ctx.clone());
+                        }
                     } else {
                         self.start_wartet = true;
                         ctx.request_repaint_after(std::time::Duration::from_millis(20));
@@ -573,11 +577,11 @@ impl ExportDialog {
                 let s2 = stand.clone();
                 let c2 = ctx.clone();
                 let mut fortschritt = move |f: f32| {
-                    *s2.lock().unwrap() = ExportStand::Laeuft(f);
+                    *s2.lock().unwrap_or_else(|e| e.into_inner()) = ExportStand::Laeuft(f);
                     c2.request_repaint();
                 };
                 let r = Engine::exportieren_erweitert(&projekt, samples.as_ref(), &opt, &mut fortschritt);
-                *stand.lock().unwrap() = match r {
+                *stand.lock().unwrap_or_else(|e| e.into_inner()) = match r {
                     Ok(erg) if ist_master => {
                         let (datei, spitze_db) = erg.dateien.into_iter().next().unwrap_or((ziel, f32::NEG_INFINITY));
                         ExportStand::Fertig { datei, spitze_db }

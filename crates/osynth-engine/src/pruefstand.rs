@@ -176,6 +176,11 @@ impl Pruefstand {
         self.st.host.parameter(plugin_id).unwrap_or_default()
     }
 
+    /// Prozess-ID des laufenden Plugin-Workers (für Robustheits- und Absturztests).
+    pub fn plugin_pid(&self, plugin_id: &str) -> Option<u32> {
+        self.st.host.pid(plugin_id)
+    }
+
     /// Geteilter Zustand eines eigenen Geräts (wie [`crate::Engine::geraet`]).
     pub fn geraet(&self, plugin_id: &str) -> Option<std::sync::Arc<osynth_geraete::Geteilt>> {
         self.st.eigenes_geraet(plugin_id)

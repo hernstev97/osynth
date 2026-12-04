@@ -225,6 +225,12 @@ fn stufe_lesen(st: &MipStufe, pos_basis: f64, tab: &[[f32; SINC_TAPS]; SINC_PHAS
         return (0.0, 0.0);
     }
     let i_fl = pos.floor();
+    if i_fl < -(SINC_TAPS as f64) {
+        return (st.l[0] as f64, st.r[0] as f64);
+    }
+    if i_fl > (n + SINC_TAPS) as f64 {
+        return (st.l[n - 1] as f64, st.r[n - 1] as f64);
+    }
     let i0 = i_fl as isize;
     let frac = pos - i_fl;
     let p_f = frac * SINC_PHASEN as f64;

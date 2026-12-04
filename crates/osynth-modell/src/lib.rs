@@ -172,8 +172,10 @@ impl Default for Taktart {
 
 impl Taktart {
     /// Länge eines Takts in Schlägen (Viertelnoten). 4/4 → 4, 6/8 → 3, 7/8 → 3,5.
+    /// Ungültige Werte (z. B. Nenner 0 aus einer kaputten Datei) fallen sicher auf 4/4 zurück.
     pub fn schlaege_pro_takt(&self) -> f64 {
-        self.zaehler as f64 * 4.0 / self.nenner as f64
+        let t = tempo::taktart_gueltig(*self);
+        t.zaehler as f64 * 4.0 / t.nenner as f64
     }
 }
 
@@ -485,13 +487,20 @@ pub struct Abschnitte {
     n: u32,
 }
 
+/// Höchste Anzahl erzeugter Loop-Durchgänge je Clip (schützt vor OOM/Hängern bei extremen
+/// Cliplängen wie `1e12` mit `MIN_DURCHGANG`).
+pub const MAX_LOOP_ABSCHNITTE: u32 = 16_384;
+
 impl Iterator for Abschnitte {
     type Item = Abschnitt;
     fn next(&mut self) -> Option<Abschnitt> {
-        if !(self.t < self.ende - 1e-9) {
+        if !(self.t < self.ende - 1e-9) || self.n >= MAX_LOOP_ABSCHNITTE {
             return None;
         }
         let e = (self.t + (self.laenge - self.u)).min(self.ende);
+        if !(e > self.t) {
+            return None;
+        }
         let a = Abschnitt { anfang: self.t, ende: e, inhalt: self.u, durchgang: self.n };
         self.t = e;
         self.u = 0.0;
@@ -1636,9 +1645,14 @@ impl AudioClip {
     }
 }
 
-/// Dezibel → linearer Faktor. −∞ unterhalb von −144 dB.
+/// Dezibel → linearer Faktor. −∞ unterhalb von −144 dB; nicht-endliche Werte ergeben 0.
+#[inline]
 pub fn db_zu_faktor(db: f64) -> f64 {
-    if db <= -144.0 { 0.0 } else { 10f64.powf(db / 20.0) }
+    if !db.is_finite() || db <= -144.0 {
+        0.0
+    } else {
+        (db.min(200.0) * (std::f64::consts::LN_10 / 20.0)).exp()
+    }
 }
 
 /// Linearer Faktor → Dezibel.

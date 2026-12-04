@@ -837,7 +837,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut AnalyseEinstellung, u: &Umfeld) {
     }
 
     let handle = zustand::holen(&ctx, u.plugin_id);
-    let mut z = handle.lock().unwrap();
+    let mut z = handle.lock().unwrap_or_else(|e| e.into_inner());
     let braucht_repaint = z.auffrischen(&ctx, e, u);
     if braucht_repaint && !u.umgangen {
         ctx.request_repaint();
@@ -909,7 +909,7 @@ pub fn fenster(ui: &mut Ui, e: &mut AnalyseEinstellung, u: &Umfeld) {
     abhoer_warn_kante(ui.painter(), aussen, e);
 
     let handle = zustand::holen(&ctx, u.plugin_id);
-    let mut z = handle.lock().unwrap();
+    let mut z = handle.lock().unwrap_or_else(|e| e.into_inner());
     let braucht_repaint = z.auffrischen(&ctx, e, u);
     if braucht_repaint && !u.umgangen {
         ctx.request_repaint();

@@ -131,13 +131,15 @@ impl Takte for Taktart {
     fn takt_bei(&self, schlag: f64) -> Takt {
         let t = taktart_gueltig(*self);
         let spt = t.schlaege_pro_takt();
+        let schlag = if schlag.is_finite() { schlag.clamp(-1e12, 1e12) } else { 0.0 };
         let k = (schlag / spt + 1e-9).floor();
-        Takt { nummer: k as i64 + 1, anfang: k * spt, taktart: t }
+        let ki = (k as i64).clamp(i64::MIN / 2, i64::MAX / 2);
+        Takt { nummer: ki.saturating_add(1), anfang: ki as f64 * spt, taktart: t }
     }
 
     fn takt(&self, nummer: i64) -> Takt {
         let t = taktart_gueltig(*self);
-        Takt { nummer, anfang: (nummer - 1) as f64 * t.schlaege_pro_takt(), taktart: t }
+        Takt { nummer, anfang: nummer.saturating_sub(1) as f64 * t.schlaege_pro_takt(), taktart: t }
     }
 }
 
@@ -178,24 +180,53 @@ impl TempoStueck {
 
     /// Tempoänderung je Schlag (0 ohne Rampe).
     pub fn steigung(&self) -> f64 {
-        if self.ist_rampe() { (self.bpm_bis - self.bpm_von) / (self.bis - self.von) } else { 0.0 }
+        if self.ist_rampe() {
+            let db = self.bis - self.von;
+            if db > 1e-9 {
+                let m = (self.bpm_bis - self.bpm_von) / db;
+                if m.is_finite() { return m; }
+            }
+        }
+        0.0
     }
 
     pub fn tempo_bei(&self, schlag: f64) -> f64 {
-        if self.ist_rampe() { self.bpm_von + self.steigung() * (schlag - self.von).clamp(0.0, self.bis - self.von) } else { self.bpm_von }
+        if self.ist_rampe() {
+            let u = (schlag - self.von).clamp(0.0, (self.bis - self.von).max(0.0));
+            (self.bpm_von + self.steigung() * u).clamp(TEMPO_MIN, TEMPO_MAX)
+        } else {
+            self.bpm_von
+        }
     }
 
     /// Sekunden vom Anfang des Stücks bis `schlag`.
     pub fn sekunden_bis(&self, schlag: f64) -> f64 {
-        let u = schlag - self.von;
+        let u = if schlag.is_finite() {
+            let raw = schlag - self.von;
+            if self.bis.is_finite() { raw.clamp(0.0, (self.bis - self.von).max(0.0)) } else { raw }
+        } else {
+            0.0
+        };
         let m = self.steigung();
-        if m.abs() < 1e-12 { u * 60.0 / self.bpm_von } else { 60.0 / m * (m * u / self.bpm_von).ln_1p() }
+        if m.abs() < 1e-12 || !m.is_finite() {
+            u * 60.0 / self.bpm_von
+        } else {
+            let arg = (m * u / self.bpm_von).max(-1.0 + 1e-15);
+            60.0 / m * arg.ln_1p()
+        }
     }
 
     /// Schläge vom Anfang des Stücks nach `sekunden`.
     pub fn schlaege_nach(&self, sekunden: f64) -> f64 {
+        let sek = if sekunden.is_finite() { sekunden } else { 0.0 };
         let m = self.steigung();
-        if m.abs() < 1e-12 { sekunden * self.bpm_von / 60.0 } else { self.bpm_von * (m * sekunden / 60.0).exp_m1() / m }
+        if m.abs() < 1e-12 || !m.is_finite() {
+            sek * self.bpm_von / 60.0
+        } else {
+            let x = (m * sek / 60.0).clamp(-700.0, 700.0);
+            let out = self.bpm_von * x.exp_m1() / m;
+            if self.bis.is_finite() { out.clamp(0.0, (self.bis - self.von).max(0.0)) } else { out }
+        }
     }
 }
 
@@ -230,12 +261,12 @@ impl Zeitkarte {
         let mut stuecke = Vec::with_capacity(p.len() + 1);
         let (mut b, mut bpm, mut sek) = (0.0f64, tempo_gueltig(tempo), 0.0f64);
         for q in p {
-            if q.schlag > b {
+            if q.schlag - b > 1e-9 {
                 let s = TempoStueck { von: b, bis: q.schlag, bpm_von: bpm, bpm_bis: if q.rampe { q.bpm } else { bpm }, sek_von: sek };
                 sek += s.sekunden_bis(q.schlag);
                 stuecke.push(s);
+                b = q.schlag;
             }
-            b = q.schlag;
             bpm = q.bpm;
         }
         stuecke.push(TempoStueck { von: b, bis: f64::INFINITY, bpm_von: bpm, bpm_bis: bpm, sek_von: sek });
@@ -406,13 +437,20 @@ impl Zeitkarte {
 
     /// Alle Takte, die den Bereich `[von, bis)` berühren, der Reihe nach.
     pub fn takte(&self, von: f64, bis: f64) -> impl Iterator<Item = Takt> + '_ {
-        let mut t = self.takt_bei(von);
+        let gueltig = von.is_finite() && bis.is_finite() && bis > von;
+        let mut t = self.takt_bei(if gueltig { von } else { 0.0 });
         let mut erster = true;
+        let mut schritte = 0usize;
         std::iter::from_fn(move || {
+            if !gueltig || schritte >= 1_000_000 {
+                return None;
+            }
             if !erster {
-                t = self.takt(t.nummer + 1);
+                let naechster = t.nummer.checked_add(1)?;
+                t = self.takt(naechster);
             }
             erster = false;
+            schritte += 1;
             (t.anfang < bis).then_some(t)
         })
     }
@@ -439,20 +477,21 @@ impl Zeitkarte {
 
 impl Takte for Zeitkarte {
     fn takt_bei(&self, schlag: f64) -> Takt {
+        let schlag = if schlag.is_finite() { schlag.clamp(-1e12, 1e12) } else { 0.0 };
         let i = self.takte.partition_point(|a| a.schlag <= schlag + 1e-9).max(1) - 1;
         let a = &self.takte[i];
         let spt = a.taktart.schlaege_pro_takt();
-        let mut k = ((schlag - a.schlag) / spt + 1e-9).floor() as i64;
+        let mut k = (((schlag - a.schlag) / spt + 1e-9).floor() as i64).clamp(i64::MIN / 2, i64::MAX / 2);
         if let Some(n) = self.takte.get(i + 1) {
-            k = k.min(n.takt - a.takt - 1);
+            k = k.min(n.takt.saturating_sub(a.takt).saturating_sub(1));
         }
-        Takt { nummer: a.takt + k, anfang: a.schlag + k as f64 * spt, taktart: a.taktart }
+        Takt { nummer: a.takt.saturating_add(k), anfang: a.schlag + k as f64 * spt, taktart: a.taktart }
     }
 
     fn takt(&self, nummer: i64) -> Takt {
         let i = self.takte.partition_point(|a| a.takt <= nummer).max(1) - 1;
         let a = &self.takte[i];
-        Takt { nummer, anfang: a.schlag + (nummer - a.takt) as f64 * a.taktart.schlaege_pro_takt(), taktart: a.taktart }
+        Takt { nummer, anfang: a.schlag + nummer.saturating_sub(a.takt) as f64 * a.taktart.schlaege_pro_takt(), taktart: a.taktart }
     }
 }
 

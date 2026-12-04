@@ -179,6 +179,9 @@ impl Phaser {
 
 impl Geraet for Phaser {
     fn parameter(&mut self, id: u32, wert: f64) {
+        if !wert.is_finite() {
+            return;
+        }
         let Some(b) = phaser_param::bereich(id) else { return };
         let w = b.begrenzen(wert);
         self.einstellung.setzen(id, w);
@@ -210,6 +213,9 @@ impl Geraet for Phaser {
     fn prozess(&mut self, l: &mut [f32], r: &mut [f32], _sidechain: Option<[&[f32]; 2]>, anzeige: &Anzeige) {
         let _schutz = denormal::Schutz::an();
         let n = l.len().min(r.len());
+        if n == 0 {
+            return;
+        }
         let rate_hz = self.effektive_rate_hz();
         let modus = self.einstellung.modus;
         let charakter = self.einstellung.charakter;

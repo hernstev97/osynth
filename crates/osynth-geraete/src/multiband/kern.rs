@@ -143,6 +143,9 @@ impl Default for Werte {
 impl Werte {
     /// Parameter setzen (natürlicher Wert). Liefert `false`, wenn die ID nicht belegt ist.
     pub fn setzen(&mut self, id: u32, w: f64) -> bool {
+        if !w.is_finite() {
+            return false;
+        }
         let an = w >= 0.5;
         if let Some((platz, k)) = mp::zerlegen(id) {
             let Some(b) = self.baender.get_mut(platz as usize) else { return false };
@@ -177,8 +180,8 @@ impl Werte {
             return true;
         }
         match id {
-            mp::MODUS => self.modus = MbModus::aus_index(w as usize),
-            mp::UEBERABTASTUNG => self.ueberabtastung = 1 << (w as usize).min(2),
+            mp::MODUS => self.modus = MbModus::aus_index(w.round().max(0.0) as usize),
+            mp::UEBERABTASTUNG => self.ueberabtastung = 1 << (w.round().max(0.0) as usize).min(2),
             mp::LOOKAHEAD_AN => self.lookahead_an = an,
             mp::MIX => self.mix = w,
             mp::EINGANG => self.eingang_db = w,

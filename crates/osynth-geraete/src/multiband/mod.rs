@@ -299,6 +299,10 @@ impl Geraet for Multiband {
         let _schutz = Schutz::an();
         let Some(kern) = self.kern.as_mut() else { return };
         let n = l.len().min(r.len());
+        if n == 0 {
+            return;
+        }
+        let sidechain = sidechain.filter(|[a, b]| a.len() >= n && b.len() >= n);
         let heil = |v: f32| if v.is_finite() { v as f64 } else { 0.0 };
         for i in 0..n {
             let x = [heil(l[i]), heil(r[i])];

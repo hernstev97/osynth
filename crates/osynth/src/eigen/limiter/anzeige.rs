@@ -149,7 +149,8 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, l: &LimiterEinstellung, u: &Umf
 
     // --- Hintergrund über die ganze Fläche unter der Kopfleiste
     let flaeche = Rect::from_min_max(v.min, plan.gesamt.max);
-    let t = |y: f32| ((y - flaeche.top()) / flaeche.height()).clamp(0.0, 1.0);
+    let flaeche_h = flaeche.height().max(1.0);
+    let t = |y: f32| ((y - flaeche.top()) / flaeche_h).clamp(0.0, 1.0);
     teile::verlauf_stufen(&p, flaeche, &[(0.0, PAL.grund[0]), (t(sk.oben), PAL.grund[0]), (t(sk.oben + 63.0), PAL.grund[1]), (t(sk.oben + 102.0), PAL.grund[2]), (1.0, hex(0x151316))]);
 
     // --- Raster: eine Linie je Skalenzahl

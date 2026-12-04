@@ -179,6 +179,9 @@ impl Geraet for Chorus {
     fn prozess(&mut self, l: &mut [f32], r: &mut [f32], _sidechain: Option<[&[f32]; 2]>, anzeige: &Anzeige) {
         let _schutz = denormal::Schutz::an();
         let n = l.len().min(r.len());
+        if n == 0 {
+            return;
+        }
         let rate_hz = self.effektive_rate_hz();
         let ms_zu_s = 0.001 * self.sr;
         let max_d_s = (self.verz[0].max_samples().saturating_sub(4)) as f64;

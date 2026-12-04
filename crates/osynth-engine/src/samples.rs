@@ -190,7 +190,12 @@ pub(crate) fn umrechnen_um(x: &[f32], r: f64) -> Vec<f32> {
     });
     let fc = r.min(1.0) * 0.97;
     let breite = Z as f64 / fc;
-    let n_aus = (x.len() as f64 * r).round() as usize;
+    const MAX_UMRECHNEN_SAMPLES: usize = 64_000_000;
+    let n_f = (x.len() as f64 * r).round();
+    if !(n_f > 0.0 && n_f <= MAX_UMRECHNEN_SAMPLES as f64) {
+        return Vec::new();
+    }
+    let n_aus = n_f as usize;
     let mut aus = Vec::with_capacity(n_aus);
     let last = x.len() as i64 - 1;
     for j in 0..n_aus {
@@ -421,7 +426,7 @@ impl Werkstatt {
                         loop {
                             let a = {
                                 let (m, cv) = &*s;
-                                let mut q = m.lock().unwrap();
+                                let mut q = m.lock().unwrap_or_else(|e| e.into_inner());
                                 loop {
                                     if q.1 {
                                         return;
@@ -429,7 +434,7 @@ impl Werkstatt {
                                     if let Some(a) = q.0.pop_front() {
                                         break a;
                                     }
-                                    q = cv.wait(q).unwrap();
+                                    q = cv.wait(q).unwrap_or_else(|e| e.into_inner());
                                 }
                             };
                             if a.abbrechen.load(Ordering::Relaxed) {
@@ -449,7 +454,7 @@ impl Werkstatt {
 
     fn auftrag(&self, a: Auftrag) {
         let (m, cv) = &*self.schlange;
-        m.lock().unwrap().0.push_back(a);
+        m.lock().unwrap_or_else(|e| e.into_inner()).0.push_back(a);
         cv.notify_one();
     }
 }
@@ -458,7 +463,7 @@ impl Drop for Werkstatt {
     fn drop(&mut self) {
         {
             let (m, cv) = &*self.schlange;
-            m.lock().unwrap().1 = true;
+            m.lock().unwrap_or_else(|e| e.into_inner()).1 = true;
             cv.notify_all();
         }
         for t in self.threads.drain(..) {
@@ -471,7 +476,7 @@ impl Drop for Werkstatt {
 fn rendern(a: &Auftrag, dek: &Dekodiert, original_frames: &mut usize) -> Option<Result<Arc<Gerendert>, String>> {
     let k = &a.schluessel;
     let basis = {
-        let vorhanden = dek.lock().unwrap().get(&(k.inhalt.clone(), k.rate)).cloned();
+        let vorhanden = dek.lock().unwrap_or_else(|e| e.into_inner()).get(&(k.inhalt.clone(), k.rate)).cloned();
         match vorhanden {
             Some(b) => b,
             None => {
@@ -482,11 +487,14 @@ fn rendern(a: &Auftrag, dek: &Dekodiert, original_frames: &mut usize) -> Option<
                 if a.abbrechen.load(Ordering::Relaxed) {
                     return None;
                 }
+                if roh.kanaele.is_empty() || roh.kanaele[0].is_empty() || roh.rate == 0 {
+                    return Some(Err("Audio-Datei enthält keine gültigen Frames".into()));
+                }
                 let mono = roh.kanaele.len() == 1;
                 let l = umrechnen(&roh.kanaele[0], roh.rate, k.rate);
                 let r = if mono { l.clone() } else { umrechnen(&roh.kanaele[1], roh.rate, k.rate) };
                 let b = Arc::new(Gerendert { l, r, mono, zeitfaktor: 1.0, warp: None, band: None });
-                let mut d = dek.lock().unwrap();
+                let mut d = dek.lock().unwrap_or_else(|e| e.into_inner());
                 // nur wenige dekodierte Originale behalten
                 if d.len() > 16 {
                     d.clear();

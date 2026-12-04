@@ -143,6 +143,9 @@ fn wav_lesen(pfad: &Path) -> Result<Uebersicht, String> {
             }
         }
         hound::SampleFormat::Int => {
+            if spec.bits_per_sample == 0 || spec.bits_per_sample > 32 {
+                return Err(format!("{}: ungültige Bittiefe {} Bit", pfad.display(), spec.bits_per_sample));
+            }
             let skala = 1.0 / (1u64 << (spec.bits_per_sample - 1)) as f32;
             for v in r.samples::<i32>() {
                 ablegen(v.map_err(|e| e.to_string())? as f32 * skala);

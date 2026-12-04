@@ -43,11 +43,17 @@ fn ziehwert(ui: &mut egui::Ui, id: Id, links: egui::Pos2, etikett: &str, wert: &
         *rest = 0.0;
     }
     if resp.dragged() {
-        *rest -= resp.drag_delta().y;
-        while rest.abs() >= px_pro_schritt {
-            let s = rest.signum();
-            *rest -= s * px_pro_schritt;
-            schritte += s as i32;
+        let dy = resp.drag_delta().y;
+        if dy.is_finite() && px_pro_schritt.is_finite() && px_pro_schritt > 0.0 {
+            if !rest.is_finite() {
+                *rest = 0.0;
+            }
+            *rest -= dy;
+            let n = (*rest / px_pro_schritt).trunc().clamp(-1000.0, 1000.0) as i32;
+            if n != 0 {
+                *rest -= n as f32 * px_pro_schritt;
+                schritte += n;
+            }
         }
     }
     (schritte, resp, r)

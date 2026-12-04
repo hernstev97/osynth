@@ -56,7 +56,7 @@ pub(crate) fn laut_farbe(lu: f32) -> Color32 {
     let v = &farbe::LAUT_VERLAUF;
     for w in v.windows(2) {
         if d <= w[1].0 {
-            return misch(w[0].1, w[1].1, (d - w[0].0) / (w[1].0 - w[0].0));
+            return misch(w[0].1, w[1].1, (d - w[0].0) / (w[1].0 - w[0].0).max(1.0e-6));
         }
     }
     v[v.len() - 1].1
@@ -73,7 +73,10 @@ fn raster(ppp: f32) -> (f32, f32) {
 /// Farbe. `rund`: Eckenradius (die Segmente des Lautheitsmeters laufen rund aus).
 fn segmente(p: &Painter, spalte: Rect, ppp: f32, rund: f32, farbe: impl Fn(f32) -> Color32) {
     let (hoehe, schritt) = raster(ppp);
-    let n = ((spalte.height() + 0.01) / schritt).floor() as usize;
+    if !(spalte.height() > 0.0 && schritt > 0.0) {
+        return;
+    }
+    let n = ((spalte.height() + 0.01) / schritt).floor().min(2048.0) as usize;
     for i in 0..n {
         let y = spalte.top() + i as f32 * schritt;
         p.rect_filled(Rect::from_min_max(pos2(spalte.left(), y), pos2(spalte.right(), y + hoehe)), rund, farbe(y + hoehe * 0.5));
@@ -119,7 +122,7 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, l: &mut LimiterEinstellung, u: 
                 // heller Teil: oben am hellsten, nach unten dunkler
                 misch(hell, dunkel, ((y - y_rms) / (sk.unten - y_rms).max(1.0)).clamp(0.0, 1.0))
             } else if leuchtet && y >= y_spitze {
-                misch(spitze_oben, spitze_unten, ((y - sk.oben) / (sk.unten - sk.oben)).clamp(0.0, 1.0))
+                misch(spitze_oben, spitze_unten, ((y - sk.oben) / (sk.unten - sk.oben).max(1.0)).clamp(0.0, 1.0))
             } else if y < y_k {
                 // K-Maßstäbe: die laute Zone oben ist rötlich
                 misch(leer, PAL.rot, 0.22)

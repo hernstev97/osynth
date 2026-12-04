@@ -184,6 +184,9 @@ impl TransientShaper {
 impl Geraet for TransientShaper {
     fn parameter(&mut self, id: u32, wert: f64) {
         use transient_param::*;
+        if !wert.is_finite() {
+            return;
+        }
         match id {
             ATTACK => self.attack.ziel(wert.clamp(-1.0, 1.0)),
             SUSTAIN => self.sustain.ziel(wert.clamp(-1.0, 1.0)),

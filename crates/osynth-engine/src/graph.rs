@@ -1117,20 +1117,42 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
             kanaele[z].hat_eingaenge = true;
         }
     }
-    // Sidechain-Kanten (Quelle → Kanal des Geräts). Eine Kante, die eine Schleife schließen
-    // würde, wird verworfen (mit Klartext); die übrigen bestimmen mit Ausgängen und Sends den Plan.
+    // Sidechain-Kanten (Quelle → Kanal des Geräts). Zuerst Summen-Stapel-Schleifen zwischen
+    // Spuren aufbrechen (aus kaputten Projekten), damit der Graph streng azyklisch bleibt und
+    // alle Ebenen unabhängig voneinander gerechnet werden können.
     let n = kanaele.len();
-    let mut nach: Vec<Vec<usize>> = kanaele
-        .iter()
-        .map(|k| k.ziel.into_iter().chain(k.sends.iter().map(|s| s.ziel)).collect())
-        .collect();
+    let mut meldungen = routing.meldungen.clone();
+    let mut nach: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for i in 0..n {
+        if let Some(z) = kanaele[i].ziel {
+            if z == i || erreicht_index(&nach, z, i) {
+                meldungen.push(format!(
+                    "Ausgang von „{}“ nach „{}“ ignoriert: würde eine Schleife bilden",
+                    eintraege[i].name, eintraege[z].name
+                ));
+                kanaele[i].ziel = Some(master);
+                if i != master {
+                    nach[i].push(master);
+                }
+            } else {
+                nach[i].push(z);
+            }
+        }
+        for s in &kanaele[i].sends {
+            if s.ziel != i && !erreicht_index(&nach, s.ziel, i) {
+                nach[i].push(s.ziel);
+            }
+        }
+    }
     // OSY-34: Multi-Out-Kanäle hängen direkt vom Eltern-Instrument ab (laufen in Ebene >= Eltern + 1)
     for (i, e) in eintraege.iter().enumerate() {
-        if let Some((eltern, _)) = e.neben_eltern {
+        if let Some((eltern, _)) = e.neben_eltern
+            && eltern != i
+            && !erreicht_index(&nach, i, eltern)
+        {
             nach[eltern].push(i);
         }
     }
-    let mut meldungen = routing.meldungen.clone();
     // (Ziel-Kanal, Gerät, Quellkanal, Abgriff)
     let mut sc_kanten: Vec<(usize, usize, usize, Abgriff)> = Vec::new();
     for (i, e) in eintraege.iter().enumerate() {

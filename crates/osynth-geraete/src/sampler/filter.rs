@@ -53,20 +53,30 @@ impl AdaaSoft {
 
     #[inline]
     fn schritt(&mut self, x: f64) -> f64 {
-        let f1 = (1.0 + x * x).sqrt() - 1.0;
+        if !x.is_finite() {
+            self.zuruecksetzen();
+            return 0.0;
+        }
+        let ax = x.abs();
+        let f1 = if ax > 1.0e8 { ax - 1.0 } else { (1.0 + x * x).sqrt() - 1.0 };
         if !self.bereit {
             self.bereit = true;
             self.x_alt = x;
             self.f1_alt = f1;
-            return x / (1.0 + x * x).sqrt();
+            return if ax > 1.0e8 { x.signum() } else { x / (1.0 + x * x).sqrt() };
         }
         let d = x - self.x_alt;
         let y = if d.abs() < 1e-6 {
             let m = 0.5 * (x + self.x_alt);
-            m / (1.0 + m * m).sqrt()
+            let am = m.abs();
+            if am > 1.0e8 { m.signum() } else { m / (1.0 + m * m).sqrt() }
         } else {
             (f1 - self.f1_alt) / d
         };
+        if !y.is_finite() {
+            self.zuruecksetzen();
+            return 0.0;
+        }
         self.x_alt = x;
         self.f1_alt = f1;
         y
@@ -262,13 +272,23 @@ impl KanalFilter {
             let y0 = self.kern(mid, typ, g, reso, drive, drive_gain, drive_inv);
             let y1 = self.kern(x, typ, g, reso, drive, drive_gain, drive_inv);
             let y = 0.25 * self.prev_os + 0.5 * y0 + 0.25 * y1;
-            self.prev_os = y1;
-            if y.is_finite() { y } else { 0.0 }
+            self.prev_os = if y1.is_finite() { y1 } else { 0.0 };
+            if y.is_finite() {
+                y
+            } else {
+                self.zuruecksetzen();
+                0.0
+            }
         } else {
             self.prev_in = x;
             let y = self.kern(x, typ, g, reso, 0.0, 1.0, 1.0);
-            self.prev_os = y;
-            if y.is_finite() { y } else { 0.0 }
+            if y.is_finite() {
+                self.prev_os = y;
+                y
+            } else {
+                self.zuruecksetzen();
+                0.0
+            }
         }
     }
 }
@@ -309,6 +329,10 @@ impl StereoFilter {
 
     #[inline]
     pub fn schritt(&mut self, l: f64, r: f64, typ: SamplerFilterTyp, cutoff_hz: f64, reso: f64, drive: f64, sr: f64) -> (f64, f64) {
+        let cutoff_hz = if cutoff_hz.is_finite() { cutoff_hz } else { 20_000.0 };
+        let reso = if reso.is_finite() { reso.clamp(0.0, 1.0) } else { 0.0 };
+        let drive = if drive.is_finite() { drive.clamp(0.0, 1.0) } else { 0.0 };
+        let sr = if sr.is_finite() { sr.max(1000.0) } else { 48_000.0 };
         let os = drive > 0.01 || matches!(typ, SamplerFilterTyp::Lp12Rau | SamplerFilterTyp::Lp24Warm | SamplerFilterTyp::Lp24Fett);
         let sr_eff = if os { sr * 2.0 } else { sr };
         let fc = cutoff_hz.clamp(20.0, (sr * if os { 0.48 } else { 0.47 }).min(20_000.0));

@@ -34,15 +34,25 @@ impl Abschnitt {
     /// Samples (ungerundet) am Schlag `b`.
     #[inline]
     fn roh(&self, b: f64, sr: f64) -> f64 {
-        let u = b - self.b0;
-        if self.m == 0.0 || u < 0.0 { self.s0 + u * self.spb } else { self.s0 + sr * 60.0 / self.m * (self.m * u / self.bpm).ln_1p() }
+        let u = if b.is_finite() { b - self.b0 } else { 0.0 };
+        if self.m.abs() < 1e-12 || !self.m.is_finite() || u < 0.0 {
+            self.s0 + u * self.spb
+        } else {
+            let arg = (self.m * u / self.bpm).max(-1.0 + 1e-15);
+            self.s0 + sr * 60.0 / self.m * arg.ln_1p()
+        }
     }
 
     /// Schlag am (ungerundeten) Sample `x`.
     #[inline]
     fn schlag(&self, x: f64, sr: f64) -> f64 {
-        let d = x - self.s0;
-        if self.m == 0.0 || d < 0.0 { self.b0 + d / self.spb } else { self.b0 + self.bpm * (self.m * d / sr / 60.0).exp_m1() / self.m }
+        let d = if x.is_finite() { x - self.s0 } else { 0.0 };
+        if self.m.abs() < 1e-12 || !self.m.is_finite() || d < 0.0 {
+            self.b0 + d / self.spb
+        } else {
+            let arg = (self.m * d / sr / 60.0).clamp(-700.0, 700.0);
+            self.b0 + self.bpm * arg.exp_m1() / self.m
+        }
     }
 }
 
@@ -86,18 +96,21 @@ impl Zeitachse {
 
     #[inline]
     fn roh(&self, schlag: f64) -> f64 {
-        let i = self.tab.partition_point(|a| a.b0 <= schlag).max(1) - 1;
-        self.tab[i].roh(schlag, self.abtastrate)
+        let b = if schlag.is_finite() { schlag.clamp(-1e12, 1e12) } else { 0.0 };
+        let i = self.tab.partition_point(|a| a.b0 <= b).max(1) - 1;
+        self.tab[i].roh(b, self.abtastrate)
     }
 
     #[inline]
     pub fn sample(&self, schlag: f64) -> i64 {
-        self.versatz + self.roh(schlag).round() as i64
+        let s = self.roh(schlag);
+        let r = if s.is_finite() { s.round() as i64 } else { 0 };
+        self.versatz.saturating_add(r)
     }
 
     #[inline]
     pub fn schlag(&self, sample: i64) -> f64 {
-        let x = (sample - self.versatz) as f64;
+        let x = sample.saturating_sub(self.versatz) as f64;
         let i = self.tab.partition_point(|a| a.s0 <= x).max(1) - 1;
         self.tab[i].schlag(x, self.abtastrate)
     }

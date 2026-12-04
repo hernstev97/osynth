@@ -163,6 +163,9 @@ fn gain_zu_faktor(db: f64) -> f64 {
 impl Geraet for KanalWerkzeug {
     fn parameter(&mut self, id: u32, wert: f64) {
         use werkzeug_param::*;
+        if !wert.is_finite() {
+            return;
+        }
         match id {
             GAIN => self.gain.ziel(gain_zu_faktor(wert)),
             BREITE => {

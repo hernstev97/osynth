@@ -36,18 +36,25 @@ pub struct FrameAbbildung {
 
 impl FrameAbbildung {
     /// Aus der Flex-Abbildung (Sekunden), dem Zeitfaktor (Projekttempo) und der Länge des
-    /// Eingangs. Marker hinter dem Ende fallen weg.
+    /// Eingangs. Marker hinter dem Ende oder nicht streng monotone Punkte fallen weg.
     pub fn neu(flex: &FlexAbbildung, abtastrate: u32, zeitfaktor: f64, n_in: usize) -> FrameAbbildung {
         let sr = abtastrate.max(1) as f64;
+        let zeitfaktor = crate::faktor_bereinigen(zeitfaktor);
         let n = n_in as f64;
         let mut punkte = vec![(0.0, 0.0)];
         for p in &flex.punkte {
             let e = p.quelle_s * sr;
-            if e < n - 1.0 {
-                punkte.push((e, p.ziel_s * sr * zeitfaktor));
+            let a = p.ziel_s * sr * zeitfaktor;
+            let &(prev_e, prev_a) = punkte.last().expect("nie leer");
+            if e.is_finite() && a.is_finite() && e < n - 1.0 && e > prev_e + 1e-6 && a > prev_a + 1e-6 {
+                punkte.push((e, a));
             }
         }
-        punkte.push((n, flex.ziel(n / sr) * sr * zeitfaktor));
+        let &(prev_e, prev_a) = punkte.last().expect("nie leer");
+        let ende_a = (flex.ziel(n / sr) * sr * zeitfaktor).max(prev_a + 1.0);
+        if n > prev_e + 1e-6 && ende_a.is_finite() {
+            punkte.push((n, ende_a));
+        }
         FrameAbbildung { punkte }
     }
 
@@ -64,7 +71,12 @@ impl FrameAbbildung {
         }
         let i = p.partition_point(|q| q.1 <= aus).clamp(1, p.len() - 1);
         let (a, b) = (p[i - 1], p[i]);
-        a.0 + (aus - a.1) * (b.0 - a.0) / (b.1 - a.1)
+        let dy = b.1 - a.1;
+        if dy.abs() <= 1e-12 {
+            a.0
+        } else {
+            a.0 + (aus - a.1) * (b.0 - a.0) / dy
+        }
     }
 
     /// Eingang → Ausgang.
@@ -75,7 +87,12 @@ impl FrameAbbildung {
         }
         let i = p.partition_point(|q| q.0 <= ein).clamp(1, p.len() - 1);
         let (a, b) = (p[i - 1], p[i]);
-        a.1 + (ein - a.0) * (b.1 - a.1) / (b.0 - a.0)
+        let dx = b.0 - a.0;
+        if dx.abs() <= 1e-12 {
+            a.1
+        } else {
+            a.1 + (ein - a.0) * (b.1 - a.1) / dx
+        }
     }
 }
 
@@ -95,8 +112,8 @@ pub fn rendern_flex(
     if !flex.wirksam() {
         return crate::rendern(eingang, abtastrate, modus, zeitfaktor, halbtoene, abbrechen);
     }
-    let faktor = if zeitfaktor.is_finite() && zeitfaktor > 0.0 { zeitfaktor } else { 1.0 };
-    let halbtoene = if halbtoene.is_finite() { halbtoene } else { 0.0 };
+    let faktor = crate::faktor_bereinigen(zeitfaktor);
+    let halbtoene = crate::halbtoene_bereinigen(halbtoene);
     rendern_flex_mit(verfahren(modus, halbtoene), eingang, abtastrate, faktor, halbtoene, flex, abbrechen)
 }
 
@@ -197,15 +214,19 @@ fn signalsmith(
 ) -> Option<Vec<Vec<f32>>> {
     let c = kanaele.len();
     let h = SsHandle(unsafe { osynth_ss_new(c as i32, abtastrate as f32, SEED as _) });
+    if h.0.is_null() {
+        return None;
+    }
     if halbtoene != 0.0 {
         unsafe { osynth_ss_set_transpose_semitones(h.0, halbtoene as f32) };
     }
-    let il = unsafe { osynth_ss_input_latency(h.0) } as f64;
-    let ol = unsafe { osynth_ss_output_latency(h.0) } as f64;
+    let il = unsafe { osynth_ss_input_latency(h.0) }.max(0) as f64;
+    let ol = unsafe { osynth_ss_output_latency(h.0) }.max(0) as f64;
     // Lesekopf nach Ausgang t
     let kopf = |t: f64| -> usize { (abb.eingang(t + ol) + il).round().max(0.0) as usize };
     // Eingang mit Stille verlängern, so weit der Lesekopf am Ende reicht
-    let n_ein = kopf(n_out as f64) + STUECK;
+    let vorlauf_roh = kopf(0.0);
+    let n_ein = kopf(n_out as f64).max(vorlauf_roh).saturating_add(STUECK);
     let ein: Vec<Vec<f32>> = kanaele
         .iter()
         .map(|k| {
@@ -214,10 +235,13 @@ fn signalsmith(
             v
         })
         .collect();
+    let ein_len = ein[0].len();
     let mut aus: Vec<Vec<f32>> = vec![vec![0.0f32; n_out]; c];
-    let zeiger_ein = |ab: usize| -> Vec<*const f32> { ein.iter().map(|k| k[ab..].as_ptr()).collect() };
-    let vorlauf = kopf(0.0);
-    unsafe { osynth_ss_output_seek(h.0, zeiger_ein(0).as_ptr(), vorlauf as i32) };
+    let mut zi_buf: Vec<*const f32> = Vec::with_capacity(c);
+    let mut za_buf: Vec<*mut f32> = Vec::with_capacity(c);
+    let vorlauf = vorlauf_roh.min(ein_len);
+    zi_buf.extend(ein.iter().map(|k| k.as_ptr()));
+    unsafe { osynth_ss_output_seek(h.0, zi_buf.as_ptr(), vorlauf.min(i32::MAX as usize) as i32) };
     let mut gelesen = vorlauf;
     let mut o = 0usize;
     let mut runden = 0usize;
@@ -227,11 +251,14 @@ fn signalsmith(
             return None;
         }
         let o_ende = (o + STUECK).min(n_out);
-        let bis = kopf(o_ende as f64).max(gelesen);
-        let zi = zeiger_ein(gelesen);
-        let za: Vec<*mut f32> = aus.iter_mut().map(|k| k[o..].as_mut_ptr()).collect();
-        unsafe { osynth_ss_process(h.0, zi.as_ptr(), (bis - gelesen) as i32, za.as_ptr(), (o_ende - o) as i32) };
-        gelesen = bis;
+        let bis = kopf(o_ende as f64).clamp(gelesen, ein_len);
+        let in_n = (bis - gelesen).min(i32::MAX as usize);
+        zi_buf.clear();
+        zi_buf.extend(ein.iter().map(|k| k[gelesen..].as_ptr()));
+        za_buf.clear();
+        za_buf.extend(aus.iter_mut().map(|k| k[o..].as_mut_ptr()));
+        unsafe { osynth_ss_process(h.0, zi_buf.as_ptr(), in_n as i32, za_buf.as_ptr(), (o_ende - o) as i32) };
+        gelesen = gelesen + in_n;
         o = o_ende;
     }
     Some(aus)
@@ -300,6 +327,8 @@ fn rubberband_mit(
     }
     let mut puffer: Vec<Vec<f32>> = vec![vec![0.0f32; RB_BLOCK]; c];
     let mut stueck: Vec<Vec<f32>> = vec![vec![0.0f32; RB_BLOCK]; c];
+    let mut za_buf: Vec<*mut f32> = Vec::with_capacity(c);
+    let mut zi_buf: Vec<*const f32> = Vec::with_capacity(c);
     let mut pos = 0usize;
     let mut runden = 0usize;
     while aus[0].len() < n_out {
@@ -308,10 +337,14 @@ fn rubberband_mit(
             return None;
         }
         let verfuegbar = unsafe { rubberband_available(st.0) };
+        if verfuegbar < 0 {
+            break;
+        }
         if verfuegbar > 0 {
             let n = (verfuegbar as usize).min(RB_BLOCK);
-            let za: Vec<*mut f32> = puffer.iter_mut().map(|k| k.as_mut_ptr()).collect();
-            let n = unsafe { rubberband_retrieve(st.0, za.as_ptr(), n as u32) } as usize;
+            za_buf.clear();
+            za_buf.extend(puffer.iter_mut().map(|k| k.as_mut_ptr()));
+            let n = (unsafe { rubberband_retrieve(st.0, za_buf.as_ptr(), n as u32) } as usize).min(RB_BLOCK);
             let weg = verwerfen.min(n);
             verwerfen -= weg;
             for (a, p) in aus.iter_mut().zip(&puffer) {
@@ -329,8 +362,9 @@ fn rubberband_mit(
                 s[..rest].copy_from_slice(&k[pos..pos + rest]);
             }
         }
-        let zi: Vec<*const f32> = stueck.iter().map(|k| k.as_ptr()).collect();
-        unsafe { rubberband_process(st.0, zi.as_ptr(), noetig as u32, 0) };
+        zi_buf.clear();
+        zi_buf.extend(stueck.iter().map(|k| k.as_ptr()));
+        unsafe { rubberband_process(st.0, zi_buf.as_ptr(), noetig as u32, 0) };
         pos += noetig;
     }
     for k in aus.iter_mut() {

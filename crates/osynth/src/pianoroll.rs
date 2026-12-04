@@ -300,17 +300,25 @@ pub fn editor_lineal(pa: &Painter, r: Rect, achse: &Zeitachse, t: &dyn osynth_mo
         pa.rect_filled(cr.intersect(r), 0.0, schattieren(farbe, -0.18));
     }
     // sichtbare Takte der Reihe nach (stimmt auch nach einem Taktartwechsel, OSY-23)
+    if r.width() <= 0.0 || !achse.px_pro_schlag.is_finite() || achse.px_pro_schlag <= 0.0 {
+        malen::hstrich(pa, r.min.x, r.max.x, r.max.y - 1.0, theme::line());
+        return;
+    }
     let bis = achse.schlag(r.width());
     let mut takte = Vec::new();
     let mut tk = t.takt_bei(achse.links.max(0.0));
     while tk.anfang <= bis + 1e-9 && takte.len() < 4096 {
         takte.push(tk);
-        tk = t.takt(tk.nummer + 1);
+        let naechster = t.takt(tk.nummer + 1);
+        if naechster.anfang <= tk.anfang {
+            break;
+        }
+        tk = naechster;
     }
-    let kuerzester = takte.iter().map(|t| t.laenge()).fold(f64::MAX, f64::min).min(64.0);
+    let kuerzester = takte.iter().map(|t| t.laenge()).fold(f64::MAX, f64::min).clamp(1e-3, 64.0);
     let mut schritt = 1i64;
     let breit = malen::textbreite(pa, &(takte.last().map(|t| t.nummer).unwrap_or(1) + 1).to_string(), theme::schrift(theme::FS_NEBEN)) as f64 + 14.0;
-    while schritt as f64 * kuerzester * achse.px_pro_schlag < breit {
+    while schritt < (1i64 << 40) && schritt as f64 * kuerzester * achse.px_pro_schlag < breit {
         schritt *= 2;
     }
     if achse.px_pro_schlag >= 10.0 {

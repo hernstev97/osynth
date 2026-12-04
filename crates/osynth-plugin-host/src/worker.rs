@@ -162,24 +162,62 @@ impl Worker {
         matches!(self.child.try_wait(), Ok(None))
     }
 
+    /// Maximale Antwortgröße auf dem Steuer-Socket (64 MiB): schützt vor OOM bei korruptem Worker.
+    const MAX_REPLY_BYTES: usize = 64 * 1024 * 1024;
+    const STANDARD_FRIST: Duration = Duration::from_secs(10);
+
     /// Anfrage mit eigener Frist (Senden und Antwort müssen bis dahin da sein, sonst Fehler, W5).
     pub fn request_frist(&mut self, r: &Request, frist: Duration) -> Result<Reply, String> {
-        let _ = self.writer.set_read_timeout(Some(frist));
+        let deadline = Instant::now() + frist;
         let _ = self.writer.set_write_timeout(Some(frist));
-        let res = self.request(r);
-        let _ = self.writer.set_read_timeout(Some(Duration::from_secs(10)));
-        let _ = self.writer.set_write_timeout(Some(Duration::from_secs(10)));
+        let payload = serde_json::to_string(r).map_err(|e| format!("Anfrage serialisieren: {e}"))?;
+        let res = (|| -> Result<Reply, String> {
+            writeln!(self.writer, "{payload}").map_err(|e| e.to_string())?;
+            let mut buf = Vec::with_capacity(256);
+            loop {
+                let rest = deadline.saturating_duration_since(Instant::now());
+                if rest.is_zero() {
+                    return Err("Zeitüberschreitung beim Warten auf Plugin-Prozess".into());
+                }
+                let _ = self.writer.set_read_timeout(Some(rest));
+                match self.reader.fill_buf() {
+                    Ok([]) => {
+                        if buf.is_empty() {
+                            return Err("Plugin-Prozess antwortet nicht mehr".into());
+                        }
+                        break;
+                    }
+                    Ok(chunk) => {
+                        if let Some(pos) = chunk.iter().position(|&b| b == b'\n') {
+                            let take = pos + 1;
+                            if buf.len() + take > Self::MAX_REPLY_BYTES {
+                                return Err("Plugin-Antwort überschreitet Höchstgröße".into());
+                            }
+                            buf.extend_from_slice(&chunk[..take]);
+                            self.reader.consume(take);
+                            break;
+                        }
+                        let take = chunk.len();
+                        if buf.len() + take > Self::MAX_REPLY_BYTES {
+                            return Err("Plugin-Antwort überschreitet Höchstgröße".into());
+                        }
+                        buf.extend_from_slice(chunk);
+                        self.reader.consume(take);
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(e) => return Err(e.to_string()),
+                }
+            }
+            let line = std::str::from_utf8(&buf).map_err(|e| format!("Ungültiges UTF-8 vom Worker: {e}"))?;
+            serde_json::from_str(line).map_err(|e| e.to_string())
+        })();
+        let _ = self.writer.set_read_timeout(Some(Self::STANDARD_FRIST));
+        let _ = self.writer.set_write_timeout(Some(Self::STANDARD_FRIST));
         res
     }
 
     pub fn request(&mut self, r: &Request) -> Result<Reply, String> {
-        writeln!(self.writer, "{}", serde_json::to_string(r).unwrap()).map_err(|e| e.to_string())?;
-        let mut line = String::new();
-        self.reader.read_line(&mut line).map_err(|e| e.to_string())?;
-        if line.is_empty() {
-            return Err("Plugin-Prozess antwortet nicht mehr".into());
-        }
-        serde_json::from_str(&line).map_err(|e| e.to_string())
+        self.request_frist(r, Self::STANDARD_FRIST)
     }
 
     pub fn get_state(&mut self) -> Result<String, String> {

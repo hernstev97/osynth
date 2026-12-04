@@ -172,5 +172,8 @@ fn klick_versatz_abbrechbar(
         .collect();
     versaetze.sort_by(f64::total_cmp);
     let m = versaetze.len();
+    if m == 0 {
+        return Some(0.0);
+    }
     Some(0.5 * (versaetze[(m - 1) / 2] + versaetze[m / 2]))
 }

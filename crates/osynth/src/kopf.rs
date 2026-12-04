@@ -136,11 +136,20 @@ impl Kopf {
         }
         if resp.dragged() {
             let fein = ui.input(|i| i.modifiers.shift);
-            self.zieh_rest -= resp.drag_delta().y;
-            while self.zieh_rest.abs() >= 3.0 {
-                let s = self.zieh_rest.signum();
-                self.zieh_rest -= s * 3.0;
-                zeitfeld::varispeed_schritt(&mut projekt.varispeed, s as i32, fein);
+            let dy = resp.drag_delta().y;
+            if dy.is_finite() {
+                if !self.zieh_rest.is_finite() {
+                    self.zieh_rest = 0.0;
+                }
+                self.zieh_rest -= dy;
+                let n = (self.zieh_rest / 3.0).trunc().clamp(-200.0, 200.0) as i32;
+                if n != 0 {
+                    self.zieh_rest -= n as f32 * 3.0;
+                    let s = n.signum();
+                    for _ in 0..n.unsigned_abs() {
+                        zeitfeld::varispeed_schritt(&mut projekt.varispeed, s, fein);
+                    }
+                }
             }
         }
         if resp.double_clicked() {
@@ -870,18 +879,27 @@ impl Kopf {
                         }
                         if resp.dragged() {
                             let fein = ui.input(|i| i.modifiers.shift);
-                            self.zieh_rest -= resp.drag_delta().y;
-                            let schritt = if ist_tempo { if fein { 10.0 } else { 3.0 } } else { 8.0 };
-                            while self.zieh_rest.abs() >= schritt {
-                                let s = self.zieh_rest.signum();
-                                self.zieh_rest -= s * schritt;
-                                if ist_tempo {
-                                    let d = if fein { 0.1 } else { 1.0 };
-                                    let alt = zeitfeld::tempo_wert(projekt, st.position);
-                                    zeitfeld::tempo_setzen(projekt, st.position, ((alt + s as f64 * d) * 100.0).round().clamp(2000.0, 40000.0) / 100.0);
-                                } else {
-                                    let alt = projekt.zeitkarte().taktart_bei(st.position.max(0.0));
-                                    zeitfeld::taktart_setzen(projekt, st.position, zeitfeld::taktart_schritt(alt, self.zieh_nenner, s as i32));
+                            let dy = resp.drag_delta().y;
+                            if dy.is_finite() {
+                                if !self.zieh_rest.is_finite() {
+                                    self.zieh_rest = 0.0;
+                                }
+                                self.zieh_rest -= dy;
+                                let schritt = if ist_tempo { if fein { 10.0 } else { 3.0 } } else { 8.0 };
+                                let n = (self.zieh_rest / schritt).trunc().clamp(-200.0, 200.0) as i32;
+                                if n != 0 {
+                                    self.zieh_rest -= n as f32 * schritt;
+                                    let s = n.signum();
+                                    for _ in 0..n.unsigned_abs() {
+                                        if ist_tempo {
+                                            let d = if fein { 0.1 } else { 1.0 };
+                                            let alt = zeitfeld::tempo_wert(projekt, st.position);
+                                            zeitfeld::tempo_setzen(projekt, st.position, ((alt + s as f64 * d) * 100.0).round().clamp(2000.0, 40000.0) / 100.0);
+                                        } else {
+                                            let alt = projekt.zeitkarte().taktart_bei(st.position.max(0.0));
+                                            zeitfeld::taktart_setzen(projekt, st.position, zeitfeld::taktart_schritt(alt, self.zieh_nenner, s));
+                                        }
+                                    }
                                 }
                             }
                         }

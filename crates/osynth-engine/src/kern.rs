@@ -699,7 +699,9 @@ impl Kern {
                 }
             }
             KernBefehl::Springen(b) => {
-                let b = if b.is_finite() { b.max(0.0) } else { 0.0 };
+                // Auf sinnvolle Obergrenze klemmen (1e9 Schläge > 15 Jahre bei 120 BPM),
+                // damit i64-Sample-Arithmetik niemals überläuft.
+                let b = if b.is_finite() { b.clamp(0.0, 1e9) } else { 0.0 };
                 self.pos = self.zeit.sample(b);
                 self.spiel_start = self.pos;
                 if self.spielt {
@@ -774,27 +776,37 @@ impl Kern {
             }
             return;
         }
+        // Loop-Grenzen einmal je Block berechnen (nicht je Teiliteration); bei extrem kurzen
+        // entarteten Loops (z. B. 1 Sample) Sprünge je Block auf MAX_STUECKE begrenzen, damit
+        // keine 4096-fache Echtzeit-CPU-Vervielfachung entsteht.
+        let loop_grenzen = if self.tw.loop_an {
+            let ls = self.zeit.sample(self.tw.loop_start);
+            let le = self.zeit.sample(self.tw.loop_ende);
+            (le > ls).then_some((ls, le))
+        } else {
+            None
+        };
         let mut off = 0usize;
+        let mut spruenge = 0usize;
         while off < n {
             let mut len = n - off;
             let s0 = self.pos;
             let mut sprung = None;
-            // Auch nach MAX_STUECKE Stücken weiter springen (sonst läuft die Wiedergabe aus einem
-            // sehr kurzen Loop heraus); `stueck` merkt sich nur die ersten MAX_STUECKE.
-            if self.tw.loop_an {
-                let ls = self.zeit.sample(self.tw.loop_start);
-                let le = self.zeit.sample(self.tw.loop_ende);
-                if le > ls && s0 < le && s0 + len as i64 >= le {
-                    len = (le - s0) as usize;
-                    sprung = Some(ls);
-                }
+            if let Some((ls, le)) = loop_grenzen
+                && spruenge < MAX_STUECKE
+                && s0 < le
+                && s0.saturating_add(len as i64) >= le
+            {
+                len = (le - s0) as usize;
+                sprung = Some(ls);
             }
             if len > 0 {
                 self.stueck(g, off, s0, len, eingang);
             }
             off += len;
-            self.pos += len as i64;
+            self.pos = self.pos.saturating_add(len as i64);
             if let Some(ls) = sprung {
+                spruenge += 1;
                 self.pos = ls;
                 self.spiel_start = ls;
                 if off < n {
@@ -1314,6 +1326,12 @@ impl Kern {
                             )
                         }
                         (_, GeraetArt::Eigen(_)) => true,
+                        (None, GeraetArt::Extern(pl)) => {
+                            if pl.lebt() && !pl.umgangen.load(Ordering::Relaxed) {
+                                pl.verpasst_zaehlen();
+                            }
+                            false
+                        }
                         _ => false,
                     }
                 } else {
@@ -1331,6 +1349,12 @@ impl Kern {
                         }
                         // eigenes Gerät: hat oben schon gerechnet
                         (_, GeraetArt::Eigen(_)) => true,
+                        (None, GeraetArt::Extern(pl)) => {
+                            if pl.lebt() && !pl.umgangen.load(Ordering::Relaxed) {
+                                pl.verpasst_zaehlen();
+                            }
+                            false
+                        }
                         _ => false,
                     }
                 };

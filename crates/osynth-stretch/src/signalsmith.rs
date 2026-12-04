@@ -31,20 +31,23 @@ pub(crate) fn rendern(
 ) -> Option<Vec<Vec<f32>>> {
     let c = kanaele.len();
     let h = Handle(unsafe { osynth_ss_new(c as i32, abtastrate as f32, SEED as _) });
+    if h.0.is_null() {
+        return None;
+    }
     if halbtoene != 0.0 {
         unsafe { osynth_ss_set_transpose_semitones(h.0, halbtoene as f32) };
     }
-    let il = unsafe { osynth_ss_input_latency(h.0) } as usize;
-    let ol = unsafe { osynth_ss_output_latency(h.0) } as usize;
+    let il = unsafe { osynth_ss_input_latency(h.0) }.max(0) as usize;
+    let ol = unsafe { osynth_ss_output_latency(h.0) }.max(0) as usize;
 
     // Eingang so lang machen, dass `outputSeek` genug Vorlauf hat. Kurze Clips bekommen
     // Stille angehängt; das Ergebnis wird hinterher auf `n_out` gekürzt.
     let n_in = kanaele[0].len();
-    let rate_soll = 1.0 / faktor;
-    let mindest = il + ((ol as f64) * (rate_soll + 1.0)).ceil() as usize + 2 * ol + 1;
+    let rate_soll = (1.0 / faktor).clamp(crate::FAKTOR_MIN, crate::FAKTOR_MAX);
+    let mindest = il.saturating_add(((ol as f64) * (rate_soll + 1.0)).ceil() as usize).saturating_add(2 * ol + 1);
     let n_in_p = n_in.max(mindest);
     // Ausgangslänge passend zum (ggf. verlängerten) Eingang, mindestens n_out
-    let n_out_p = ((n_in_p as f64 * faktor).round() as usize).max(n_out);
+    let n_out_p = ((n_in_p as f64 * faktor).round() as usize).max(n_out).max(1);
     let ein: Vec<Vec<f32>> = kanaele
         .iter()
         .map(|k| {
@@ -55,14 +58,16 @@ pub(crate) fn rendern(
         .collect();
     let mut aus: Vec<Vec<f32>> = vec![vec![0.0f32; n_out_p]; c];
 
-    let rate = n_in_p as f32 / n_out_p as f32;
-    let seek = (unsafe { osynth_ss_output_seek_length(h.0, rate) } as usize).min(n_in_p);
-    let zeiger_ein = |ab: usize| -> Vec<*const f32> { ein.iter().map(|k| k[ab..].as_ptr()).collect() };
-    unsafe { osynth_ss_output_seek(h.0, zeiger_ein(0).as_ptr(), seek as i32) };
+    let rate = (n_in_p as f32 / n_out_p as f32).max(1e-6);
+    let seek = (unsafe { osynth_ss_output_seek_length(h.0, rate) }.max(0) as usize).min(n_in_p);
+    let mut zi_buf: Vec<*const f32> = Vec::with_capacity(c);
+    let mut za_buf: Vec<*mut f32> = Vec::with_capacity(c);
+    zi_buf.extend(ein.iter().map(|k| k.as_ptr()));
+    unsafe { osynth_ss_output_seek(h.0, zi_buf.as_ptr(), seek as i32) };
 
     // wie exact(): int outputIndex = outputSamples - seekLength/playbackRate
     let ausgang_index = ((n_out_p as f32 - seek as f32 / rate) as i64).clamp(0, n_out_p as i64) as usize;
-    let ein_rest = n_in_p - seek;
+    let ein_rest = n_in_p.saturating_sub(seek);
     let mut o = 0usize;
     let mut i = 0usize;
     while o < ausgang_index {
@@ -71,11 +76,13 @@ pub(crate) fn rendern(
         }
         let o_ende = (o + STUECK).min(ausgang_index);
         let i_ende = ((ein_rest as f64) * (o_ende as f64) / (ausgang_index as f64)).round() as usize;
-        let i_ende = i_ende.min(ein_rest);
-        let zi = zeiger_ein(seek + i);
-        let za: Vec<*mut f32> = aus.iter_mut().map(|k| k[o..].as_mut_ptr()).collect();
+        let i_ende = i_ende.clamp(i, ein_rest);
+        zi_buf.clear();
+        zi_buf.extend(ein.iter().map(|k| k[seek + i..].as_ptr()));
+        za_buf.clear();
+        za_buf.extend(aus.iter_mut().map(|k| k[o..].as_mut_ptr()));
         unsafe {
-            osynth_ss_process(h.0, zi.as_ptr(), (i_ende - i) as i32, za.as_ptr(), (o_ende - o) as i32)
+            osynth_ss_process(h.0, zi_buf.as_ptr(), (i_ende - i) as i32, za_buf.as_ptr(), (o_ende - o) as i32)
         };
         o = o_ende;
         i = i_ende;

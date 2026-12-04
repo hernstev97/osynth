@@ -352,10 +352,26 @@ fn rendern(
     let dauer_s = if karte.tempo_fest() { (e - a) * 60.0 / tempo } else { karte.dauer(a, e) };
     let v = p.varispeed.faktor();
     let dauer_s = if v == 1.0 { dauer_s } else { dauer_s / v };
-    let gesamt = (dauer_s * sr as f64).round() as usize + (ausklang_s.max(0.0) * sr as f64).round() as usize;
+    if !dauer_s.is_finite() || dauer_s < 0.0 || !ausklang_s.is_finite() {
+        return Err("Ungültige Export-Länge".into());
+    }
+    const MAX_EXPORT_SAMPLES: usize = 120_000_000; // ~41 min bei 48 kHz (~960 MB Stereo f32)
+    let haupt_n = (dauer_s * sr as f64).round();
+    let ausklang_n = (ausklang_s.max(0.0) * sr as f64).round();
+    if !(haupt_n >= 0.0 && haupt_n <= MAX_EXPORT_SAMPLES as f64)
+        || !(ausklang_n >= 0.0 && ausklang_n <= MAX_EXPORT_SAMPLES as f64)
+    {
+        return Err("Export überschreitet die zulässige Höchstlänge".into());
+    }
+    let gesamt = (haupt_n as usize)
+        .checked_add(ausklang_n as usize)
+        .filter(|&n| n <= MAX_EXPORT_SAMPLES)
+        .ok_or_else(|| "Export überschreitet die zulässige Höchstlänge".to_string())?;
 
-    let mut out_l = Vec::with_capacity(gesamt);
-    let mut out_r = Vec::with_capacity(gesamt);
+    let mut out_l = Vec::new();
+    let mut out_r = Vec::new();
+    out_l.try_reserve_exact(gesamt).map_err(|_| "Zu wenig Arbeitsspeicher für den Export".to_string())?;
+    out_r.try_reserve_exact(gesamt).map_err(|_| "Zu wenig Arbeitsspeicher für den Export".to_string())?;
     let mut l = vec![0f32; BLOCK];
     let mut r = vec![0f32; BLOCK];
     let mut fertig = 0usize;

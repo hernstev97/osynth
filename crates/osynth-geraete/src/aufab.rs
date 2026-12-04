@@ -196,6 +196,9 @@ impl AufAb {
 impl Geraet for AufAb {
     fn parameter(&mut self, id: u32, wert: f64) {
         use aufab_param::*;
+        if !wert.is_finite() {
+            return;
+        }
         match id {
             TIEFE => self.tiefe.ziel(wert.clamp(0.0, 1.0)),
             ZEIT => {

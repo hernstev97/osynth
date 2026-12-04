@@ -456,6 +456,7 @@ pub struct Instanz {
 impl Instanz {
     /// Anlegen und alle Werte aus `geteilt` übernehmen. Außerhalb des Audio-Threads aufrufen.
     pub fn neu(geteilt: Arc<Geteilt>, abtastrate: f64, max_block: usize) -> Instanz {
+        let abtastrate = if abtastrate.is_finite() { abtastrate.max(1000.0) } else { 48_000.0 };
         let mut geraet: Box<dyn Geraet> = match geteilt.art {
             EigenArt::Sampler => Box::new(sampler::Sampler::neu(abtastrate, geteilt.sampler_bruecke.clone())),
             EigenArt::LfoTool => Box::new(lfo::LfoTool::neu(abtastrate, geteilt.lfo_bruecke.clone())),
@@ -464,7 +465,7 @@ impl Instanz {
         let gesehen = geteilt.version();
         let werte: Box<[f64]> = (0..geteilt.art.param_anzahl()).map(|id| geteilt.soll(id).unwrap_or(f64::NAN)).collect();
         for (id, w) in werte.iter().enumerate() {
-            if !w.is_nan() {
+            if w.is_finite() {
                 geraet.parameter(id as u32, *w);
             }
         }
@@ -503,8 +504,14 @@ impl Instanz {
     /// Automation oder das Modell ihn wieder ändert.
     #[inline]
     pub fn parameter_normiert(&mut self, id: u32, normiert: f64) {
+        if !normiert.is_finite() {
+            return;
+        }
         if let Some(b) = param_bereich(self.geteilt.art, id) {
-            self.geraet.parameter(id, b.wert(normiert));
+            let w = b.wert(normiert.clamp(0.0, 1.0));
+            if w.is_finite() {
+                self.geraet.parameter(id, w);
+            }
         }
     }
 
@@ -558,11 +565,14 @@ impl Instanz {
             self.gesehen = version;
             for (id, alt) in self.werte.iter_mut().enumerate() {
                 let Some(w) = geteilt.soll(id as u32) else { continue };
-                if w.to_bits() != alt.to_bits() {
+                if w.is_finite() && w.to_bits() != alt.to_bits() {
                     *alt = w;
                     self.geraet.parameter(id as u32, w);
                 }
             }
+        }
+        if n == 0 {
+            return;
         }
         az.abtastrate.store(self.abtastrate as u32, Ordering::Relaxed);
         az.bloecke.fetch_add(1, Ordering::Relaxed);

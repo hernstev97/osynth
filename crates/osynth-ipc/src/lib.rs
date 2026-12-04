@@ -348,6 +348,8 @@ pub const OUT_ZUSTAND: u32 = 6;
 pub const OUT_PARAMS_NEU: u32 = 7;
 
 pub const RING_SLOTS: usize = 1024;
+/// Maximale von einem Worker akzeptierte Latenz in Samples (2 s bei 48 kHz; deckungsgleich mit Engine `MAX_LATENZ`).
+pub const MAX_PLUGIN_LATENZ: u32 = 96_000;
 
 /// Ring mit genau einem Schreiber und einem Leser, über Prozessgrenzen hinweg, ohne Sperre.
 /// Ist er voll, geht die Meldung verloren und `verloren` zählt hoch (der Host liest alle 10 ms).
@@ -375,13 +377,29 @@ impl EvRing {
     }
     /// Nur vom einen Leser aufrufen.
     pub fn pop(&self) -> Option<OutEv> {
-        let r = self.lies.load(Ordering::Relaxed);
+        let mut r = self.lies.load(Ordering::Relaxed);
+        self.pop_lokal(&mut r)
+    }
+    /// Null-Vertrauen-Variante für den Host: nutzt einen prozesslokalen Lesezeiger `lokal_lies`,
+    /// sodass ein korrupter Worker `lies` im SHM nicht zurücksetzen kann, um Endlosschleifen zu
+    /// erzwingen. Schreibt den neuen Stand nur beratend für den Worker ins SHM zurück.
+    pub fn pop_lokal(&self, lokal_lies: &mut u32) -> Option<OutEv> {
+        let r = *lokal_lies;
         let w = self.schreib.load(Ordering::Acquire);
-        if r == w {
+        let offen = w.wrapping_sub(r) as usize;
+        if offen == 0 {
+            return None;
+        }
+        // Korrupter/übersprungener Schreibzeiger: direkt auf gültiges Fenster aufholen
+        if offen > RING_SLOTS {
+            *lokal_lies = w;
+            self.lies.store(w, Ordering::Release);
             return None;
         }
         let e = unsafe { (*self.slots.get())[r as usize % RING_SLOTS] };
-        self.lies.store(r.wrapping_add(1), Ordering::Release);
+        let neu = r.wrapping_add(1);
+        *lokal_lies = neu;
+        self.lies.store(neu, Ordering::Release);
         Some(e)
     }
 }
@@ -408,7 +426,22 @@ impl Shm {
 
     /// Wie [`Shm::create`], mit `vorrat` Kanälen für Neben-Busse (Sidechain, Multi-Out).
     pub fn create_mit_vorrat(name: &str, sample_rate: u32, vorrat: usize) -> std::io::Result<Self> {
-        let cname = std::ffi::CString::new(name).unwrap();
+        // Linux memfd_create akzeptiert höchstens 249 Bytes ohne NUL-Byte: sicher bereinigen.
+        let mut sauber = String::with_capacity(name.len().min(200));
+        for ch in name.chars() {
+            if ch == '\0' {
+                continue;
+            }
+            if sauber.len() + ch.len_utf8() > 200 {
+                break;
+            }
+            sauber.push(ch);
+        }
+        if sauber.is_empty() {
+            sauber.push_str("osynth-shm");
+        }
+        let cname = std::ffi::CString::new(sauber)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
         let fd = unsafe { libc::memfd_create(cname.as_ptr(), libc::MFD_CLOEXEC) };
         if fd < 0 {
             return Err(std::io::Error::last_os_error());
@@ -825,5 +858,31 @@ mod tests {
         }
         assert!(shm.neben_kanal(1).is_none());
         assert!(shm.neben_kanal(2048).is_none());
+    }
+
+    #[test]
+    fn evring_ueberlebt_korrupte_indizes() {
+        let shm = Shm::create_mit_vorrat("osynth-test-evring", 48000, 0).unwrap();
+        let ring = &shm.header().ring_main;
+        let mut lokal = 0u32;
+        assert!(ring.push(OutEv { art: OUT_PARAM, id: 1, wert: 0.5 }));
+        assert_eq!(ring.pop_lokal(&mut lokal).map(|e| e.id), Some(1));
+        assert!(ring.pop_lokal(&mut lokal).is_none());
+
+        // Bösartiger Worker verstellt `schreib` weit nach vorn (Überlauf > RING_SLOTS)
+        ring.schreib.store(u32::MAX, Ordering::Release);
+        let mut anzahl = 0usize;
+        while ring.pop_lokal(&mut lokal).is_some() {
+            anzahl += 1;
+            assert!(anzahl <= RING_SLOTS + 2, "Endlosschleife bei korruptem EvRing!");
+        }
+        assert!(anzahl <= RING_SLOTS);
+    }
+
+    #[test]
+    fn shm_name_mit_nul_und_ueberlaenge() {
+        let langer_name = format!("osynth\0test-{}", "ä".repeat(200));
+        let shm = Shm::create_mit_vorrat(&langer_name, 48000, 0).expect("sanitisierter SHM-Name muss klappen");
+        assert_eq!(shm.header().sample_rate, 48000);
     }
 }

@@ -251,11 +251,14 @@ pub(crate) fn raster(p: &egui::Painter, plan: &Plan) {
     }
     // dB: alle Stufen des Anzeigebereichs, darunter mit gleicher Teilung weiter
     let schritt = kurve::db_schritt(a.bereich_db);
-    let n = (a.bereich_db / schritt).floor() as i32;
+    if !(a.unten > a.oben && schritt.is_finite() && schritt > 0.0 && a.bereich_db.is_finite() && a.bereich_db > 0.0) {
+        return;
+    }
+    let n = (a.bereich_db / schritt).floor().clamp(0.0, 64.0) as i32;
     let mut i = n;
-    loop {
+    while i >= -128 {
         let y = a.y_von(i as f64 * schritt);
-        if y > plan.feld_unten {
+        if !y.is_finite() || y > plan.feld_unten {
             break;
         }
         if i != 0 {
@@ -277,17 +280,20 @@ pub(crate) fn skalen(p: &egui::Painter, plan: &Plan, e: &EqEinstellung, maus_x: 
     }
     // graue Skala: 0 dB oben, −Bereich des Analyzers am unteren Rand des Anzeigebereichs, weiter bis zur Achse
     let grau = theme::schrift(theme::FS_NEBEN);
-    let bereich = e.analyzer.bereich_db;
-    let je_10 = (a.unten - a.oben) * 10.0 / bereich as f32;
-    let stufe = if je_10 < 16.0 { 20 } else { 10 };
-    let mut db = 0;
-    loop {
-        let y = analyzer::y_grau(plan, bereich, -(db as f32));
-        if y > plan.feld_unten - 4.0 {
-            break;
+    let bereich = if e.analyzer.bereich_db.is_finite() { e.analyzer.bereich_db.max(1.0) } else { 90.0 };
+    let hoehe = a.unten - a.oben;
+    if hoehe > 1.0 {
+        let je_10 = hoehe * 10.0 / bereich as f32;
+        let stufe = if je_10 < 16.0 { 20 } else { 10 };
+        let mut db = 0;
+        while db <= 300 {
+            let y = analyzer::y_grau(plan, bereich, -(db as f32));
+            if !y.is_finite() || y > plan.feld_unten - 4.0 {
+                break;
+            }
+            p.text(pos2(plan.skala_grau(), y), Align2::RIGHT_CENTER, if db == 0 { "0".to_string() } else { format!("−{db}") }, grau.clone(), PAL.skala);
+            db += stufe;
         }
-        p.text(pos2(plan.skala_grau(), y), Align2::RIGHT_CENTER, if db == 0 { "0".to_string() } else { format!("−{db}") }, grau.clone(), PAL.skala);
-        db += stufe;
     }
     if klaviatur {
         return;

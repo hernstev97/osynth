@@ -228,11 +228,14 @@ fn raster(p: &egui::Painter, plan: &Plan) {
     }
     // waagerecht: alle Stufen der gelben Skala, darunter mit gleicher Teilung weiter
     let schritt = kurve::db_schritt(a.bereich_db);
-    let n = (a.bereich_db / schritt).floor() as i32;
+    if !(a.unten > a.oben && schritt.is_finite() && schritt > 0.0 && a.bereich_db.is_finite() && a.bereich_db > 0.0) {
+        return;
+    }
+    let n = (a.bereich_db / schritt).floor().clamp(0.0, 64.0) as i32;
     let mut i = n;
-    loop {
+    while i >= -128 {
         let y = a.y_von(i as f64 * schritt);
-        if y > plan.feld_unten + 1.0 {
+        if !y.is_finite() || y > plan.feld_unten + 1.0 {
             break;
         }
         widgets::linie_h(p, plan.display.left(), plan.display.right(), y, deck(PAL.raster, if i >= -n { 1.0 } else { 0.6 }));

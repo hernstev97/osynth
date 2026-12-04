@@ -396,6 +396,8 @@ pub(crate) struct Steuerung {
     ausgewaehlt: Option<String>,
     /// Latenz je Plugin, mit der der aktuelle Graph gebaut ist
     latenz_gebaut: HashMap<String, usize>,
+    /// letzter latenzbedingter Neuaufbau je Plugin (bremst fehlerhaft oszillierende Worker)
+    latenz_neu_um: HashMap<String, Instant>,
     /// vorgegebene Latenz je Plugin (Tests, Diagnose); geht vor der gemeldeten
     latenz_vorgabe: HashMap<String, usize>,
     /// Latenz des Audio-Geräts: Audio-Eingang, Ausgang, MIDI-Eingang (Samples, von JACK)
@@ -416,12 +418,12 @@ pub(crate) struct Steuerung {
 
 fn plugin_latenz(plugins: &HashMap<String, PluginEintrag>, vorgabe: &HashMap<String, usize>, id: &str) -> usize {
     if let Some(&l) = vorgabe.get(id) {
-        return l;
+        return l.min(graph::MAX_LATENZ);
     }
     plugins
         .get(id)
         .and_then(|e| e.platz.as_ref())
-        .map(|p| p.latenz.load(Ordering::Relaxed) as usize)
+        .map(|p| (p.latenz.load(Ordering::Relaxed) as usize).min(graph::MAX_LATENZ))
         .unwrap_or(0)
 }
 
@@ -524,6 +526,7 @@ pub(crate) fn paar(sr: u32, opt: SteuerOptionen) -> (Steuerung, Kern) {
         schutz_grenze_db: schutz_grenze_klemmen(opt.kern.schutz_grenze_db),
         ausgewaehlt: None,
         latenz_gebaut: HashMap::new(),
+        latenz_neu_um: HashMap::new(),
         latenz_vorgabe: HashMap::new(),
         geraet_latenz: (0, 0, 0),
         aufnahme_korrektur: opt.aufnahme_korrektur,
@@ -1591,7 +1594,8 @@ impl Steuerung {
                 }
             self.ereignisse.push(e);
         }
-        // entfernte Plugins beenden, sobald der Audio-Thread sie nicht mehr hat
+        // entfernte Plugins asynchron beenden, sobald der Audio-Thread sie nicht mehr hat
+        // (blockiert niemals `g.innen`, Oberfläche oder `VonKern`-Abholung durch hängende Worker)
         let host = self.host.clone();
         let plugins = &self.plugins;
         self.entfernen.retain(|(id, g)| {
@@ -1599,19 +1603,37 @@ impl Steuerung {
                 return false;
             }
             if kern_gen >= *g {
-                host.entfernen(id);
+                host.entfernen_asynchron(id);
                 false
             } else {
                 true
             }
         });
-        // Latenz eines Plugins geändert (z. B. Einstellung im Plugin): Ausgleich neu bauen
-        if !self.neu_bauen
-            && self.plugins.keys().any(|id| {
-                plugin_latenz(&self.plugins, &self.latenz_vorgabe, id) != self.latenz_gebaut.get(id).copied().unwrap_or(0)
-            })
-        {
-            self.neu_bauen = true;
+        // Latenz eines Plugins geändert (z. B. Einstellung im Plugin): Ausgleich neu bauen.
+        // Erste Änderung reagiert sofort; erneute Änderungen desselben Plugins innerhalb von
+        // 150 ms werden gedrosselt, damit ein fehlerhaft pendelnder Worker kein Dauer-Stumm auslöst.
+        if !self.neu_bauen {
+            let jetzt = Instant::now();
+            let mut geaendert = Vec::new();
+            for id in self.plugins.keys() {
+                let neu_lat = plugin_latenz(&self.plugins, &self.latenz_vorgabe, id);
+                let alt_lat = self.latenz_gebaut.get(id).copied().unwrap_or(0);
+                if neu_lat != alt_lat {
+                    let erlaubt = self
+                        .latenz_neu_um
+                        .get(id)
+                        .is_none_or(|t| jetzt.saturating_duration_since(*t) >= Duration::from_millis(150));
+                    if erlaubt {
+                        geaendert.push(id.clone());
+                    }
+                }
+            }
+            if !geaendert.is_empty() {
+                for id in geaendert {
+                    self.latenz_neu_um.insert(id, jetzt);
+                }
+                self.neu_bauen = true;
+            }
         }
         if self.neu_bauen && self.letztes.is_some() {
             self.bauen();

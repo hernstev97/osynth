@@ -213,7 +213,7 @@ impl ClipListe {
         let kit = spur.drumkit_aktiv().is_some();
         let ton = |t: u8| if kit { t } else { bezug.tonhoehe(t) };
         for c in &spur.clips {
-            if c.stumm || !(c.laenge > 0.0) || !c.position.is_finite() {
+            if c.stumm || !(c.laenge > 0.0 && c.laenge.is_finite()) || !c.position.is_finite() {
                 continue;
             }
             match &c.inhalt {
@@ -294,7 +294,7 @@ impl ClipListe {
     /// Audioclips im Stück `[s0, s0+len)` der Zeitachse in `l`/`r` (Länge `len`) mischen.
     pub fn audio_rendern(&self, zeit: &Zeitachse, s0: i64, l: &mut [f32], r: &mut [f32]) {
         let len = l.len().min(r.len());
-        let s1 = s0 + len as i64;
+        let s1 = s0.saturating_add(len as i64);
         for c in &self.audio {
             let Some(d) = c.daten.as_deref() else { continue };
             let n_d = d.l.len().min(d.r.len());
@@ -340,13 +340,24 @@ impl ClipListe {
             let mut d_anfang = grenze(k);
             let mut d_ende = grenze(k + 1.0);
             for s in a..b {
-                if s >= d_ende {
+                let mut spruenge = 0u32;
+                while s >= d_ende && spruenge < 64 {
                     k += 1.0;
+                    let neu_ende = grenze(k + 1.0);
                     d_anfang = d_ende;
-                    d_ende = grenze(k + 1.0);
+                    d_ende = neu_ende;
+                    spruenge += 1;
+                    if d_ende <= d_anfang {
+                        break;
+                    }
+                }
+                if s < d_anfang || s < ks {
+                    continue;
                 }
                 let t = (s - ks) as usize;
-                let mut idx = c.versatz + (s - d_anfang) as usize;
+                let Some(mut idx) = c.versatz.checked_add((s - d_anfang) as usize) else {
+                    continue;
+                };
                 if idx >= n_d {
                     if c.wiederholen {
                         idx %= n_d;

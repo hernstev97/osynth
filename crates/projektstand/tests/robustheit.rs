@@ -87,3 +87,43 @@ fn unbekanntes_geraet_ueberlebt_projektstand_speichern_und_pruefen() {
     let out_val = serde_json::to_value(&erneut).unwrap();
     assert_eq!(out_val["spuren"][0]["kanal"]["geraete"][0]["eigen"], fremd_eigen);
 }
+
+#[test]
+fn abgeschnittene_und_korrupte_json_dateien_panicken_nicht() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = Projekt::neu("FuzzJSON", 124.0);
+    let s = p.spur_hinzufuegen("Synth", osynth_modell::SpurArt::Midi);
+    s.kanal.eigenes_geraet_hinzufuegen(osynth_modell::EigenArt::KanalEq);
+    let sp = Projektspeicher::anlegen(dir.path(), &p).unwrap();
+    sp.speichern(&p, Some("v1")).unwrap();
+
+    let ziele = [
+        sp.projektdatei(),
+        dir.path().join("verlauf").join("varianten.json"),
+        dir.path().join("verlauf").join("versionen").join("000001.json"),
+    ];
+    let originale: Vec<Vec<u8>> = ziele.iter().map(|z| std::fs::read(z).unwrap()).collect();
+
+    for (idx, ziel) in ziele.iter().enumerate() {
+        let orig = &originale[idx];
+        // Jedes 5-%-Präfix + leere Datei + Müllbytes testen
+        for schritt in 0..20 {
+            let len = orig.len() * schritt / 20;
+            std::fs::write(ziel, &orig[..len]).unwrap();
+            let _ = sp.arbeitsstand();
+            let _ = sp.aktive_variante();
+            let _ = sp.zeitleiste("Original");
+            let _ = sp.pruefen(false);
+        }
+        for muell in [&b""[..], &b"{}"[..], &b"null"[..], &b"\x00\xff\xfe\xfd"[..], &b"{\"format\":999999}"[..]] {
+            std::fs::write(ziel, muell).unwrap();
+            let _ = sp.arbeitsstand();
+            let _ = sp.aktive_variante();
+            let _ = sp.zeitleiste("Original");
+            let _ = sp.pruefen(false);
+        }
+        // Original wiederherstellen für das nächste Ziel
+        std::fs::write(ziel, orig).unwrap();
+    }
+    assert!(sp.arbeitsstand().is_ok(), "nach Wiederherstellung muss das Projekt wieder lesbar sein");
+}

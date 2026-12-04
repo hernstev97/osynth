@@ -178,7 +178,7 @@ impl Unterspuren {
         let gedrueckt_irgendwo = ui.input(|i| i.pointer.any_pressed());
         let mut gedrueckt_hier = false;
         let ctx = ui.ctx().clone();
-        let listen = tafel(&ctx).lock().unwrap().param_listen.clone();
+        let listen = tafel(&ctx).lock().unwrap_or_else(|e| e.into_inner()).param_listen.clone();
         let h = unterspur_h(u.v_zoom);
         let sicht = u.spuren_r.union(u.koepfe_r);
         let pa_k = ui.painter().with_clip_rect(u.koepfe_r);
@@ -264,7 +264,10 @@ impl Unterspuren {
                 // die Fläche darf nicht über die Spuren hinaus greifen (Lineal, Bildlaufleiste)
                 let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(u.spuren_r).id_salt(("unterspur", kid.as_str(), ki)));
                 kind.set_clip_rect(u.spuren_r.intersect(ui.clip_rect()));
-                let punkte = &mut kanal_mut(p, &kid).expect("geprüft").automation.kurven[ki].punkte;
+                let Some(kurve) = kanal_mut(p, &kid).and_then(|k| k.automation.kurven.get_mut(ki)) else {
+                    continue;
+                };
+                let punkte = &mut kurve.punkte;
                 let id = Id::unique(("unterspur-kurve", kid.as_str(), ki));
                 let antwort = if ist_aktiv {
                     self.editor.zeigen(&mut kind, id, &f, punkte)
@@ -437,7 +440,7 @@ fn ziel_menue(anker: &egui::Response, p: &Projekt, kid: &str, aktuell: Option<&A
                         }
                         None => {
                             let t = tafel(ui.ctx());
-                            let mut t = t.lock().unwrap();
+                            let mut t = t.lock().unwrap_or_else(|e| e.into_inner());
                             if !t.param_wunsch.contains(&g.id) {
                                 t.param_wunsch.push(g.id.clone());
                             }

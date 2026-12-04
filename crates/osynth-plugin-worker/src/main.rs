@@ -313,6 +313,13 @@ fn main() {
     let path = args.get(2).cloned().unwrap_or_default();
     let plugin_id = args.get(3).cloned();
 
+    // FD_CLOEXEC sofort nach Übernahme auf FD 3 (SHM) und FD 4 (Steuer-Socket) setzen,
+    // damit Kindprozesse (z. B. yabridge/Wine oder Hilfsprogramme eines Plugins) weder SHM noch
+    // Steuer-Socket erben und bei einem Worker-Absturz offenhalten können.
+    unsafe {
+        libc::fcntl(3, libc::F_SETFD, libc::FD_CLOEXEC);
+        libc::fcntl(4, libc::F_SETFD, libc::FD_CLOEXEC);
+    }
     let shm = match Shm::from_fd(3) {
         Ok(s) => s,
         Err(e) => {

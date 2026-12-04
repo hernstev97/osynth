@@ -514,7 +514,7 @@ impl Geraet for Limiter {
             }
             // (die alten IDs liefern nur ihre alten Stufen und Bereiche, siehe `limiter_param`)
             STIL | STIL_VOLL => {
-                let neu = LimiterStil::aus_index(wert as usize);
+                let neu = LimiterStil::aus_index(wert.round().max(0.0) as usize);
                 if neu != self.stil {
                     self.stil = neu;
                     self.neu_rechnen = true;
@@ -535,7 +535,7 @@ impl Geraet for Limiter {
             KOPPLUNG_TRANSIENTEN => self.link_trans.ziel(wert.clamp(0.0, 1.0)),
             KOPPLUNG_RELEASE => self.link_rel.ziel(wert.clamp(0.0, 1.0)),
             UEBERABTASTUNG | UEBERABTASTUNG_VOLL => {
-                let neu = LimiterUeberabtastung::aus_index(wert as usize);
+                let neu = LimiterUeberabtastung::aus_index(wert.round().max(0.0) as usize);
                 if neu != self.ueber {
                     self.ueber = neu;
                     self.neu_rechnen = true;
@@ -543,7 +543,7 @@ impl Geraet for Limiter {
             }
             TRUE_PEAK => self.true_peak = wert >= 0.5,
             DC_FILTER => self.dc_mix.ziel(if wert >= 0.5 { 1.0 } else { 0.0 }),
-            DITHER | DITHER_VOLL => self.dither = LimiterDither::aus_index(wert as usize),
+            DITHER | DITHER_VOLL => self.dither = LimiterDither::aus_index(wert.round().max(0.0) as usize),
             EINHEIT => {
                 self.einheit_an = wert >= 0.5;
                 self.einheit_mix.ziel(self.einheit_ziel());
@@ -553,7 +553,7 @@ impl Geraet for Limiter {
                 self.differenz_mix.ziel(if self.differenz_an { 1.0 } else { 0.0 });
                 self.einheit_mix.ziel(self.einheit_ziel());
             }
-            DITHER_FORM => self.dither_form = LimiterDitherForm::aus_index(wert as usize),
+            DITHER_FORM => self.dither_form = LimiterDitherForm::aus_index(wert.round().max(0.0) as usize),
             SIDECHAIN => self.sidechain_an = wert >= 0.5,
             _ => {}
         }

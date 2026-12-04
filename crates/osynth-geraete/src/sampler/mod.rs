@@ -689,6 +689,9 @@ fn gleichleistung(t: f64) -> (f64, f64) {
 impl Geraet for Sampler {
     fn parameter(&mut self, id: u32, w: f64) {
         use sampler_param::*;
+        if !w.is_finite() {
+            return;
+        }
         let idx = w.round().max(0.0) as usize;
         match id {
             MODUS => self.param.modus = SamplerModus::aus_index(idx),
@@ -904,6 +907,9 @@ impl Geraet for Sampler {
     fn prozess(&mut self, l: &mut [f32], r: &mut [f32], _sidechain: Option<[&[f32]; 2]>, anzeige: &Anzeige) {
         self.daten_pruefen();
         let n = l.len().min(r.len());
+        if n == 0 {
+            return;
+        }
         // Instrument erzeugt seinen eigenen Ausgang (Puffer vorher leeren)
         l[..n].fill(0.0);
         r[..n].fill(0.0);

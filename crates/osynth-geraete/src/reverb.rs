@@ -1054,6 +1054,10 @@ impl Geraet for Reverb {
     fn prozess(&mut self, l: &mut [f32], r: &mut [f32], sidechain: Option<[&[f32]; 2]>, anzeige: &Anzeige) {
         let _schutz = denormal::Schutz::an();
         let n = l.len().min(r.len());
+        if n == 0 {
+            return;
+        }
+        let sidechain = sidechain.filter(|[sl, sr_b]| sl.len() >= n && sr_b.len() >= n);
         let mut wet_max_l = 0.0f32;
         let mut wet_max_r = 0.0f32;
         let mut duck_max = 0.0f64;

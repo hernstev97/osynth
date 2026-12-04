@@ -179,37 +179,52 @@ impl Zeitachse {
 
     /// x relativ zum linken Rand → Schlag.
     pub fn schlag(&self, x: f32) -> f64 {
-        self.links + x as f64 / self.px_pro_schlag
+        let px = if self.px_pro_schlag.is_finite() && self.px_pro_schlag > 0.0 { self.px_pro_schlag } else { ZOOM_MIN };
+        let links = if self.links.is_finite() { self.links } else { 0.0 };
+        let xf = if x.is_finite() { x as f64 } else { 0.0 };
+        links + xf / px
     }
 
     /// Zoomen und dabei den Schlag unter `anker_x` festhalten.
     pub fn zoomen(&mut self, faktor: f64, anker_x: f32) {
+        if !faktor.is_finite() || faktor <= 0.0 {
+            return;
+        }
+        let anker_x = if anker_x.is_finite() { anker_x } else { 0.0 };
         let s = self.schlag(anker_x);
-        self.px_pro_schlag = (self.px_pro_schlag * faktor).clamp(ZOOM_MIN, ZOOM_MAX);
+        let alt = if self.px_pro_schlag.is_finite() && self.px_pro_schlag > 0.0 { self.px_pro_schlag } else { ZOOM_MIN };
+        self.px_pro_schlag = (alt * faktor).clamp(ZOOM_MIN, ZOOM_MAX);
         self.links = (s - anker_x as f64 / self.px_pro_schlag).max(0.0);
     }
 
     /// Zoom als Reglerstellung 0…1 (logarithmisch).
     pub fn regler(&self) -> f32 {
-        ((self.px_pro_schlag / ZOOM_MIN).ln() / (ZOOM_MAX / ZOOM_MIN).ln()) as f32
+        let px = if self.px_pro_schlag.is_finite() { self.px_pro_schlag.clamp(ZOOM_MIN, ZOOM_MAX) } else { ZOOM_MIN };
+        ((px / ZOOM_MIN).ln() / (ZOOM_MAX / ZOOM_MIN).ln()) as f32
     }
 
     pub fn regler_setzen(&mut self, r: f32, anker_x: f32) {
+        if !r.is_finite() {
+            return;
+        }
         let ziel = ZOOM_MIN * (ZOOM_MAX / ZOOM_MIN).powf(r.clamp(0.0, 1.0) as f64);
-        self.zoomen(ziel / self.px_pro_schlag, anker_x);
+        let alt = if self.px_pro_schlag.is_finite() && self.px_pro_schlag > 0.0 { self.px_pro_schlag } else { ZOOM_MIN };
+        self.zoomen(ziel / alt, anker_x);
     }
 
     /// Feinste Unterteilung, deren Linien mindestens `min_px` auseinander liegen
     /// (Takt, Schlag, Sechzehntel …). Liefert Schrittweite in Schlägen.
     pub fn linien_schritt(&self, taktart: Taktart, min_px: f64) -> f64 {
-        let takt = taktart.schlaege_pro_takt();
+        let px = if self.px_pro_schlag.is_finite() && self.px_pro_schlag > 0.0 { self.px_pro_schlag } else { ZOOM_MIN };
+        let min_px = if min_px.is_finite() { min_px.max(1.0) } else { 8.0 };
+        let takt = taktart.schlaege_pro_takt().max(1e-3);
         for s in [0.25, 0.5, 1.0] {
-            if s * self.px_pro_schlag >= min_px {
+            if s * px >= min_px {
                 return s;
             }
         }
         let mut n = 1.0;
-        while n * takt * self.px_pro_schlag < min_px {
+        while n < 1.0e9 && n * takt * px < min_px {
             n *= 2.0;
         }
         n * takt
@@ -313,19 +328,27 @@ fn deckung(abstand: f64, min: f64) -> f32 {
 /// es feiner als ein Schlag bleibt. `Raster::Aus` zeigt Sechzehntel. Gerechnet wird Takt für
 /// Takt, damit die Linien nach einem Taktartwechsel stimmen.
 pub fn rasterlinien(achse: &Zeitachse, breite: f32, takte: impl Takte, raster: Raster) -> Vec<Rasterlinie> {
+    if !breite.is_finite() || breite <= 0.0 || !achse.px_pro_schlag.is_finite() || achse.px_pro_schlag <= 0.0 {
+        return Vec::new();
+    }
     let tps = TICKS_PRO_SCHLAG;
     let px_pro_tick = achse.px_pro_schlag / tps as f64;
-    let von = achse.links.max(0.0);
+    let von = if achse.links.is_finite() { achse.links.max(0.0) } else { 0.0 };
     let bis = achse.schlag(breite);
+    if !bis.is_finite() || bis < von {
+        return Vec::new();
+    }
     let mut linien = Vec::new();
     // Takte; zu dicht → nur jeder 2., 4., … Takt (nach der Taktlänge am linken Rand)
     let mut jeder = 1i64;
     let erste_laenge = (takte.takt_bei(von).laenge() * tps as f64).round().max(1.0);
-    while jeder as f64 * erste_laenge * px_pro_tick < MIN_ABSTAND_TAKT {
+    while jeder < (1i64 << 40) && jeder as f64 * erste_laenge * px_pro_tick < MIN_ABSTAND_TAKT {
         jeder *= 2;
     }
     let mut t = takte.takt_bei(von);
-    while t.anfang <= bis + 1e-9 {
+    let mut schritte = 0usize;
+    while t.anfang <= bis + 1e-9 && schritte < 16_384 {
+        schritte += 1;
         let schlag_t = 4 * tps / t.taktart.nenner.max(1) as i64;
         let takt_t = schlag_t * t.taktart.zaehler.max(1) as i64;
         let lage = |tick: i64| t.anfang + tick as f64 / tps as f64;

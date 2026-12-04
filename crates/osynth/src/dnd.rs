@@ -108,7 +108,7 @@ impl Dispatch<WlDataDeviceManager, ()> for Zustand {
 impl Dispatch<WlDataOffer, Mutex<Vec<String>>> for Zustand {
     fn event(_: &mut Self, _: &WlDataOffer, ev: wl_data_offer::Event, data: &Mutex<Vec<String>>, _: &Connection, _: &QueueHandle<Self>) {
         if let wl_data_offer::Event::Offer { mime_type } = ev {
-            data.lock().unwrap().push(mime_type);
+            data.lock().unwrap_or_else(|e| e.into_inner()).push(mime_type);
         }
     }
 }
@@ -121,7 +121,7 @@ impl Dispatch<WlDataDevice, ()> for Zustand {
                     alt.destroy();
                 }
                 let Some(o) = id else { return };
-                let hat_dateien = o.data::<Mutex<Vec<String>>>().is_some_and(|m| m.lock().unwrap().iter().any(|t| t == URI_LISTE));
+                let hat_dateien = o.data::<Mutex<Vec<String>>>().is_some_and(|m| m.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|t| t == URI_LISTE));
                 if hat_dateien {
                     o.accept(serial, Some(URI_LISTE.into()));
                     if o.version() >= 3 {

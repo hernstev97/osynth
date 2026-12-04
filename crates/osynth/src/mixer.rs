@@ -2661,12 +2661,17 @@ fn send_balken(ui: &mut Ui, rect: Rect, id: Id, ret: &(String, String), k: &Kana
         neu_db = widgets::db_runden(widgets::weg_zu_db(v as f32));
         if idx.is_none() {
             kanal.sends.push(neuer_send(ret_id.to_string(), neu_db));
-        } else if send_ziel.is_none() {
-            kanal.sends[idx.unwrap()].pegel_db = neu_db;
+        } else if send_ziel.is_none()
+            && let Some(i) = idx
+            && let Some(s) = kanal.sends.get_mut(i)
+        {
+            s.pegel_db = neu_db;
         }
     }
-    if let (Some(i), Some(z)) = (idx, send_ziel.as_ref()) {
-        crate::automation::regler::bedient(ui.ctx(), &resp, k.pegel_id(), z, gezeigt_db, neu_db, &mut kanal.sends[i].pegel_db);
+    if let (Some(i), Some(z)) = (idx, send_ziel.as_ref())
+        && let Some(s) = kanal.sends.get_mut(i)
+    {
+        crate::automation::regler::bedient(ui.ctx(), &resp, k.pegel_id(), z, gezeigt_db, neu_db, &mut s.pegel_db);
     }
     let anteil = (v as f32).clamp(0.0, 1.0);
     if anteil > 0.005 {

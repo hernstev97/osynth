@@ -91,6 +91,27 @@ pub const RUBBERBAND_VERSION: &str = env!("OSYNTH_RUBBERBAND_VERSION");
 ///
 /// Ungültige Werte (Faktor ≤ 0, NaN) werden wie 1 bzw. 0 behandelt. NaN/Inf im Eingang
 /// werden als Stille gelesen, das Ergebnis enthält nie NaN oder Inf.
+pub(crate) const FAKTOR_MIN: f64 = 1.0 / 64.0;
+pub(crate) const FAKTOR_MAX: f64 = 64.0;
+pub(crate) const HALBTOENE_MIN: f64 = -48.0;
+pub(crate) const HALBTOENE_MAX: f64 = 48.0;
+
+pub(crate) fn faktor_bereinigen(zeitfaktor: f64) -> f64 {
+    if zeitfaktor.is_finite() && zeitfaktor > 0.0 {
+        zeitfaktor.clamp(FAKTOR_MIN, FAKTOR_MAX)
+    } else {
+        1.0
+    }
+}
+
+pub(crate) fn halbtoene_bereinigen(halbtoene: f64) -> f64 {
+    if halbtoene.is_finite() {
+        halbtoene.clamp(HALBTOENE_MIN, HALBTOENE_MAX)
+    } else {
+        0.0
+    }
+}
+
 pub fn rendern(
     eingang: &Stereo,
     abtastrate: u32,
@@ -99,8 +120,8 @@ pub fn rendern(
     halbtoene: f64,
     abbrechen: &dyn Fn() -> bool,
 ) -> Option<Stereo> {
-    let faktor = if zeitfaktor.is_finite() && zeitfaktor > 0.0 { zeitfaktor } else { 1.0 };
-    let halbtoene = if halbtoene.is_finite() { halbtoene } else { 0.0 };
+    let faktor = faktor_bereinigen(zeitfaktor);
+    let halbtoene = halbtoene_bereinigen(halbtoene);
     if faktor == 1.0 && halbtoene == 0.0 {
         let n = eingang[0].len().max(eingang[1].len());
         let sauber = |k: &Vec<f32>| -> Vec<f32> {
@@ -125,6 +146,8 @@ pub fn rendern_mit(
     if abbrechen() {
         return None;
     }
+    let faktor = faktor_bereinigen(faktor);
+    let halbtoene = halbtoene_bereinigen(halbtoene);
     let n_in = eingang[0].len().max(eingang[1].len());
     let n_out = (n_in as f64 * faktor).round() as usize;
     if n_in == 0 || n_out == 0 {
@@ -173,4 +196,55 @@ pub fn rendern_mit(
     let l = it.next().unwrap_or_else(|| vec![0.0; n_out]);
     let r = it.next().unwrap_or_else(|| l.clone());
     Some([l, r])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extremwerte_und_kaputte_flex_abbildung_panicken_nicht() {
+        let sig: Vec<f32> = (0..2048).map(|i| (i as f32 * 0.05).sin() * 0.4).collect();
+        let mut gift = sig.clone();
+        gift[10] = f32::NAN;
+        gift[20] = f32::INFINITY;
+        gift[30] = f32::NEG_INFINITY;
+
+        // Extrem-Faktoren & Halbtöne inkl. NaN/Inf/0/negativ
+        for &modus in &[StretchModus::Rhythmisch, StretchModus::Tonal] {
+            for &(faktor, ht) in &[
+                (f64::NAN, 0.0),
+                (f64::INFINITY, f64::NAN),
+                (0.0, -1000.0),
+                (-5.0, 1000.0),
+                (1.0e-9, 0.0),
+                (0.25, -24.0),
+                (4.0, 24.0),
+            ] {
+                let aus = rendern(&[gift.clone(), gift.clone()], 48_000, modus, ht, faktor, &|| false).expect("nicht abgebrochen");
+                assert!(aus[0].iter().chain(&aus[1]).all(|v| v.is_finite()), "nicht-endlich bei ({modus:?}, {faktor}, {ht})");
+            }
+            // Leerer Eingang
+            let leer = rendern(&[Vec::new(), Vec::new()], 48_000, modus, 2.0, 1.5, &|| false).expect("nicht abgebrochen");
+            assert!(leer[0].is_empty() && leer[1].is_empty());
+        }
+
+        // Entartete / nicht-monotone FlexAbbildung
+        let flex = FlexAbbildung {
+            punkte: vec![
+                FlexMarker { quelle_s: 0.01, ziel_s: 0.01 },
+                FlexMarker { quelle_s: 0.01, ziel_s: 0.01 },
+                FlexMarker { quelle_s: 0.005, ziel_s: 0.002 },
+                FlexMarker { quelle_s: f64::NAN, ziel_s: 0.02 },
+                FlexMarker { quelle_s: 0.02, ziel_s: 0.025 },
+            ],
+        };
+        let abb = FrameAbbildung::neu(&flex, 48_000, 1.0, sig.len());
+        assert!(abb.punkte.windows(2).all(|w| w[1].0 > w[0].0 && w[1].1 > w[0].1));
+        assert!(abb.eingang(0.0).is_finite());
+        assert!(abb.eingang(10_000.0).is_finite());
+
+        let aus = rendern_abbildung(&[gift.clone(), gift], 48_000, StretchModus::Rhythmisch, 0.0, &abb, &|| false).expect("nicht abgebrochen");
+        assert!(aus[0].iter().chain(&aus[1]).all(|v| v.is_finite()));
+    }
 }

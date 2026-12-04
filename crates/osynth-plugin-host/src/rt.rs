@@ -293,7 +293,7 @@ impl PluginPlatz {
             self.bloecke_ohne.fetch_add(1, Ordering::Relaxed);
         }
         self.worker_allocs_aktuell.store(h.host_allocs.load(Ordering::Relaxed), Ordering::Relaxed);
-        let lat = h.plugin_latency.load(Ordering::Relaxed);
+        let lat = h.plugin_latency.load(Ordering::Relaxed).min(osynth_ipc::MAX_PLUGIN_LATENZ);
         if lat != self.latenz.load(Ordering::Relaxed) {
             self.latenz.store(lat, Ordering::Relaxed);
         }
@@ -307,6 +307,11 @@ impl PluginPlatz {
         let _ = a;
         self.bloecke_ohne.fetch_add(1, Ordering::Relaxed);
         self.freigeben();
+    }
+
+    /// Audio-Thread: verpassten Block zählen, wenn die Blockfrist schon vor dem Anstoßen abgelaufen war.
+    pub fn verpasst_zaehlen(&self) {
+        self.bloecke_ohne.fetch_add(1, Ordering::Relaxed);
     }
 }
 

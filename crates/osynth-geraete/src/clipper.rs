@@ -281,6 +281,9 @@ impl Clipper {
 impl Geraet for Clipper {
     fn parameter(&mut self, id: u32, wert: f64) {
         use clip_param::*;
+        if !wert.is_finite() {
+            return;
+        }
         match id {
             EINGANG => {
                 self.eingang_db = wert.clamp(-24.0, 24.0);

@@ -290,7 +290,7 @@ pub mod regler {
     /// Wert an der Abspielposition, sonst der feste Wert `modell`.
     pub fn zeigen(ctx: &egui::Context, kanal: &str, ziel: &AutomationsZiel, modell: f64) -> f64 {
         let t = tafel(ctx);
-        let t = t.lock().unwrap();
+        let t = t.lock().unwrap_or_else(|e| e.into_inner());
         match t.anzeige.get(&(kanal.to_string(), ziel.clone())) {
             Some(w) => {
                 let nat = ziel.skala().natuerlich(*w);
@@ -310,7 +310,7 @@ pub mod regler {
 
     /// Plugin-Parameter (Makroregler): normiert.
     pub fn zeigen_parameter(ctx: &egui::Context, plugin: &str, param: u32, modell: f64) -> f64 {
-        let k = tafel(ctx).lock().unwrap().plugin_kanal.get(plugin).cloned();
+        let k = tafel(ctx).lock().unwrap_or_else(|e| e.into_inner()).plugin_kanal.get(plugin).cloned();
         match k {
             Some(k) => zeigen(ctx, &k, &AutomationsZiel::Parameter { plugin: plugin.to_string(), param }, modell),
             None => modell,
@@ -318,7 +318,7 @@ pub mod regler {
     }
 
     fn melden(ctx: &egui::Context, e: ReglerEreignis) {
-        tafel(ctx).lock().unwrap().ereignisse.push(e);
+        tafel(ctx).lock().unwrap_or_else(|e| e.into_inner()).ereignisse.push(e);
     }
 
     /// Nach der Bedienung eines Reglers: `gezeigt` war sein Wert vor, `jetzt` nach diesem Bild
@@ -348,7 +348,7 @@ pub mod regler {
 
     /// Makroregler bedient (normiert). Das Modell schreibt die Geräte-Kette selbst.
     pub fn parameter_bedient(ctx: &egui::Context, resp: &Response, plugin: &str, param: u32, gezeigt: f64, jetzt: f64) {
-        let Some(kanal) = tafel(ctx).lock().unwrap().plugin_kanal.get(plugin).cloned() else { return };
+        let Some(kanal) = tafel(ctx).lock().unwrap_or_else(|e| e.into_inner()).plugin_kanal.get(plugin).cloned() else { return };
         let ziel = AutomationsZiel::Parameter { plugin: plugin.to_string(), param };
         if resp.is_pointer_button_down_on() {
             melden(ctx, ReglerEreignis::Gehalten { kanal: kanal.clone(), ziel: ziel.clone() });
@@ -409,7 +409,7 @@ impl Zustand {
     /// Vor dem Zeichnen: Anzeigewerte der Kurven an der Abspielposition, Parameterlisten.
     pub fn bild_anfang(&mut self, ctx: &egui::Context, p: &Projekt, status: &Status, engine: Option<&Engine>) {
         let t = tafel(ctx);
-        let mut t = t.lock().unwrap();
+        let mut t = t.lock().unwrap_or_else(|e| e.into_inner());
         t.anzeige.clear();
         t.plugin_kanal.clear();
         let alle = p.spuren.iter().map(|s| (s.id.as_str(), &s.kanal)).chain(p.busse.iter().map(|b| (b.id.as_str(), &b.kanal))).chain(std::iter::once((MASTER, &p.master)));
@@ -449,7 +449,7 @@ impl Zustand {
     /// Nach dem Zeichnen: Meldungen der Regler verarbeiten, Punkte schreiben. Liefert die neue
     /// Liste für `Befehl::AutomationHalten`, wenn sie sich geändert hat.
     pub fn bild_ende(&mut self, ctx: &egui::Context, p: &mut Projekt, status: &Status) -> Option<Vec<(String, AutomationsZiel)>> {
-        let mut ereignisse = std::mem::take(&mut tafel(ctx).lock().unwrap().ereignisse);
+        let mut ereignisse = std::mem::take(&mut tafel(ctx).lock().unwrap_or_else(|e| e.into_inner()).ereignisse);
         ereignisse.append(&mut self.plugin);
         // Kurven, deren Send oder Plugin es nicht mehr gibt, fallen weg
         for k in p.kanaele_mut() {

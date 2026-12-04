@@ -1080,10 +1080,14 @@ impl StepEditor {
         // af-09: Die Leisten liegen über der Fläche und nehmen keinen Platz weg
         let bl = 0.0;
         // OSY-27: mit Fenster kein Bildlauf, nur dessen Steps sind zu sehen
-        let fenster = self.ansicht.fenster.map(|(von, anzahl)| {
-            let von = von.min(steps - 1);
-            (von, anzahl.clamp(1, steps - von))
-        });
+        let fenster = if steps == 0 {
+            None
+        } else {
+            self.ansicht.fenster.map(|(von, anzahl)| {
+                let von = von.min(steps - 1);
+                (von, anzahl.clamp(1, steps - von))
+            })
+        };
         let waag = fenster.is_none() && inhalt_b > rect.max.x - steps_x;
         let senk = inhalt_h > unten - rect.min.y - if waag { bl } else { 0.0 };
         let flaeche = Rect::from_min_max(rect.min, pos2(rect.max.x - if senk { bl } else { 0.0 }, unten - if waag { bl } else { 0.0 }));

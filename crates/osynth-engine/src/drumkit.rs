@@ -103,7 +103,8 @@ impl KitDef {
             let mono = daten.as_ref().map(|d| d.mono).unwrap_or(false);
             let db = if k.lautstaerke_db.is_finite() { k.lautstaerke_db.min(24.0) } else { -200.0 };
             let g = osynth_modell::db_zu_faktor(db) as f32;
-            let (pl, pr) = pan_faktoren(k.pan as f32, mono);
+            let pan = if k.pan.is_finite() { k.pan.clamp(-1.0, 1.0) as f32 } else { 0.0 };
+            let (pl, pr) = pan_faktoren(pan, mono);
             let ht = if k.halbtoene.is_finite() { k.halbtoene.clamp(-48.0, 48.0) } else { 0.0 };
             let mut huell = k.huellkurve;
             huell.begrenzen();
@@ -112,7 +113,7 @@ impl KitDef {
                 daten,
                 faktor: [g * pl, g * pr],
                 gain: g,
-                pan: k.pan as f32,
+                pan,
                 mono,
                 rate: if ht == 0.0 { 1.0 } else { 2f64.powf(ht / 12.0) },
                 choke: k.choke,

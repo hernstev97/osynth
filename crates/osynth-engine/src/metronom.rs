@@ -67,22 +67,30 @@ impl Metronom {
     /// je Zählzeit der Taktart, die dort gilt, betont auf der Eins jedes Takts, auch nach einem
     /// Taktartwechsel.
     pub fn stueck_karte(&mut self, zeit: &crate::zeit::Zeitachse, s0: i64, len: usize, off: usize) {
-        let s1 = s0 + len as i64;
+        let s1 = s0.saturating_add(len as i64);
         // einen Takt früher anfangen: Rundung an der Taktgrenze
-        let mut t = zeit.takt(zeit.takt_bei(zeit.schlag(s0)).nummer - 1);
-        loop {
+        let mut t = zeit.takt(zeit.takt_bei(zeit.schlag(s0)).nummer.saturating_sub(1));
+        for _ in 0..64 {
             let zz = t.zaehlzeit();
-            for k in 0..t.taktart.zaehler.max(1) as usize {
+            if !(zz > 0.0 && zz.is_finite()) {
+                return;
+            }
+            for k in 0..t.taktart.zaehler.clamp(1, 32) as usize {
                 let s = zeit.sample(t.anfang + k as f64 * zz);
                 if s >= s1 {
                     return;
                 }
                 if s >= s0 && self.n_anfaenge < MAX_STUECKE {
-                    self.anfaenge[self.n_anfaenge] = ((off as i64 + s - s0) as u32, k == 0);
+                    self.anfaenge[self.n_anfaenge] = ((off as i64 + (s - s0)) as u32, k == 0);
                     self.n_anfaenge += 1;
                 }
             }
-            t = zeit.takt(t.nummer + 1);
+            let Some(naechster) = t.nummer.checked_add(1) else { return };
+            let nt = zeit.takt(naechster);
+            if !(nt.anfang > t.anfang) {
+                return;
+            }
+            t = nt;
         }
     }
 

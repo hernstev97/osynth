@@ -45,11 +45,17 @@ enum Ziehen {
 
 /// Senkrechte Aufteilung der Spuren (Höhe je Spur, Logic): oben = Anfang jeder Zeile
 /// relativ zur ersten Spur, ohne Scrollen.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Zeilen {
     oben: Vec<f32>,
     /// Höhe der Unterspuren der Automation unter den Clips jeder Zeile (OSY-21); leer = keine
     unter: Vec<f32>,
+}
+
+impl Default for Zeilen {
+    fn default() -> Self {
+        Zeilen { oben: vec![0.0], unter: Vec::new() }
+    }
 }
 
 /// Kleinste Spurhöhe
@@ -59,7 +65,7 @@ impl Zeilen {
     pub fn neu(hoehen: impl IntoIterator<Item = f32>) -> Self {
         let mut oben = vec![0.0];
         for h in hoehen {
-            oben.push(oben.last().unwrap() + h);
+            oben.push(oben.last().copied().unwrap_or(0.0) + h.max(0.0));
         }
         Zeilen { oben, unter: Vec::new() }
     }
@@ -69,29 +75,29 @@ impl Zeilen {
         let mut oben = vec![0.0];
         let mut unter = Vec::new();
         for (h, u) in hoehen {
-            oben.push(oben.last().unwrap() + h + u);
-            unter.push(u);
+            oben.push(oben.last().copied().unwrap_or(0.0) + h.max(0.0) + u.max(0.0));
+            unter.push(u.max(0.0));
         }
         Zeilen { oben, unter }
     }
     pub fn anzahl(&self) -> usize {
-        self.oben.len() - 1
+        self.oben.len().saturating_sub(1)
     }
     pub fn y(&self, i: usize) -> f32 {
-        self.oben[i.min(self.anzahl())]
+        self.oben.get(i.min(self.anzahl())).copied().unwrap_or(0.0)
     }
     pub fn h(&self, i: usize) -> f32 {
         if i < self.anzahl() { self.oben[i + 1] - self.oben[i] - self.unter.get(i).copied().unwrap_or(0.0) } else { theme::SPUR_H }
     }
     pub fn ende(&self) -> f32 {
-        *self.oben.last().unwrap()
+        self.oben.last().copied().unwrap_or(0.0)
     }
     /// Spur unter y (relativ, ohne Scrollen); `None` unter der letzten Spur.
     pub fn bei(&self, y: f32) -> Option<usize> {
-        if y < 0.0 || y >= self.ende() {
+        if !y.is_finite() || y < 0.0 || y >= self.ende() {
             return None;
         }
-        Some(self.oben.partition_point(|&o| o <= y) - 1)
+        self.oben.partition_point(|&o| o <= y).checked_sub(1)
     }
 }
 
@@ -365,7 +371,8 @@ impl Arrangement {
             self.angepasst_b = spuren_r.width();
             let zk = d.projekt.zeitkarte();
             let takte = anfangs_takte(crate::raster::takte_bis(d.projekt.ende(), &zk));
-            self.achse.px_pro_schlag = spuren_r.width() as f64 / crate::raster::takt_zu_schlaegen(takte + 1.0, &zk);
+            let gesamt = crate::raster::takt_zu_schlaegen(takte + 1.0, &zk).max(1e-3);
+            self.achse.px_pro_schlag = (spuren_r.width() as f64 / gesamt).clamp(crate::raster::ZOOM_MIN, crate::raster::ZOOM_MAX);
             self.achse.links = 0.0;
         }
 
@@ -548,7 +555,10 @@ impl Arrangement {
     /// Senkrechten Zoom setzen; der Punkt `anker_y` (relativ zur Oberkante der Spuren)
     /// bleibt stehen.
     pub fn v_zoom_setzen(&mut self, neu: f32, anker_y: f32) {
-        let alt = self.v_zoom;
+        if !neu.is_finite() {
+            return;
+        }
+        let alt = self.v_zoom.max(V_ZOOM_MIN);
         self.v_zoom = neu.clamp(V_ZOOM_MIN, V_ZOOM_MAX);
         self.scroll_y = ((self.scroll_y + anker_y) * self.v_zoom / alt - anker_y).max(0.0);
     }
@@ -727,10 +737,12 @@ impl Arrangement {
         // Strg+Alt+Rad und Strg+Umschalt+Rad zoomen senkrecht (Steven, 30.11., OSY-56)
         if zoom != 1.0 && (mods.ctrl || mods.command) && (mods.alt || mods.shift) {
             // senkrechter Zoom, der Punkt unter der Maus bleibt stehen
-            let alt = self.v_zoom;
-            self.v_zoom = (self.v_zoom * zoom).clamp(V_ZOOM_MIN, V_ZOOM_MAX);
-            let my = maus.y - spuren_r.min.y;
-            self.scroll_y = ((self.scroll_y + my) * self.v_zoom / alt - my).max(0.0);
+            let alt = self.v_zoom.max(V_ZOOM_MIN);
+            if zoom.is_finite() && zoom > 0.0 {
+                self.v_zoom = (self.v_zoom * zoom).clamp(V_ZOOM_MIN, V_ZOOM_MAX);
+                let my = maus.y - spuren_r.min.y;
+                self.scroll_y = ((self.scroll_y + my) * self.v_zoom / alt - my).max(0.0);
+            }
         } else if zoom != 1.0 {
             self.achse.zoomen(zoom as f64, anker);
         } else if mods.ctrl || mods.command {
@@ -786,12 +798,13 @@ impl Arrangement {
 
         // Taktzahlen und Schlagstriche
         // Abstand nach der breitesten sichtbaren Taktzahl, damit nichts überlappt
-        let sichtbare: Vec<osynth_modell::Takt> = zk.takte(sichtbar_a.max(0.0), sichtbar_e + 1e-9).collect();
+        let sichtbare: Vec<osynth_modell::Takt> = zk.takte(sichtbar_a.max(0.0), sichtbar_e + 1e-9).take(8192).collect();
         let letzte_zahl = (sichtbare.last().map(|t| t.nummer).unwrap_or(1) + 1).to_string();
         let min_abstand = (malen::textbreite(&pa, &letzte_zahl, theme::schrift(theme::FS_NEBEN)) + 14.0) as f64;
-        let kuerzester = sichtbare.iter().map(|t| t.laenge()).fold(f64::MAX, f64::min).min(64.0);
+        let kuerzester = sichtbare.iter().map(|t| t.laenge()).fold(f64::MAX, f64::min).clamp(1e-3, 64.0);
+        let px_safe = self.achse.px_pro_schlag.max(crate::raster::ZOOM_MIN);
         let mut takt_schritt = 1i64;
-        while takt_schritt as f64 * kuerzester * self.achse.px_pro_schlag < min_abstand {
+        while takt_schritt < (1i64 << 40) && takt_schritt as f64 * kuerzester * px_safe < min_abstand {
             takt_schritt *= 2;
         }
         let zeige_schlaege = self.achse.px_pro_schlag >= 8.0;
@@ -1895,7 +1908,9 @@ impl Arrangement {
                 if !auswahl.clips.contains(id) {
                     auswahl.clips = vec![id.clone()];
                 }
-                auswahl.spur = Some(p.spuren[*si].id.clone());
+                if let Some(sp) = p.spuren.get(*si) {
+                    auswahl.spur = Some(sp.id.clone());
+                }
             }
             ui.memory_mut(|mem| mem.data.insert_temp(Id::unique("arr-clip-menue"), ueber_clip.as_ref().map(|u| u.0.clone())));
             // st-m-02: Stelle des Rechtsklicks für „Leeres Muster hier anlegen“ (gerastert, ein Takt lang wie beim Stift)
@@ -2063,11 +2078,11 @@ impl Arrangement {
                 let zr = self.kopf_lage(i).unwrap_or(Rect::NOTHING);
                 let zr = malen::px_rect(Rect::from_min_max(zr.min, pos2(self.spuren_rect.max.x, zr.max.y - 1.0)), ppp);
                 // passt es nicht (Instrument auf Audiospur, Sample auf MIDI-Spur): grauer Rahmen
-                let passt = match &gut {
-                    Ziehgut::Plugin(info) => !info.instrument || p.spuren[i].art == SpurArt::Midi,
-                    Ziehgut::Sample(_) | Ziehgut::Datei(_) => p.spuren[i].art == SpurArt::Audio,
-                    Ziehgut::Muster(_) | Ziehgut::Stil(_) => p.spuren[i].art == SpurArt::Midi,
-                };
+                let passt = p.spuren.get(i).is_some_and(|sp| match &gut {
+                    Ziehgut::Plugin(info) => !info.instrument || sp.art == SpurArt::Midi,
+                    Ziehgut::Sample(_) | Ziehgut::Datei(_) => sp.art == SpurArt::Audio,
+                    Ziehgut::Muster(_) | Ziehgut::Stil(_) => sp.art == SpurArt::Midi,
+                });
                 if !passt {
                     pa.rect_stroke(zr, 0.0, Stroke::new(2.0, theme::t_3()), StrokeKind::Inside);
                     ctx.set_cursor_icon(CursorIcon::NotAllowed);
