@@ -135,7 +135,10 @@ pub(crate) fn unpack_step_mod(param_id: u32) -> (i8, i8) {
 /// Alle Clips einer Spur, fertig für den Audio-Thread.
 #[derive(Debug, Default)]
 pub(crate) struct ClipListe {
+    /// nach `start` sortiert (Präfix-Maximum in `audio_max_ende` erlaubt schnelles Überspringen)
     pub audio: Vec<RtAudioClip>,
+    /// `audio_max_ende[i] = max_{j <= i} audio[j].ende` (in Schlägen)
+    pub audio_max_ende: Vec<f64>,
     /// nach `start` sortiert
     pub noten: Vec<RtNote>,
     /// CC, Pitchbend, Aftertouch der MIDI-Clips (OSY-24)
@@ -206,6 +209,7 @@ impl ClipListe {
                     fuss: ef.ende_schlaege,
                 });
             }
+            liste.audio_index_bauen();
             return liste;
         }
         // „Varispeed und MIDI“ (OSY-22) versetzt Noten um Halbtöne. Auf einer Spur mit Drum-Kit
@@ -227,9 +231,23 @@ impl ClipListe {
                 }
             }
         }
+        liste.audio_index_bauen();
         liste.noten.sort_by(|a, b| a.start.total_cmp(&b.start));
         liste.regler = crate::regler::ReglerListe::aus_spur(spur);
         liste
+    }
+
+    fn audio_index_bauen(&mut self) {
+        self.audio.sort_by(|a, b| a.start.total_cmp(&b.start));
+        self.audio_max_ende.clear();
+        self.audio_max_ende.reserve(self.audio.len());
+        let mut mx = f64::NEG_INFINITY;
+        for c in &self.audio {
+            if c.ende > mx {
+                mx = c.ende;
+            }
+            self.audio_max_ende.push(mx);
+        }
     }
 
     /// Noten eines Clips in absolute Noten übersetzen. Loop: die Noten jedes Durchgangs werden
@@ -294,8 +312,27 @@ impl ClipListe {
     /// Audioclips im Stück `[s0, s0+len)` der Zeitachse in `l`/`r` (Länge `len`) mischen.
     pub fn audio_rendern(&self, zeit: &Zeitachse, s0: i64, l: &mut [f32], r: &mut [f32]) {
         let len = l.len().min(r.len());
+        if self.audio.is_empty() || len == 0 {
+            return;
+        }
         let s1 = s0.saturating_add(len as i64);
-        for c in &self.audio {
+        // Schnelles Eingrenzen über sortierte Start-Schläge + Präfix-Maximum `audio_max_ende`
+        // (spart `zeit.sample()`-Aufrufe für hunderte inaktive Clips in großen Projekten).
+        let (clips, b0, b1, index_aktiv) = if self.audio_max_ende.len() == self.audio.len() {
+            let b0 = zeit.schlag(s0) - 1e-6;
+            let b1 = zeit.schlag(s1) + 1e-6;
+            // Alle Clips ab `ende_idx` starten erst nach `b1`
+            let ende_idx = self.audio.partition_point(|c| c.start <= b1);
+            // Vor `start_idx` endet jeder Clip vor `b0`
+            let start_idx = self.audio_max_ende[..ende_idx].partition_point(|&mx| mx < b0);
+            (&self.audio[start_idx..ende_idx], b0, b1, true)
+        } else {
+            (&self.audio[..], f64::NEG_INFINITY, f64::INFINITY, false)
+        };
+        for c in clips {
+            if index_aktiv && (c.ende < b0 || c.start > b1) {
+                continue;
+            }
             let Some(d) = c.daten.as_deref() else { continue };
             let n_d = d.l.len().min(d.r.len());
             if n_d == 0 {

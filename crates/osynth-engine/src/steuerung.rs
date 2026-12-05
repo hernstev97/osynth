@@ -1610,8 +1610,8 @@ impl Steuerung {
             }
         });
         // Latenz eines Plugins geändert (z. B. Einstellung im Plugin): Ausgleich neu bauen.
-        // Erste Änderung reagiert sofort; erneute Änderungen desselben Plugins innerhalb von
-        // 150 ms werden gedrosselt, damit ein fehlerhaft pendelnder Worker kein Dauer-Stumm auslöst.
+        // Explizite Vorgaben (`latenz_vorgabe`) wirken sofort; gemeldete Worker-Änderungen werden
+        // nach der ersten Anpassung 150 ms gedrosselt, damit ein pendelnder Worker kein Dauer-Stumm auslöst.
         if !self.neu_bauen {
             let jetzt = Instant::now();
             let mut geaendert = Vec::new();
@@ -1619,10 +1619,11 @@ impl Steuerung {
                 let neu_lat = plugin_latenz(&self.plugins, &self.latenz_vorgabe, id);
                 let alt_lat = self.latenz_gebaut.get(id).copied().unwrap_or(0);
                 if neu_lat != alt_lat {
-                    let erlaubt = self
-                        .latenz_neu_um
-                        .get(id)
-                        .is_none_or(|t| jetzt.saturating_duration_since(*t) >= Duration::from_millis(150));
+                    let erlaubt = self.latenz_vorgabe.contains_key(id)
+                        || self
+                            .latenz_neu_um
+                            .get(id)
+                            .is_none_or(|t| jetzt.saturating_duration_since(*t) >= Duration::from_millis(150));
                     if erlaubt {
                         geaendert.push(id.clone());
                     }
@@ -1630,7 +1631,9 @@ impl Steuerung {
             }
             if !geaendert.is_empty() {
                 for id in geaendert {
-                    self.latenz_neu_um.insert(id, jetzt);
+                    if !self.latenz_vorgabe.contains_key(&id) {
+                        self.latenz_neu_um.insert(id, jetzt);
+                    }
                 }
                 self.neu_bauen = true;
             }
@@ -1638,16 +1641,28 @@ impl Steuerung {
         if self.neu_bauen && self.letztes.is_some() {
             self.bauen();
         }
-        // Lautheit
+        // Lautheit (direkt auf den Ring-Slices ohne Zwischen-`Vec`, wenn gerade geteilt)
         if let Some((c, m)) = self.lautheit.as_mut() {
             // integriert zählt über mehrere Abspielvorgänge weiter (Stevens Entscheidung);
             // neu beginnt sie nur mit `Befehl::LautheitZuruecksetzen`
             let n = c.slots() & !1;
             if n > 0
-                && let Ok(chunk) = c.read_chunk(n) {
+                && let Ok(chunk) = c.read_chunk(n)
+            {
+                let (s1, s2) = chunk.as_slices();
+                if s1.len().is_multiple_of(2) {
+                    if !s1.is_empty() {
+                        m.verarbeiten(s1);
+                    }
+                    if !s2.is_empty() {
+                        m.verarbeiten(s2);
+                    }
+                    chunk.commit_all();
+                } else {
                     let v: Vec<f32> = chunk.into_iter().collect();
                     m.verarbeiten(&v);
                 }
+            }
             self.lufs = (m.kurz(), m.integriert(), m.true_peak_db(), m.lra());
         }
         // fertige Aufnahmen

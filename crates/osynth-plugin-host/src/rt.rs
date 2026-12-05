@@ -43,6 +43,8 @@ pub struct PluginPlatz {
     shm: AtomicPtr<Shm>,
     /// Besitz des aktuellen Blocks (nur der Hauptthread fasst das an)
     halter: std::sync::Mutex<Option<Arc<Shm>>>,
+    /// Gecachte Neben-Eingänge/-Ausgänge (einmal beim Einhängen gelesen; vermeidet Mutex+Vec in status())
+    neben_cache: std::sync::Mutex<(Vec<u32>, Vec<u32>)>,
     /// ungerade = der Audio-Thread benutzt gerade einen Block (siehe Moduldoku)
     benutzung: AtomicU64,
     lebt: AtomicBool,
@@ -75,6 +77,7 @@ impl PluginPlatz {
         PluginPlatz {
             shm: AtomicPtr::new(std::ptr::null_mut()),
             halter: std::sync::Mutex::new(None),
+            neben_cache: std::sync::Mutex::new((Vec::new(), Vec::new())),
             benutzung: AtomicU64::new(0),
             lebt: AtomicBool::new(false),
             umgangen: AtomicBool::new(false),
@@ -97,6 +100,9 @@ impl PluginPlatz {
     pub fn einhaengen(&self, shm: Arc<Shm>) {
         let p = Arc::as_ptr(&shm) as *mut Shm;
         self.latenz.store(shm.header().plugin_latency.load(Ordering::Acquire), Ordering::Relaxed);
+        let ein: Vec<u32> = shm.neben_eingaenge().iter().map(|b| b.kanaele).collect();
+        let aus: Vec<u32> = shm.neben_ausgaenge().iter().map(|b| b.kanaele).collect();
+        *self.neben_cache.lock().unwrap_or_else(|e| e.into_inner()) = (ein, aus);
         let mut halter = self.halter.lock().unwrap_or_else(|e| e.into_inner());
         self.shm.swap(p, Ordering::SeqCst);
         let alt = halter.replace(shm);
@@ -169,14 +175,12 @@ impl PluginPlatz {
     /// Neben-Eingänge (Sidechain) des laufenden Plugin-Prozesses: Kanalzahl je Bus, wie das
     /// Plugin sie meldet. Leer = keiner (oder noch nicht geladen). Nicht für den Audio-Thread.
     pub fn neben_eingaenge(&self) -> Vec<u32> {
-        let halter = self.halter.lock().unwrap_or_else(|e| e.into_inner());
-        halter.as_ref().map(|s| s.neben_eingaenge().iter().map(|b| b.kanaele).collect()).unwrap_or_default()
+        self.neben_cache.lock().unwrap_or_else(|e| e.into_inner()).0.clone()
     }
 
     /// Neben-Ausgänge (Multi-Out, OSY-34) des laufenden Plugin-Prozesses. Nicht für den Audio-Thread.
     pub fn neben_ausgaenge(&self) -> Vec<u32> {
-        let halter = self.halter.lock().unwrap_or_else(|e| e.into_inner());
-        halter.as_ref().map(|s| s.neben_ausgaenge().iter().map(|b| b.kanaele).collect()).unwrap_or_default()
+        self.neben_cache.lock().unwrap_or_else(|e| e.into_inner()).1.clone()
     }
 
     /// Wie [`PluginPlatz::anstossen`], dazu je Neben-Eingang des Plugins ein Stereo-Signal

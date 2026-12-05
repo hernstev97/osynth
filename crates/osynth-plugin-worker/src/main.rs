@@ -18,7 +18,7 @@ mod scan;
 mod vst3_host;
 mod x11win;
 
-use osynth_ipc::{Ev, Header, OutEv, Reply, Request, Shm, futex_wait, futex_wake, now_ns};
+use osynth_ipc::{Ev, Header, OutEv, Reply, Request, Shm, futex_wake, now_ns, worker_notify_done, worker_wait_req};
 use std::io::{BufRead, BufReader, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::net::UnixStream;
@@ -170,9 +170,16 @@ pub fn log(msg: &str) {
     eprintln!("[worker {}] {}", std::process::id(), msg);
 }
 
-fn set_realtime(prio: i32) -> bool {
+fn set_realtime(ziel_prio: i32) -> (bool, i32) {
+    let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    let prio = if unsafe { libc::getrlimit(libc::RLIMIT_RTPRIO, &mut lim) } == 0 && lim.rlim_cur > 0 {
+        let max_p = (lim.rlim_cur.min(99)) as i32;
+        ziel_prio.clamp(1, max_p)
+    } else {
+        ziel_prio.clamp(1, 99)
+    };
     let p = libc::sched_param { sched_priority: prio };
-    unsafe { libc::pthread_setschedparam(libc::pthread_self(), libc::SCHED_FIFO, &p) == 0 }
+    (unsafe { libc::pthread_setschedparam(libc::pthread_self(), libc::SCHED_FIFO, &p) == 0 }, prio)
 }
 
 /// FTZ/DAZ-Schutz für den Plugin-Audio-Thread (wie `osynth-geraete::bausteine::denormal::Schutz`).
@@ -250,8 +257,8 @@ fn rt_abschnitt(h: &Header, f: impl FnOnce(&Header)) {
 
 fn audio_thread(shm: &'static Shm, mut proc_: Box<dyn AudioProc>) {
     let _denormal = DenormalSchutz::an();
-    let rt = set_realtime(80);
-    log(&format!("Audio-Thread gestartet, SCHED_FIFO 80: {}", if rt { "ja" } else { "nein" }));
+    let (rt, prio) = set_realtime(80);
+    log(&format!("Audio-Thread gestartet, SCHED_FIFO {prio}: {}", if rt { "ja" } else { "nein" }));
     proc_.start();
     let h = shm.header();
     let mut last = h.req.load(Ordering::Acquire);
@@ -280,8 +287,7 @@ fn audio_thread(shm: &'static Shm, mut proc_: Box<dyn AudioProc>) {
                 letzter_flush = now_ns();
                 rt_abschnitt(h, |h| proc_.flush(h));
             }
-            futex_wait(&h.req, last, Some(std::time::Duration::from_millis(if schlaeft { 50 } else { 200 })));
-            cur = h.req.load(Ordering::Acquire);
+            cur = worker_wait_req(h, last, std::time::Duration::from_millis(if schlaeft { 50 } else { 200 }));
         }
         // ein Block ersetzt den Abgleich (CLAP: process gleicht Parameter in beide Richtungen ab)
         h.flush_req.store(0, Ordering::Relaxed);
@@ -299,8 +305,7 @@ fn audio_thread(shm: &'static Shm, mut proc_: Box<dyn AudioProc>) {
         h.plugin_ns.store(letzter_block - t0, Ordering::Relaxed);
         h.blocks.fetch_add(1, Ordering::Relaxed);
         last = cur;
-        h.done.store(cur, Ordering::Release);
-        futex_wake(&h.done);
+        worker_notify_done(h, cur);
     }
 }
 

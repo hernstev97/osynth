@@ -108,39 +108,51 @@ pub struct Transport {
     pub song_pos_samples: i64,
 }
 
-#[repr(C)]
+#[repr(C, align(64))]
 pub struct Header {
+    // --- Gruppe 1: nach Initialisierung unveränderlich (eigene Cache-Zeile) ---
     pub magic: u32,
     pub sample_rate: u32,
     pub max_frames: u32,
+    /// Kanäle im Vorrat hinter dem Header (von der Engine beim Anlegen gesetzt; Host nutzt
+    /// zur Grenzprüfung ausschließlich seine eigene lokale Mapping-Größe `Shm::vorrat`)
+    pub neben_vorrat: u32,
+    _pad_init: [u8; 48],
+
+    // --- Gruppe 2: von der Engine je Block geschrieben (eigene Cache-Zeile) ---
     /// Futex-Wort, auf das der Worker wartet (Engine erhöht es pro Block).
     pub req: AtomicU32,
-    /// Futex-Wort, auf das die Engine wartet (Worker setzt es auf den erledigten `req`).
-    pub done: AtomicU32,
     pub nframes: AtomicU32,
     pub n_events: AtomicU32,
     /// 1 = Worker soll beenden
     pub shutdown: AtomicU32,
-    /// Rechenzeit des Plugins im letzten Block, in Nanosekunden (vom Worker gemessen)
-    pub plugin_ns: AtomicU64,
     /// Zeitpunkt, zu dem die Engine den laufenden Block angestoßen hat (`now_ns`, dieselbe
     /// monotone Uhr in beiden Prozessen). Nur für die Messung der Weckzeit (OSY-90).
     pub send_ns: AtomicU64,
+    /// Bit b = Neben-Eingang b hat in diesem Block Daten von der Engine; sonst Stille
+    pub neben_ein_gefuellt: AtomicU32,
+    /// 1 = Engine schläft gerade in `futex_wait(&h.done)` (spart `futex_wake`-Syscall im Worker)
+    pub engine_waiting: AtomicU32,
+    _pad_engine: [u8; 32],
+
+    // --- Gruppe 3: vom Worker je Block geschrieben (eigene Cache-Zeile) ---
+    /// Futex-Wort, auf das die Engine wartet (Worker setzt es auf den erledigten `req`).
+    pub done: AtomicU32,
+    /// vom Plugin gemeldete Latenz in Samples
+    pub plugin_latency: AtomicU32,
+    /// Rechenzeit des Plugins im letzten Block, in Nanosekunden (vom Worker gemessen)
+    pub plugin_ns: AtomicU64,
     /// Weckzeit des letzten Blocks: vom Anstoßen bis der Audio-Thread des Workers zu rechnen
     /// beginnt, ns (vom Worker gemessen; der Host liest das nur als Messwert)
     pub wach_ns: AtomicU64,
-    /// vom Plugin gemeldete Latenz in Samples
-    pub plugin_latency: AtomicU32,
+    /// Anzahl gerechneter Blöcke
+    pub blocks: AtomicU64,
     /// Worker setzt 1, sobald sein Audio-Thread läuft
     pub ready: AtomicU32,
     /// Speicherreservierungen im Audio-Thread des Workers (assert_no_alloc, Zählmodus), kumuliert:
     /// im Host-Code des Workers bzw. im Plugin selbst
     pub host_allocs: AtomicU32,
     pub plugin_allocs: AtomicU32,
-    /// Anzahl gerechneter Blöcke
-    pub blocks: AtomicU64,
-    /// Transport für das Plugin (Tempo-Sync, LFOs, Arpeggiatoren), pro Block von der Engine gesetzt
-    transport: std::cell::UnsafeCell<Transport>,
     /// Zählt jede Parameteränderung im Plugin (von der Engine oder aus dem Fenster) und jedes
     /// „Zustand geändert“ des Plugins. Der Host sichert den Zustand, wenn sich das ändert.
     pub param_seq: AtomicU32,
@@ -150,6 +162,13 @@ pub struct Header {
     /// 1 = Plugin wird gerade neu aktiviert (CLAP `request_restart`); die Engine stößt nicht an,
     /// die Spur spielt diese Blöcke ohne Plugin
     pub pausiert: AtomicU32,
+    /// 1 = Worker nutzt `worker_awake`-Protokoll und ist gerade wach (spart `futex_wake` in Engine)
+    pub worker_awake: AtomicU32,
+    _pad_worker: [u8; 4],
+
+    // --- Gruppe 4: Nutzdaten & Ringe ---
+    /// Transport für das Plugin (Tempo-Sync, LFOs, Arpeggiatoren), pro Block von der Engine gesetzt
+    transport: std::cell::UnsafeCell<Transport>,
     /// Rückmeldungen des Workers an den Host aus seinem Audio-Thread (Ausgabe-Ereignisse in `process`).
     pub ring_rt: EvRing,
     /// Rückmeldungen aus dem Hauptthread des Workers (Fenster, `performEdit`, `params.flush`, Latenz).
@@ -157,14 +176,9 @@ pub struct Header {
     events: std::cell::UnsafeCell<[Ev; MAX_EVENTS]>,
     input: std::cell::UnsafeCell<[[f32; MAX_FRAMES]; CHANNELS]>,
     output: std::cell::UnsafeCell<[[f32; MAX_FRAMES]; CHANNELS]>,
-    /// Kanäle im Vorrat hinter dem Header (von der Engine beim Anlegen gesetzt; Host nutzt
-    /// zur Grenzprüfung ausschließlich seine eigene lokale Mapping-Größe `Shm::vorrat`)
-    pub neben_vorrat: u32,
     /// Anzahl beschriebener Neben-Eingänge/-Ausgänge (vom Worker vor `ready` gesetzt)
     n_neben_ein: std::cell::UnsafeCell<u32>,
     n_neben_aus: std::cell::UnsafeCell<u32>,
-    /// Bit b = Neben-Eingang b hat in diesem Block Daten von der Engine; sonst Stille
-    pub neben_ein_gefuellt: AtomicU32,
     neben_ein: std::cell::UnsafeCell<[NebenBus; MAX_NEBEN_BUSSE]>,
     neben_aus: std::cell::UnsafeCell<[NebenBus; MAX_NEBEN_BUSSE]>,
 }
@@ -353,12 +367,14 @@ pub const MAX_PLUGIN_LATENZ: u32 = 96_000;
 
 /// Ring mit genau einem Schreiber und einem Leser, über Prozessgrenzen hinweg, ohne Sperre.
 /// Ist er voll, geht die Meldung verloren und `verloren` zählt hoch (der Host liest alle 10 ms).
-#[repr(C)]
+/// Schreiber- und Leser-Zeiger liegen auf getrennten 64-Byte-Cache-Zeilen (kein False Sharing).
+#[repr(C, align(64))]
 pub struct EvRing {
     schreib: AtomicU32,
-    lies: AtomicU32,
     pub verloren: AtomicU32,
-    _pad: u32,
+    _pad_w: [u8; 56],
+    lies: AtomicU32,
+    _pad_r: [u8; 60],
     slots: std::cell::UnsafeCell<[OutEv; RING_SLOTS]>,
 }
 
@@ -628,28 +644,61 @@ pub fn engine_send(h: &Header, nframes: u32) -> Option<(u32, u64)> {
     h.nframes.store(nframes, Ordering::Relaxed);
     let t0 = now_ns();
     h.send_ns.store(t0, Ordering::Relaxed);
-    h.req.store(seq, Ordering::Release);
-    futex_wake(&h.req);
+    h.req.store(seq, Ordering::SeqCst);
+    if h.worker_awake.load(Ordering::SeqCst) == 0 {
+        futex_wake(&h.req);
+    }
     Some((seq, t0))
+}
+
+/// Worker-Seite: auf neuen Block warten (mit Dekker-Flag gegen unnötige `futex_wake`-Syscalls).
+#[inline]
+pub fn worker_wait_req(h: &Header, last: u32, timeout: Duration) -> u32 {
+    h.worker_awake.store(0, Ordering::SeqCst);
+    let cur = h.req.load(Ordering::SeqCst);
+    if cur != last || h.shutdown.load(Ordering::Acquire) != 0 {
+        h.worker_awake.store(1, Ordering::Relaxed);
+        return cur;
+    }
+    futex_wait(&h.req, last, Some(timeout));
+    h.worker_awake.store(1, Ordering::Relaxed);
+    h.req.load(Ordering::Acquire)
+}
+
+/// Worker-Seite: fertigen Block melden und die Engine nur wecken, wenn sie im Futex wartet.
+#[inline]
+pub fn worker_notify_done(h: &Header, seq: u32) {
+    h.done.store(seq, Ordering::SeqCst);
+    if h.engine_waiting.load(Ordering::SeqCst) != 0 {
+        futex_wake(&h.done);
+    }
 }
 
 /// Engine-Seite, Schritt 2: auf das Ergebnis warten, höchstens bis `t0 + deadline_ns`.
 pub fn engine_wait(h: &Header, seq: u32, t0: u64, deadline_ns: u64) -> (Outcome, u64) {
-    let spin_until = now_ns() + 15_000;
+    let deadline = t0.saturating_add(deadline_ns);
+    let spin_until = t0.saturating_add(15_000).min(deadline);
     loop {
         let d = h.done.load(Ordering::Acquire);
         if d == seq {
-            return (Outcome::Ok, now_ns() - t0);
+            return (Outcome::Ok, now_ns().saturating_sub(t0));
         }
         let now = now_ns();
-        if now >= t0 + deadline_ns {
-            return (Outcome::Late, now - t0);
+        if now >= deadline {
+            return (Outcome::Late, now.saturating_sub(t0));
         }
         if now < spin_until {
             std::hint::spin_loop();
             continue;
         }
-        futex_wait(&h.done, d, Some(Duration::from_nanos(t0 + deadline_ns - now)));
+        h.engine_waiting.store(1, Ordering::SeqCst);
+        let d2 = h.done.load(Ordering::SeqCst);
+        if d2 == seq {
+            h.engine_waiting.store(0, Ordering::Relaxed);
+            return (Outcome::Ok, now_ns().saturating_sub(t0));
+        }
+        futex_wait(&h.done, d2, Some(Duration::from_nanos(deadline.saturating_sub(now))));
+        h.engine_waiting.store(0, Ordering::Relaxed);
     }
 }
 
@@ -657,57 +706,47 @@ pub fn engine_wait(h: &Header, seq: u32, t0: u64, deadline_ns: u64) -> (Outcome,
 /// (Plugin-Prozess tot). Die Aufsicht setzt `lebt` und weckt `done` per `futex_wake`,
 /// damit ein Export mit langer Frist nicht bis zum Fristende hängt.
 pub fn engine_wait_solange(h: &Header, seq: u32, t0: u64, deadline_ns: u64, lebt: &std::sync::atomic::AtomicBool) -> (Outcome, u64) {
-    let spin_until = now_ns() + 15_000;
+    let deadline = t0.saturating_add(deadline_ns);
+    // Nur in den ersten 15 µs nach `engine_send` aktiv warten (vermeidet N × 15 µs Spin bei mehreren Plugins)
+    let spin_until = t0.saturating_add(15_000).min(deadline);
     loop {
         let d = h.done.load(Ordering::Acquire);
         if d == seq {
-            return (Outcome::Ok, now_ns() - t0);
+            return (Outcome::Ok, now_ns().saturating_sub(t0));
         }
         let now = now_ns();
-        if now >= t0 + deadline_ns || !lebt.load(Ordering::Acquire) {
-            return (Outcome::Late, now - t0);
+        if now >= deadline || !lebt.load(Ordering::Acquire) {
+            return (Outcome::Late, now.saturating_sub(t0));
         }
         if now < spin_until {
             std::hint::spin_loop();
             continue;
         }
+        h.engine_waiting.store(1, Ordering::SeqCst);
+        let d2 = h.done.load(Ordering::SeqCst);
+        if d2 == seq {
+            h.engine_waiting.store(0, Ordering::Relaxed);
+            return (Outcome::Ok, now_ns().saturating_sub(t0));
+        }
+        if !lebt.load(Ordering::Acquire) {
+            h.engine_waiting.store(0, Ordering::Relaxed);
+            return (Outcome::Late, now_ns().saturating_sub(t0));
+        }
         // höchstens 50 ms am Stück schlafen: falls das Wecken verloren geht, merkt die
         // Schleife den Tod trotzdem bald
-        let rest = (t0 + deadline_ns - now).min(50_000_000);
-        futex_wait(&h.done, d, Some(Duration::from_nanos(rest)));
+        let rest = deadline.saturating_sub(now).min(50_000_000);
+        futex_wait(&h.done, d2, Some(Duration::from_nanos(rest)));
+        h.engine_waiting.store(0, Ordering::Relaxed);
     }
 }
 
 /// Engine-Seite: einen Block anfragen und mit Frist auf das Ergebnis warten.
 /// `deadline_ns` ist die maximale Wartezeit. Gibt die Wartezeit (Rundlauf) in ns zurück.
 pub fn engine_roundtrip(h: &Header, nframes: u32, deadline_ns: u64) -> (Outcome, u64) {
-    let prev = h.req.load(Ordering::Acquire);
-    if h.done.load(Ordering::Acquire) != prev {
+    let Some((seq, t0)) = engine_send(h, nframes) else {
         return (Outcome::Busy, 0);
-    }
-    let seq = prev.wrapping_add(1);
-    h.nframes.store(nframes, Ordering::Relaxed);
-    let t0 = now_ns();
-    h.send_ns.store(t0, Ordering::Relaxed);
-    h.req.store(seq, Ordering::Release);
-    futex_wake(&h.req);
-    // kurz aktiv warten (spart den Schlaf/Aufwach-Weg bei schnellen Plugins)
-    let spin_until = t0 + 15_000;
-    loop {
-        let d = h.done.load(Ordering::Acquire);
-        if d == seq {
-            return (Outcome::Ok, now_ns() - t0);
-        }
-        let now = now_ns();
-        if now >= t0 + deadline_ns {
-            return (Outcome::Late, now - t0);
-        }
-        if now < spin_until {
-            std::hint::spin_loop();
-            continue;
-        }
-        futex_wait(&h.done, d, Some(Duration::from_nanos(t0 + deadline_ns - now)));
-    }
+    };
+    engine_wait(h, seq, t0, deadline_ns)
 }
 
 // ---- Steuerkanal (nicht Echtzeit): JSON-Zeilen über Unix-Socket ----

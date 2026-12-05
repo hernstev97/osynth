@@ -218,6 +218,10 @@ pub(crate) struct RtKanal {
     pub auto: Option<Box<crate::automation::AutoKanal>>,
     /// Alter des Signals am Fader in Samples (Latenz der Kette und der Zuflüsse)
     pub auto_verz: usize,
+    /// Kanal-eigener Ereignispuffer (vorallokiert; erlaubt parallele Verarbeitung je DAG-Ebene)
+    pub ev: Vec<Ev>,
+    /// Schutz-Auslösung aus parallelem Worker (wird nach der Ebenen-Barriere deterministisch gemeldet)
+    pub schutz_fund: Option<(Option<usize>, crate::gemeinsam::SchutzArt, f32)>,
 }
 
 pub(crate) struct Graph {
@@ -231,8 +235,8 @@ pub(crate) struct Graph {
     pub master: usize,
     /// Sidechain-Abgriffe (je Quellkanal und Stelle ein Puffer)
     pub abgriffe: Vec<RtAbgriff>,
-    /// Arbeitsspeicher für die Ereignisse eines Geräts
-    pub ev: Vec<Ev>,
+    /// Vorallokierte Job-Liste für parallele Kanal-Abarbeitung (Zero-Alloc in RT)
+    pub parallel_jobs: Vec<usize>,
     /// erster Graph überhaupt: Fader und Sends starten ohne Rampe auf ihrem Wert
     /// (spätere neue Kanäle blenden über einen Block ein)
     pub ohne_rampe: bool,
@@ -1093,6 +1097,8 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
             hat_eingaenge: e.art == KanalArt::NebenAusgang,
             auto: None,
             auto_verz: 0,
+            ev: Vec::with_capacity(MAX_EVENTS),
+            schutz_fund: None,
         });
         if let Some(eltern) = e.eltern_spur {
             kanaele[eltern].kit_zeilen.push(i);
@@ -1302,6 +1308,14 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
         }
     }
     let latenz = ab[master];
+    #[cfg(debug_assertions)]
+    {
+        let mut gesehen = vec![false; kanaele.len()];
+        for &i in &plan {
+            debug_assert!(!std::mem::replace(&mut gesehen[i], true), "Doppelter Kanalindex {i} im Rechenplan");
+        }
+    }
+    let n_kanaele = kanaele.len();
     let g = Graph {
         generation: u.generation,
         kanaele,
@@ -1310,7 +1324,7 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
         ebenen,
         master,
         abgriffe,
-        ev: Vec::with_capacity(MAX_EVENTS),
+        parallel_jobs: Vec::with_capacity(n_kanaele),
         ohne_rampe: false,
         latenz,
         tmp: puffer(),

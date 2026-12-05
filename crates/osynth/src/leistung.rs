@@ -221,9 +221,49 @@ fn messen(a: &Auftrag, kopie: &Path) -> Result<(), String> {
         p.loop_bereich.start = 0.0;
         p.loop_bereich.ende = 16.0;
     }
-    let fremde = p.spuren.iter().flat_map(|s| &s.kanal.geraete).filter(|g| g.eigen.is_none()).count();
-    let eigene = p.spuren.iter().flat_map(|s| &s.kanal.geraete).filter(|g| g.eigen.is_some()).count();
-    println!("OSYNTH Messlauf: „{}“, {} Spuren, {} Plugin-Prozesse, {} eigene Geräte", p.titel, p.spuren.len(), fremde, eigene);
+    let alle_geraete = |p: &Projekt| -> (usize, usize) {
+        let mut fremde = 0usize;
+        let mut eigene = 0usize;
+        let mut zaehlen = |g: &osynth_modell::Plugin| {
+            if g.eigen.is_some() {
+                eigene += 1;
+            } else {
+                fremde += 1;
+            }
+        };
+        for sp in &p.spuren {
+            for g in &sp.kanal.geraete {
+                if !sp.geraet_eingefroren(g) {
+                    zaehlen(g);
+                }
+            }
+            if !sp.ist_eingefroren() {
+                if let Some(kit) = sp.drumkit_aktiv() {
+                    for kl in &kit.klaenge {
+                        for g in &kl.kanal.geraete {
+                            zaehlen(g);
+                        }
+                    }
+                }
+                for na in &sp.neben_ausgaenge {
+                    for g in &na.kanal.geraete {
+                        zaehlen(g);
+                    }
+                }
+            }
+        }
+        for b in &p.busse {
+            for g in &b.kanal.geraete {
+                zaehlen(g);
+            }
+        }
+        for g in &p.master.geraete {
+            zaehlen(g);
+        }
+        (fremde, eigene)
+    };
+    let (fremde, eigene) = alle_geraete(p);
+    println!("OSYNTH Messlauf: „{}“, {} Spuren, {} Busse, {} Plugin-Prozesse, {} eigene Geräte", p.titel, p.spuren.len(), p.busse.len(), fremde, eigene);
 
     // Nie hörbar: nichts verbinden. Eigener Client-Name, damit man ihn in pw-top erkennt.
     let standard = Konfig::default();
@@ -270,7 +310,11 @@ fn messen(a: &Auftrag, kopie: &Path) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(16));
     }
     engine.last_zuruecksetzen();
-    let _ = engine.plugin_spitzen();
+    let spitzen_vorher: std::collections::HashMap<String, (u64, u64)> = engine
+        .plugin_spitzen()
+        .into_iter()
+        .map(|sp| (sp.plugin_id, (sp.bloecke_ok, sp.bloecke_ohne)))
+        .collect();
     let zeiten_vorher = thread_zeiten();
     let fehler_vorher = seitenfehler();
     let start = Instant::now();
@@ -301,7 +345,13 @@ fn messen(a: &Auftrag, kopie: &Path) -> Result<(), String> {
     let fehler_nachher = seitenfehler();
     let fehler = |i: usize| (fehler_nachher[i].0.saturating_sub(fehler_vorher[i].0), fehler_nachher[i].1.saturating_sub(fehler_vorher[i].1));
     let last = engine.last();
-    let spitzen = engine.plugin_spitzen();
+    let mut spitzen = engine.plugin_spitzen();
+    for sp in &mut spitzen {
+        if let Some(&(ok0, ohne0)) = spitzen_vorher.get(&sp.plugin_id) {
+            sp.bloecke_ok = sp.bloecke_ok.saturating_sub(ok0);
+            sp.bloecke_ohne = sp.bloecke_ohne.saturating_sub(ohne0);
+        }
+    }
     if !a.steht {
         engine.befehl(Befehl::Stop);
     }
@@ -323,7 +373,27 @@ fn messen(a: &Auftrag, kopie: &Path) -> Result<(), String> {
     );
     println!("  Aussetzer: Audio-Server (xruns) {}, Blöcke über 100 % {}, verpasste Plugin-Blöcke {}", st.aussetzer, last.ueberlast, last.plugin_verpasst);
     println!("  Takt der Aufrufe: größte Verspätung {:.2} ms, {} Aufrufe über eine halbe Blockdauer zu spät", last.takt_max_ms, last.takt_spaet);
-    let name = |id: &str| s.projekt.spuren.iter().find_map(|sp| sp.kanal.geraete.iter().find(|g| g.id == id).map(|g| format!("{} · {}", sp.name, g.name))).unwrap_or_else(|| id.to_string());
+    let name = |id: &str| {
+        s.projekt
+            .spuren
+            .iter()
+            .find_map(|sp| {
+                sp.kanal
+                    .geraete
+                    .iter()
+                    .find(|g| g.id == id)
+                    .map(|g| format!("{} · {}", sp.name, g.name))
+                    .or_else(|| {
+                        sp.drumkit_aktiv().and_then(|kit| {
+                            kit.klaenge.iter().find_map(|kl| kl.kanal.geraete.iter().find(|g| g.id == id).map(|g| format!("{} / {} · {}", sp.name, kl.name, g.name)))
+                        })
+                    })
+                    .or_else(|| sp.neben_ausgaenge.iter().find_map(|na| na.kanal.geraete.iter().find(|g| g.id == id).map(|g| format!("{} / {} · {}", sp.name, na.name, g.name))))
+            })
+            .or_else(|| s.projekt.busse.iter().find_map(|b| b.kanal.geraete.iter().find(|g| g.id == id).map(|g| format!("Bus {} · {}", b.name, g.name))))
+            .or_else(|| s.projekt.master.geraete.iter().find(|g| g.id == id).map(|g| format!("Master · {}", g.name)))
+            .unwrap_or_else(|| id.to_string())
+    };
     for sp in &spitzen {
         println!(
             "  Plugin-Prozess {:<28} Rechnen max {:.2} ms, Wecken max {:.2} ms, Rundlauf max {:.2} ms, ohne Ergebnis {} von {}",

@@ -75,12 +75,61 @@ pub(crate) struct AutoKanal {
     sends: Box<[Option<usize>]>,
     /// Lautstärke, Pan, Stumm oder ein Send ist automatisiert: in Stücken mischen
     pub mischt: bool,
+    /// Mindestens eine Plugin-/Geräte-Parameterkurve aktiv (O(1)-Abbruch in `parameter`)
+    hat_param: bool,
 }
 
 impl AutoKanal {
     #[inline]
     fn wert(&self, k: Option<usize>, schlag: f64) -> Option<f64> {
         wert_bei(&self.kurven[k?].punkte, schlag)
+    }
+
+    /// Prüft in O(log P), ob alle Mischkurven (`laut`, `pan`, `stumm`, `sends`) auf dem
+    /// gesamten geschlossenen Intervall `[b_min, b_max]` streng konstant sind.
+    #[inline]
+    fn mischkurven_konstant(&self, b_min: f64, b_max: f64) -> bool {
+        fn kurve_konstant(punkte: &[Punkt], b_min: f64, b_max: f64) -> bool {
+            if punkte.len() <= 1 {
+                return true;
+            }
+            if b_max < punkte[0].schlag || b_min >= punkte[punkte.len() - 1].schlag {
+                return true;
+            }
+            // Erster Punkt mit `schlag > b_min`: liegt er `<= b_max`, gibt es einen Knick/Sprung im Block
+            let i = punkte.partition_point(|p| p.schlag <= b_min);
+            if i == 0 || i >= punkte.len() {
+                return true;
+            }
+            if punkte[i].schlag <= b_max {
+                return false;
+            }
+            // Das Intervall liegt strikt zwischen `punkte[i - 1]` und `punkte[i]`: konstant bei gleichem Wert
+            punkte[i - 1].wert == punkte[i].wert
+        }
+        if let Some(k) = self.laut
+            && !kurve_konstant(&self.kurven[k].punkte, b_min, b_max)
+        {
+            return false;
+        }
+        if let Some(k) = self.pan
+            && !kurve_konstant(&self.kurven[k].punkte, b_min, b_max)
+        {
+            return false;
+        }
+        if let Some(k) = self.stumm
+            && !kurve_konstant(&self.kurven[k].punkte, b_min, b_max)
+        {
+            return false;
+        }
+        for &opt in self.sends.iter() {
+            if let Some(k) = opt
+                && !kurve_konstant(&self.kurven[k].punkte, b_min, b_max)
+            {
+                return false;
+            }
+        }
+        true
     }
 
     /// Fader als linearer Faktor
@@ -110,9 +159,12 @@ impl AutoKanal {
     /// Parameter-Ereignisse für das Gerät `geraet` in diesem Block (`n` Samples) an `ev` hängen.
     /// `verz` = Alter des Signals vor dem Gerät in Samples (Latenzausgleich).
     pub fn parameter(&mut self, geraet: usize, verz: usize, n: usize, spur: &Zeitspur, zeit: &Zeitachse, ev: &mut Vec<Ev>) {
+        if !self.hat_param || n == 0 {
+            return;
+        }
         let gehoert = |z: &RtZiel| matches!(z, RtZiel::Parameter { geraet: g, .. } if *g == geraet);
         let anzahl = self.kurven.iter().filter(|k| gehoert(&k.ziel)).count();
-        if anzahl == 0 || n == 0 {
+        if anzahl == 0 {
             return;
         }
         let mut schritt = PARAM_SCHRITT;
@@ -190,11 +242,48 @@ fn pegel_faktor(wert: f64) -> f32 {
 /// von [`SCHRITT`] Samples, sonst in einem Stück (bitgleich wie ohne Automation).
 pub(crate) fn kanal_mischen(g: &mut Graph, i: usize, n: usize, spur: &Zeitspur, zeit: &Zeitachse) {
     let k = &g.kanaele[i];
-    if !k.auto.as_deref().is_some_and(|a| a.mischt) {
+    let Some(auto) = k.auto.as_deref() else {
+        crate::kern::mischen(g, i, 0, n, None);
+        return;
+    };
+    if !auto.mischt {
         crate::kern::mischen(g, i, 0, n, None);
         return;
     }
     let uhr = spur.block_uhr - k.auto_verz as i64;
+    // Schnellpfad für konstante Automationsabschnitte: wenn der Block keinen Zeitsprung enthält,
+    // alle Mischkurven im Intervall konstant sind und keine Rampe aktiv ist, genügt ein Stück.
+    if n > SCHRITT && !k.defekt && !g.ohne_rampe {
+        let p0 = spur.bei(uhr);
+        let p1 = spur.bei(uhr + n as i64 - 1);
+        let stetig = p1 == p0 || p1 - p0 == (n - 1) as i64;
+        if stetig {
+            let b0 = zeit.schlag(p0);
+            let b1 = zeit.schlag(p1);
+            let (b_min, b_max) = if b0 <= b1 { (b0, b1) } else { (b1, b0) };
+            if auto.mischkurven_konstant(b_min, b_max) {
+                let st = &k.steuer;
+                let fader = auto.fader(b1).unwrap_or_else(|| st.faktor.lesen());
+                let pan = auto.pan(b1).unwrap_or_else(|| st.pan.lesen());
+                let auto_stumm = auto.stumm(b1);
+                let (pl, pr) = crate::zeit::pan_faktoren(pan, st.mono.load(std::sync::atomic::Ordering::Relaxed));
+                let stumm = st.stumm_haupt.load(std::sync::atomic::Ordering::Relaxed) || auto_stumm;
+                let ziel = if stumm { [0.0, 0.0] } else { [fader * pl, fader * pr] };
+                let sends_konstant = k.sends.iter().enumerate().all(|(si, s)| {
+                    let sz = if s.steuer.stumm.load(std::sync::atomic::Ordering::Relaxed) || auto_stumm {
+                        0.0
+                    } else {
+                        auto.send(si, b1).unwrap_or_else(|| s.steuer.faktor.lesen()) * if s.vor_fader { 1.0 } else { fader }
+                    };
+                    s.glatt == sz
+                });
+                if k.glatt == ziel && sends_konstant {
+                    crate::kern::mischen(g, i, 0, n, Some(b1));
+                    return;
+                }
+            }
+        }
+    }
     let mut a = 0;
     while a < n {
         let b = (a + SCHRITT).min(n);
@@ -326,7 +415,15 @@ impl AutoSteuerung {
     fn uebersetzen(&self, id: &str, k: &Kanal, layout: &Layout) -> Option<Box<AutoKanal>> {
         let ki = *layout.index.get(id)?;
         let send_ids = layout.sends.get(ki)?;
-        let mut a = AutoKanal { kurven: Vec::new(), laut: None, pan: None, stumm: None, sends: vec![None; send_ids.len()].into_boxed_slice(), mischt: false };
+        let mut a = AutoKanal {
+            kurven: Vec::new(),
+            laut: None,
+            pan: None,
+            stumm: None,
+            sends: vec![None; send_ids.len()].into_boxed_slice(),
+            mischt: false,
+            hat_param: false,
+        };
         for c in &k.automation.kurven {
             if !self.wirkt(id, k, &c.ziel) {
                 continue;
@@ -359,7 +456,11 @@ impl AutoSteuerung {
                     RtZiel::Parameter { geraet, param_id: *param }
                 }
             };
-            a.mischt |= !matches!(ziel, RtZiel::Parameter { .. });
+            if matches!(ziel, RtZiel::Parameter { .. }) {
+                a.hat_param = true;
+            } else {
+                a.mischt = true;
+            }
             let mut punkte: Vec<Punkt> = c.punkte.iter().copied().filter(|p| p.schlag.is_finite() && p.wert.is_finite()).collect();
             punkte.sort_by(|x, y| x.schlag.total_cmp(&y.schlag));
             a.kurven.push(RtKurve { ziel, punkte: punkte.into_boxed_slice(), letzter: f64::NAN });
@@ -457,7 +558,7 @@ mod tests {
         let mut spur = Zeitspur::neu();
         // Sprung 0,2 → 0,8 bei Schlag 1,01 = Sample 24240, danach Rampe bis Schlag 2 auf 0,0
         let k = kurve(RtZiel::Parameter { geraet: 1, param_id: 7 }, &[(0.0, 0.2), (1.01, 0.2), (1.01, 0.8), (2.0, 0.0)]);
-        let mut a = AutoKanal { kurven: vec![k], laut: None, pan: None, stumm: None, sends: Box::new([]), mischt: false };
+        let mut a = AutoKanal { kurven: vec![k], laut: None, pan: None, stumm: None, sends: Box::new([]), mischt: false, hat_param: true };
         let mut ev: Vec<Ev> = Vec::with_capacity(256);
         let mut alle: Vec<(i64, f64)> = Vec::new();
         let mut pos = 0i64;
@@ -501,7 +602,7 @@ mod tests {
         let zeit = Zeitachse::neu(48000.0, 120.0);
         let mut spur = Zeitspur::neu();
         let kurven = (0..8).map(|i| kurve(RtZiel::Parameter { geraet: 0, param_id: i }, &[(0.0, 0.0), (64.0, 1.0)])).collect();
-        let mut a = AutoKanal { kurven, laut: None, pan: None, stumm: None, sends: Box::new([]), mischt: false };
+        let mut a = AutoKanal { kurven, laut: None, pan: None, stumm: None, sends: Box::new([]), mischt: false, hat_param: true };
         let mut ev: Vec<Ev> = Vec::with_capacity(256);
         spur.block(4096, &[(0, 0, 4096)], 0);
         a.parameter(0, 0, 4096, &spur, &zeit, &mut ev);

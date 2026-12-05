@@ -265,7 +265,7 @@ fn schritt(z: &mut Zufall, p: &mut Projekt, t: &Teile, befehle: &mut Vec<Befehl>
             }
             let i = z.n(g.len());
             let Some(e) = g[i].eigen.as_mut() else { return "fremdes Gerät".into() };
-            let Some(art) = e.art() else { return };
+            let Some(art) = e.art() else { return "unbekanntes Gerät".into() };
             let anzahl = art.param_anzahl();
             let (id, n) = (z.n(anzahl as usize) as u32, z.f());
             let mut n = match z.n(6) {

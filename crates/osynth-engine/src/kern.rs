@@ -13,7 +13,7 @@
 //! 6. Metronom, Ausgangsschutz, Ausgangspegel mit Einblendung
 use crate::clips::midi_ev;
 use crate::gemeinsam::*;
-use crate::graph::{GeraetArt, Graph, KanalArt};
+use crate::graph::{GeraetArt, Graph, KanalArt, RtAbgriff, RtKanal};
 use crate::metronom::Metronom;
 use crate::zeit::{Zeitachse, pan_faktoren, rampe_addieren, rampe_anwenden};
 use osynth_ipc::{Ev, Transport};
@@ -21,6 +21,19 @@ use rtrb::{Consumer, Producer};
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+
+/// Zeiger-Hülle für streng disjunkte Kanal-Zugriffe in parallelen DAG-Ebenen.
+#[derive(Clone, Copy)]
+struct KanalZeiger(*mut RtKanal);
+unsafe impl Send for KanalZeiger {}
+unsafe impl Sync for KanalZeiger {}
+
+impl KanalZeiger {
+    #[inline]
+    unsafe fn get(&self, idx: usize) -> &mut RtKanal {
+        unsafe { &mut *self.0.add(idx) }
+    }
+}
 
 /// Schalter nur für Messläufe (Gegenprobe zu OSY-90, [`crate::plugins_vorab_anstossen`]):
 /// `false` = wie vor OSY-90, Plugins späterer Ebenen erst in ihrer Ebene anstoßen.
@@ -127,6 +140,8 @@ pub(crate) struct Kern {
     band: Option<Box<crate::band::Bandlauf>>,
     /// Auslastung je Block (OSY-90)
     lastmesser: crate::last::Lastmesser,
+    /// Fester Echtzeit-Worker-Pool für parallele eigene Geräte & Quellen je DAG-Ebene
+    pool: crate::pool::DspPool,
 }
 
 fn ausgang_ziel(o: &KernOptionen) -> f32 {
@@ -230,6 +245,7 @@ impl Kern {
             auto_zeit: crate::automation::Zeitspur::neu(),
             band: Some(Box::new(crate::band::Bandlauf::neu())),
             lastmesser: crate::last::Lastmesser::default(),
+            pool: crate::pool::DspPool::neu(),
         }
     }
 
@@ -431,6 +447,7 @@ impl Kern {
                 self.kanal_pruefen(&mut g, i, n);
             }
             self.ketten(&mut g, b.clone(), n, &transport, frist_ende);
+            let mut sampler_mithoert_kanal = None;
             if let Some(sr) = self.sampler_rec
                 && sr.befehl.mithoeren
                 && g.generation == sr.befehl.generation
@@ -448,10 +465,15 @@ impl Kern {
                         }
                     }
                 }
+                sampler_mithoert_kanal = Some(sr.befehl.kanal);
             }
             for j in b {
                 let i = g.plan[j];
-                self.kanal_pruefen(&mut g, i, n);
+                // Nur prüfen, wenn Sampler-Mithören frische Eingangsdaten auf diesen Kanal gelegt hat;
+                // Quellen und Geräteausgänge wurden vor bzw. in `ketten` bereits geprüft.
+                if sampler_mithoert_kanal == Some(i) {
+                    self.kanal_pruefen(&mut g, i, n);
+                }
                 let a = g.kanaele[i].abgriff_vor_fader;
                 abgriff_fuellen(&mut g, i, n, a);
                 // mit Automation (OSY-21) in Stücken, sonst wie bisher in einem
@@ -788,17 +810,27 @@ impl Kern {
         };
         let mut off = 0usize;
         let mut spruenge = 0usize;
+        const MAX_LOOP_SPRUENGE: usize = 64;
         while off < n {
             let mut len = n - off;
             let s0 = self.pos;
             let mut sprung = None;
             if let Some((ls, le)) = loop_grenzen
-                && spruenge < MAX_STUECKE
                 && s0 < le
                 && s0.saturating_add(len as i64) >= le
             {
-                len = (le - s0) as usize;
-                sprung = Some(ls);
+                if spruenge < MAX_LOOP_SPRUENGE {
+                    len = (le - s0) as usize;
+                    sprung = Some(ls);
+                } else {
+                    // Entarteter Mikro-Loop (> 64 Sprünge in einem Block): Position exakt im Loop
+                    // halten ohne 4096-fache CPU-Vervielfachung.
+                    let loop_len = (le - ls).max(1);
+                    let rest = (n - off) as i64;
+                    self.pos = ls + (s0.saturating_sub(ls).saturating_add(rest)).rem_euclid(loop_len);
+                    self.spiel_start = ls;
+                    break;
+                }
             }
             if len > 0 {
                 self.stueck(g, off, s0, len, eingang);
@@ -832,21 +864,50 @@ impl Kern {
             self.stuecke[self.n_stuecke] = (off, s0, len);
             self.n_stuecke += 1;
         }
-        for k in g.kanaele[..g.n_spuren].iter_mut() {
-            if let Some(c) = k.alt_clips.as_deref()
-                && !c.audio.is_empty() {
+        let spuren_n = g.n_spuren;
+        let zeit = &*self.zeit;
+        let parallel_quellen = spuren_n >= 8 && self.pool.verfuegbar();
+        if parallel_quellen {
+            let basis = KanalZeiger(g.kanaele.as_mut_ptr());
+            // SAFETY: jeder Index `si` in `0..spuren_n` wird im Pool exakt einmal bearbeitet
+            // und greift nur auf `kanaele[si]` (exklusiv) sowie das unveränderliche `zeit` zu.
+            self.pool.ausfuehren(spuren_n, |si| {
+                let k = unsafe { basis.get(si) };
+                if let Some(c) = k.alt_clips.as_deref()
+                    && !c.audio.is_empty()
+                {
                     let [l, r] = &mut k.xbuf;
-                    c.audio_rendern(&self.zeit, s0, &mut l[off..off + len], &mut r[off..off + len]);
+                    c.audio_rendern(zeit, s0, &mut l[off..off + len], &mut r[off..off + len]);
                 }
-            if let Some(c) = k.clips.as_deref() {
-                if !c.audio.is_empty() {
-                    let [l, r] = &mut k.buf;
-                    c.audio_rendern(&self.zeit, s0, &mut l[off..off + len], &mut r[off..off + len]);
+                if let Some(c) = k.clips.as_deref() {
+                    if !c.audio.is_empty() {
+                        let [l, r] = &mut k.buf;
+                        c.audio_rendern(zeit, s0, &mut l[off..off + len], &mut r[off..off + len]);
+                    }
+                    if !c.noten.is_empty() || !k.midi.aktiv.is_empty() {
+                        k.midi.noten(c, zeit, s0, len, off);
+                    }
+                    crate::regler::stueck(&mut k.midi, c, zeit, s0, len, off);
                 }
-                if !c.noten.is_empty() || !k.midi.aktiv.is_empty() {
-                    k.midi.noten(c, &self.zeit, s0, len, off);
+            });
+        } else {
+            for k in g.kanaele[..spuren_n].iter_mut() {
+                if let Some(c) = k.alt_clips.as_deref()
+                    && !c.audio.is_empty()
+                {
+                    let [l, r] = &mut k.xbuf;
+                    c.audio_rendern(zeit, s0, &mut l[off..off + len], &mut r[off..off + len]);
                 }
-                crate::regler::stueck(&mut k.midi, c, &self.zeit, s0, len, off);
+                if let Some(c) = k.clips.as_deref() {
+                    if !c.audio.is_empty() {
+                        let [l, r] = &mut k.buf;
+                        c.audio_rendern(zeit, s0, &mut l[off..off + len], &mut r[off..off + len]);
+                    }
+                    if !c.noten.is_empty() || !k.midi.aktiv.is_empty() {
+                        k.midi.noten(c, zeit, s0, len, off);
+                    }
+                    crate::regler::stueck(&mut k.midi, c, zeit, s0, len, off);
+                }
             }
         }
         let einzaehlen = self.einzaehlen_bis.map(|e| s0 < e).unwrap_or(false);
@@ -1098,8 +1159,8 @@ impl Kern {
         self.kit_stopp = true;
     }
 
-    /// Stufe `stufe` des Kanals `i` beginnen: Abgriff, Latenzausgleich und Sidechain vor dem
-    /// Gerät, dann ein eigenes Gerät an Ort und Stelle rechnen bzw. ein fremdes Plugin anstoßen
+    /// Stufe `stufe` des Kanals `i` für ein fremdes Plugin (oder in `vorab_anstossen`) beginnen:
+    /// Abgriff, Latenzausgleich und Sidechain vor dem Gerät, dann fremdes Plugin anstoßen
     /// (`RtGeraet::anfrage`; eingesammelt wird in [`Self::ketten`]).
     fn stufe_beginnen(&mut self, g: &mut Graph, i: usize, stufe: usize, n: usize, tr: &Transport, frist_ende: Option<u64>) {
         // Abgriff „vor den Effekten“ an dieser Stelle (hinter den Instrumenten)
@@ -1108,7 +1169,7 @@ impl Kern {
         {
             abgriff_fuellen(g, i, n, Some(a));
         }
-        let Graph { kanaele, abgriffe, ev, .. } = &mut *g;
+        let Graph { kanaele, abgriffe, .. } = &mut *g;
         let k = &mut kanaele[i];
         let d = &mut k.geraete[stufe];
         d.anfrage = None;
@@ -1127,41 +1188,15 @@ impl Kern {
                 match q.verz.as_mut() {
                     Some(v) => v.durch_addieren(&ql[..n], &qr[..n], &mut zl[..n], &mut zr[..n]),
                     None => {
-                        for i in 0..n {
-                            zl[i] += ql[i];
-                            zr[i] += qr[i];
+                        for idx in 0..n {
+                            zl[idx] += ql[idx];
+                            zr[idx] += qr[idx];
                         }
                     }
                 }
             }
         }
         let t = jetzt_ns();
-        // eigenes Gerät (OSY-29, OSY-99): rechnet synchron an Ort und Stelle, auch nach der Frist;
-        // Instrumente bekommen die MIDI-Ereignisse der Spur genau wie fremde Instrumente.
-        if let GeraetArt::Eigen(instanz) = &mut d.art {
-            ev.clear();
-            for e in &d.parameter {
-                let _ = schieben(ev, *e);
-            }
-            d.parameter.clear();
-            if d.instrument || instanz.geteilt().art.empfaengt_midi() {
-                for e in &k.midi.ev {
-                    let _ = schieben(ev, *e);
-                }
-            }
-            // Automation (OSY-21): Parameter dieses Geräts; ein eigenes Gerät nimmt sie immer an
-            if let Some(a) = k.auto.as_deref_mut() {
-                a.parameter(stufe, d.auto_verz, n, &self.auto_zeit, &self.zeit, ev);
-            }
-            crate::eigen::stufe_rechnen(instanz, ev, tr, &mut k.buf, d.sc.as_ref(), n);
-            while let Some(m) = instanz.muell_abholen() {
-                melden(&mut self.aus, VonKern::Muell(Muell::Any(m)));
-            }
-            if let Some(z) = &d.rechenzeit {
-                z.store(jetzt_ns().saturating_sub(t).min(u32::MAX as u64) as u32, Ordering::Relaxed);
-            }
-            return;
-        }
         let GeraetArt::Extern(pl) = &d.art else {
             if let Some(u) = d.umweg.as_mut() {
                 let [l, r] = &mut k.buf;
@@ -1176,6 +1211,7 @@ impl Kern {
             }
             return;
         }
+        let ev = &mut k.ev;
         ev.clear();
         for e in &d.parameter {
             let _ = schieben(ev, *e);
@@ -1204,6 +1240,42 @@ impl Kern {
         if let Some(u) = d.umweg.as_mut() {
             let [l, r] = &mut k.buf;
             u.durch(&mut l[..n], &mut r[..n]);
+        }
+    }
+
+    /// Nach einer parallelen Phase deterministisch in `plan`-Reihenfolge Schutz-Funde und
+    /// Müll eigener Geräte abholen.
+    fn eigen_nachbereitung(&mut self, g: &mut Graph, bereich: Range<usize>, generation: u64, stufe_filter: Option<usize>) {
+        for j in bereich {
+            let i = g.plan[j];
+            let k = &mut g.kanaele[i];
+            if let Some((geraet, art, wert)) = k.schutz_fund.take() {
+                if !self.schutz {
+                    let m = SchutzMeldung { generation, kanal: i, geraet, art, wert };
+                    melden(&mut self.aus, VonKern::Schutz(m));
+                }
+                self.schutz_ausloesen();
+            }
+            match stufe_filter {
+                Some(stufe) => {
+                    if let Some(d) = k.geraete.get_mut(stufe)
+                        && let GeraetArt::Eigen(instanz) = &mut d.art
+                    {
+                        while let Some(m) = instanz.muell_abholen() {
+                            melden(&mut self.aus, VonKern::Muell(Muell::Any(m)));
+                        }
+                    }
+                }
+                None => {
+                    for d in k.geraete.iter_mut() {
+                        if let GeraetArt::Eigen(instanz) = &mut d.art {
+                            while let Some(m) = instanz.muell_abholen() {
+                                melden(&mut self.aus, VonKern::Muell(Muell::Any(m)));
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1246,33 +1318,160 @@ impl Kern {
         }
     }
 
-    /// Geräte-Ketten der Kanäle `plan[bereich]`: Stufe für Stufe alle anstoßen, dann einsammeln.
+    /// Geräte-Ketten der Kanäle `plan[bereich]`:
+    /// * Enthält die Ebene keine fremden Plugins und keinen Mitten-Abgriff, rechnen alle Kanäle
+    ///   ihre komplette Eigen-Geräte-Kette parallel mit genau einer Barriere im [`DspPool`].
+    /// * Enthält sie fremde Plugins, werden je Stufe zuerst alle fremden Plugins angestoßen
+    ///   (AGENTS.md §8), währenddessen alle eigenen Geräte der Stufe parallel im [`DspPool`]
+    ///   gerechnet und danach alle Ergebnisse eingesammelt.
     fn ketten(&mut self, g: &mut Graph, bereich: Range<usize>, n: usize, tr: &Transport, frist_ende: Option<u64>) {
-        let stufen = bereich.clone().map(|j| g.kanaele[g.plan[j]].geraete.len()).max().unwrap_or(0);
         let generation = g.generation;
-        for stufe in 0..stufen {
-            // Erst alle fremden Plugins dieser Stufe anstoßen, dann die eigenen Geräte rechnen:
-            // So rechnen die Plugin-Prozesse schon, während der Audio-Thread EQ und Kompressor
-            // der anderen Kanäle rechnet (OSY-90).
-            for fremd in [true, false] {
-                for j in bereich.clone() {
-                    let i = g.plan[j];
-                    let k = &mut g.kanaele[i];
-                    if stufe >= k.geraete.len() || matches!(k.geraete[stufe].art, GeraetArt::Extern(_)) != fremd {
-                        continue;
-                    }
-                    // schon vor den Ebenen angestoßen ([`Self::vorab_anstossen`]); die Marke gilt
-                    // nur für diesen Block, auch wenn der Kanal inzwischen als defekt gilt
-                    let vorab = std::mem::take(&mut k.geraete[stufe].vorab);
-                    if k.defekt || vorab {
-                        continue;
-                    }
-                    self.stufe_beginnen(g, i, stufe, n, tr, frist_ende);
+        let mut stufen = 0usize;
+        let mut hat_extern = false;
+        let mut hat_mid_abgriff = false;
+        for j in bereich.clone() {
+            let k = &g.kanaele[g.plan[j]];
+            let len = k.geraete.len();
+            if len > stufen {
+                stufen = len;
+            }
+            if k.geraete.iter().any(|d| matches!(d.art, GeraetArt::Extern(_))) {
+                hat_extern = true;
+            }
+            if let Some(a) = k.abgriff_vor_fx {
+                let s = g.abgriffe[a].stufe;
+                if s > 0 && s < len {
+                    hat_mid_abgriff = true;
                 }
             }
+        }
+        // Schneller Gesamt-Ketten-Pfad für reine Eigen-DSP-Ebenen (nur eine Barriere je Ebene!)
+        if !hat_extern && !hat_mid_abgriff && stufen > 0 {
             for j in bereich.clone() {
                 let i = g.plan[j];
-                if stufe >= g.kanaele[i].geraete.len() {
+                if let Some(a) = g.kanaele[i].abgriff_vor_fx
+                    && g.abgriffe[a].stufe == 0
+                {
+                    abgriff_fuellen(g, i, n, Some(a));
+                }
+            }
+            g.parallel_jobs.clear();
+            for j in bereich.clone() {
+                let i = g.plan[j];
+                let k = &g.kanaele[i];
+                if !k.defekt && !k.geraete.is_empty() {
+                    g.parallel_jobs.push(i);
+                }
+            }
+            let n_jobs = g.parallel_jobs.len();
+            if n_jobs >= 2 && self.pool.verfuegbar() {
+                let basis = KanalZeiger(g.kanaele.as_mut_ptr());
+                let jobs = g.parallel_jobs.as_slice();
+                let abgriffe = g.abgriffe.as_slice();
+                let auto_zeit = &self.auto_zeit;
+                let zeit = &*self.zeit;
+                // SAFETY: `jobs` ist eine Teilmenge von `g.plan[bereich]`; alle Kanalindizes in
+                // `g.plan` sind paarweise verschieden, daher erhält jeder Job exklusiven Zugriff
+                // auf `kanaele[jobs[job_i]]`, während `abgriffe`, `tr`, `auto_zeit`, `zeit` rein
+                // lesend sind.
+                self.pool.ausfuehren(n_jobs, |job_i| {
+                    let k = unsafe { basis.get(jobs[job_i]) };
+                    for stufe in 0..k.geraete.len() {
+                        eigen_stufe_ausfuehren(k, stufe, abgriffe, n, tr, auto_zeit, zeit);
+                        if k.defekt {
+                            break;
+                        }
+                    }
+                });
+            } else {
+                let abgriffe = g.abgriffe.as_slice();
+                let auto_zeit = &self.auto_zeit;
+                let zeit = &*self.zeit;
+                for &i in g.parallel_jobs.iter() {
+                    let k = &mut g.kanaele[i];
+                    for stufe in 0..k.geraete.len() {
+                        eigen_stufe_ausfuehren(k, stufe, abgriffe, n, tr, auto_zeit, zeit);
+                        if k.defekt {
+                            break;
+                        }
+                    }
+                }
+            }
+            self.eigen_nachbereitung(g, bereich.clone(), generation, None);
+            for j in bereich {
+                let i = g.plan[j];
+                if let Some(a) = g.kanaele[i].abgriff_vor_fx
+                    && g.abgriffe[a].stufe >= g.kanaele[i].geraete.len()
+                    && !g.kanaele[i].defekt
+                {
+                    abgriff_fuellen(g, i, n, Some(a));
+                }
+            }
+            return;
+        }
+
+        for stufe in 0..stufen {
+            // 1. Erst ALLE fremden Plugins dieser Stufe anstoßen (AGENTS.md §8), bevor eigene
+            //    Geräte rechnen oder der Audio-Thread wartet.
+            for j in bereich.clone() {
+                let i = g.plan[j];
+                let k = &mut g.kanaele[i];
+                if stufe >= k.geraete.len() || !matches!(k.geraete[stufe].art, GeraetArt::Extern(_)) {
+                    continue;
+                }
+                let vorab = std::mem::take(&mut k.geraete[stufe].vorab);
+                if k.defekt || vorab {
+                    continue;
+                }
+                self.stufe_beginnen(g, i, stufe, n, tr, frist_ende);
+            }
+            // 2. Abgriffe „vor den Effekten“ für Kanäle ohne fremdes Plugin auf dieser Stufe füllen
+            //    und die eigenen Geräte dieser Stufe sammeln (Zero-Alloc in `parallel_jobs`).
+            g.parallel_jobs.clear();
+            for j in bereich.clone() {
+                let i = g.plan[j];
+                let k = &mut g.kanaele[i];
+                if stufe >= k.geraete.len() || matches!(k.geraete[stufe].art, GeraetArt::Extern(_)) {
+                    continue;
+                }
+                let vorab = std::mem::take(&mut k.geraete[stufe].vorab);
+                if k.defekt || vorab {
+                    continue;
+                }
+                if let Some(a) = k.abgriff_vor_fx
+                    && g.abgriffe[a].stufe == stufe
+                {
+                    abgriff_fuellen(g, i, n, Some(a));
+                }
+                g.parallel_jobs.push(i);
+            }
+            // 3. Eigene Geräte dieser Stufe rechnen (bei >= 2 parallel im Pool, zeitgleich zu den
+            //    laufenden fremden Plugin-Prozessen!).
+            let n_jobs = g.parallel_jobs.len();
+            if n_jobs >= 2 && self.pool.verfuegbar() {
+                let basis = KanalZeiger(g.kanaele.as_mut_ptr());
+                let jobs = g.parallel_jobs.as_slice();
+                let abgriffe = g.abgriffe.as_slice();
+                let auto_zeit = &self.auto_zeit;
+                let zeit = &*self.zeit;
+                self.pool.ausfuehren(n_jobs, |job_i| {
+                    let k = unsafe { basis.get(jobs[job_i]) };
+                    eigen_stufe_ausfuehren(k, stufe, abgriffe, n, tr, auto_zeit, zeit);
+                });
+            } else {
+                let abgriffe = g.abgriffe.as_slice();
+                let auto_zeit = &self.auto_zeit;
+                let zeit = &*self.zeit;
+                for &i in g.parallel_jobs.iter() {
+                    let k = &mut g.kanaele[i];
+                    eigen_stufe_ausfuehren(k, stufe, abgriffe, n, tr, auto_zeit, zeit);
+                }
+            }
+            self.eigen_nachbereitung(g, bereich.clone(), generation, Some(stufe));
+            // 4. Ergebnisse der fremden Plugins dieser Stufe einsammeln
+            for j in bereich.clone() {
+                let i = g.plan[j];
+                if stufe >= g.kanaele[i].geraete.len() || !matches!(g.kanaele[i].geraete[stufe].art, GeraetArt::Extern(_)) {
                     continue;
                 }
                 let basis = g.master + 1;
@@ -1325,7 +1524,6 @@ impl Kern {
                                 frist,
                             )
                         }
-                        (_, GeraetArt::Eigen(_)) => true,
                         (None, GeraetArt::Extern(pl)) => {
                             if pl.lebt() && !pl.umgangen.load(Ordering::Relaxed) {
                                 pl.verpasst_zaehlen();
@@ -1347,8 +1545,6 @@ impl Kern {
                             let [l, r] = &mut k.buf;
                             pl.abholen(a, [&mut l[..n], &mut r[..n]], frist)
                         }
-                        // eigenes Gerät: hat oben schon gerechnet
-                        (_, GeraetArt::Eigen(_)) => true,
                         (None, GeraetArt::Extern(pl)) => {
                             if pl.lebt() && !pl.umgangen.load(Ordering::Relaxed) {
                                 pl.verpasst_zaehlen();
@@ -1488,6 +1684,87 @@ impl Kern {
         a.puffer.store(n as u32, Ordering::Relaxed);
         a.bloecke.fetch_add(1, Ordering::Relaxed);
         self.lastmesser.block(&a.last, self.sr, n, t0, jetzt_ns().saturating_sub(t0));
+    }
+}
+
+/// Führt eine einzelne eigene Geräte-Stufe (oder `Fehlt`) isoliert auf Kanal `k` aus.
+/// Darf parallel auf paarweise disjunkten Kanälen derselben DAG-Ebene laufen:
+/// `abgriffe`, `tr`, `auto_zeit` und `zeit` sind strikt unveränderlich; `schutz_fund` und
+/// `muell` werden nach der Ebenen-Barriere deterministisch im Audio-Thread abgeholt.
+#[inline]
+fn eigen_stufe_ausfuehren(
+    k: &mut RtKanal,
+    stufe: usize,
+    abgriffe: &[RtAbgriff],
+    n: usize,
+    tr: &Transport,
+    auto_zeit: &crate::automation::Zeitspur,
+    zeit: &Zeitachse,
+) {
+    let d = &mut k.geraete[stufe];
+    d.anfrage = None;
+    if let Some(v) = d.vor_verz.as_mut() {
+        let [l, r] = &mut k.buf;
+        v.durch(&mut l[..n], &mut r[..n]);
+    }
+    if let Some(sc) = d.sc.as_mut() {
+        let [zl, zr] = &mut sc.buf;
+        zl[..n].fill(0.0);
+        zr[..n].fill(0.0);
+        for q in sc.quellen.iter_mut() {
+            let [ql, qr] = &abgriffe[q.abgriff].buf;
+            match q.verz.as_mut() {
+                Some(v) => v.durch_addieren(&ql[..n], &qr[..n], &mut zl[..n], &mut zr[..n]),
+                None => {
+                    for idx in 0..n {
+                        zl[idx] += ql[idx];
+                        zr[idx] += qr[idx];
+                    }
+                }
+            }
+        }
+    }
+    let t = jetzt_ns();
+    match &mut d.art {
+        GeraetArt::Eigen(instanz) => {
+            let ev = &mut k.ev;
+            ev.clear();
+            for e in &d.parameter {
+                let _ = schieben(ev, *e);
+            }
+            d.parameter.clear();
+            if d.instrument || instanz.geteilt().art.empfaengt_midi() {
+                for e in &k.midi.ev {
+                    let _ = schieben(ev, *e);
+                }
+            }
+            if let Some(a) = k.auto.as_deref_mut() {
+                a.parameter(stufe, d.auto_verz, n, auto_zeit, zeit, ev);
+            }
+            crate::eigen::stufe_rechnen(instanz, ev, tr, &mut k.buf, d.sc.as_ref(), n);
+            if let Some(z) = &d.rechenzeit {
+                z.store(jetzt_ns().saturating_sub(t).min(u32::MAX as u64) as u32, Ordering::Relaxed);
+            }
+            if let Some((art, wert)) = pruefen(&k.buf[0][..n], &k.buf[1][..n], KANAL_GRENZE) {
+                k.defekt = true;
+                k.buf[0][..n].fill(0.0);
+                k.buf[1][..n].fill(0.0);
+                if k.schutz_fund.is_none() {
+                    k.schutz_fund = Some((Some(stufe), art, wert));
+                }
+            }
+        }
+        GeraetArt::Fehlt => {
+            if let Some(u) = d.umweg.as_mut() {
+                let [l, r] = &mut k.buf;
+                u.durch(&mut l[..n], &mut r[..n]);
+            }
+            if d.instrument {
+                k.buf[0][..n].fill(0.0);
+                k.buf[1][..n].fill(0.0);
+            }
+        }
+        GeraetArt::Extern(_) => {}
     }
 }
 
