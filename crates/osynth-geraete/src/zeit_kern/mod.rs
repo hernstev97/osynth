@@ -17,12 +17,12 @@ pub use allpass::{
     DispersionsKette, MAX_DISPERSION_STUFEN,
 };
 pub use charakter::{
-    BbdStufe, FeedbackLimiter, FetStufe, OptoStufe, TapeStufe, VintageDigitalModus,
+    AsymTanh, BbdStufe, FeedbackLimiter, FetStufe, OptoStufe, TapeStufe, VintageDigitalModus,
     VintageDigitalStufe, asymmetrisch_tanh,
 };
 pub use modulation::{
-    DaempfungsFilter, DcBlocker, DuckingFolger, EinpolHochpass, EinpolTiefpass, EnsembleLfo,
-    LfoWelle, MehrphasenLfo, TptSvf,
+    DaempfungsFilter, DaempfungsSatz, DcBlocker, DuckingFolger, EinpolHochpass, EinpolTiefpass,
+    EnsembleLfo, LfoWelle, MehrphasenLfo, TptSvf,
 };
 pub use spezial::{DualWindowPitchShifter, HilbertFreqShifter};
 pub use verzoegerung::{GleitVerzoegerung, Verzoegerung, ZeitWechselModus};

@@ -19,10 +19,11 @@ use crate::bausteine::denormal;
 use crate::bausteine::glaettung::{Einpol, db_zu_faktor};
 use crate::zeit_kern::verzoegerung::bereinigen;
 use crate::zeit_kern::{
-    Allpass1, DaempfungsFilter, DcBlocker, DiffusorKette4, DispersionsKette, DualWindowPitchShifter,
-    DuckingFolger, EinpolHochpass, EinpolTiefpass, FeedbackLimiter, GleitVerzoegerung, LfoWelle,
-    MehrphasenLfo, TptSvf, Verzoegerung, VintageDigitalModus, VintageDigitalStufe, ZeitWechselModus,
-    asymmetrisch_tanh, hadamard_8, hadamard_16,
+    Allpass1, AsymTanh, DaempfungsFilter, DaempfungsSatz, DcBlocker, DiffusorKette4,
+    DispersionsKette, DualWindowPitchShifter, DuckingFolger, EinpolHochpass, EinpolTiefpass,
+    FeedbackLimiter, GleitVerzoegerung, MehrphasenLfo, TptSvf, Verzoegerung,
+    VintageDigitalModus, VintageDigitalStufe, ZeitWechselModus, asymmetrisch_tanh, hadamard_8,
+    hadamard_16,
 };
 use crate::{Anzeige, AtomF32, Geraet};
 use osynth_modell::reverb::{
@@ -94,10 +95,12 @@ const KOEFF_TAKT: u64 = 32;
 /// Universelle 12-Tap Stereo-Early-Reflections-Engine (Dragonfly-Architektur):
 /// in allen 5 Hall-Topologien nutzbar, mit `Größe` stufenlos skaliert, direkt am Ausgang
 /// (`Early Level`) und wahlweise als Vorstufe in den Late-Hall-Tank (`Early Send`) mischbar.
+/// Vorberechnete ER-Taps `(ms, gl_dist, gl_cross_dist, gr_dist, gr_cross_dist)` ohne Division je Sample.
 struct FruehReflexionen {
     puffer: [Verzoegerung; 2],
     lp: [EinpolTiefpass; 2],
     hp: [EinpolHochpass; 2],
+    taps: [(f64, f64, f64, f64, f64); 12],
     sr: f64,
 }
 
@@ -108,10 +111,15 @@ const ER_EINHEITS_SKALA: f64 = 0.76;
 impl FruehReflexionen {
     fn neu(sr: f64) -> Self {
         let er_max = (0.120 * sr).ceil() as usize;
+        let taps = RAUM_ER_TAPS.map(|(ms, gl, gr)| {
+            let dist = 1.0 / (1.0 + 0.025 * ms);
+            (ms, gl * dist, gl * 0.25 * dist, gr * dist, gr * 0.25 * dist)
+        });
         FruehReflexionen {
             puffer: [Verzoegerung::neu(er_max), Verzoegerung::neu(er_max)],
             lp: [EinpolTiefpass::neu(9500.0, sr), EinpolTiefpass::neu(9500.0, sr)],
             hp: [EinpolHochpass::neu(65.0, sr), EinpolHochpass::neu(65.0, sr)],
+            taps,
             sr,
         }
     }
@@ -123,6 +131,12 @@ impl FruehReflexionen {
     }
 
     #[inline]
+    fn nur_schreiben(&mut self, in_l: f64, in_r: f64) {
+        self.puffer[0].schreiben(in_l);
+        self.puffer[1].schreiben(in_r);
+    }
+
+    #[inline]
     fn schritt(&mut self, in_l: f64, in_r: f64, groesse: f64) -> (f64, f64) {
         self.puffer[0].schreiben(in_l);
         self.puffer[1].schreiben(in_r);
@@ -131,13 +145,12 @@ impl FruehReflexionen {
         let mut er_r = 0.0;
         let er_sk = groesse.clamp(0.35, 1.8);
         let ms_zu_samp = er_sk * 0.001 * self.sr;
-        for &(ms, gl, gr) in &RAUM_ER_TAPS {
+        for &(ms, gl, gl_x, gr, gr_x) in &self.taps {
             let d = (ms * ms_zu_samp).max(2.0);
-            let dist = 1.0 / (1.0 + 0.025 * ms);
             let sl = self.puffer[0].lesen_linear(d);
             let sr_v = self.puffer[1].lesen_linear(d);
-            er_l += (sl * gl + sr_v * (gl * 0.25)) * dist;
-            er_r += (sr_v * gr + sl * (gr * 0.25)) * dist;
+            er_l += sl * gl + sr_v * gl_x;
+            er_r += sr_v * gr + sl * gr_x;
         }
         let ol = self.hp[0].schritt(self.lp[0].schritt(er_l * ER_EINHEITS_SKALA));
         let or = self.hp[1].schritt(self.lp[1].schritt(er_r * ER_EINHEITS_SKALA));
@@ -162,6 +175,7 @@ struct HallFdn16 {
     dc: [DcBlocker; 16],
     basis_samples: [f64; 16],
     mod_hub: [f64; 16],
+    drift_tab: [[(f64, f64); 3]; 16],
     rueck: [f64; 16],
     freeze_lim: FeedbackLimiter,
     // Shimmer-Zusatzstufe (nur im Modus `Shimmer` aktiv)
@@ -192,6 +206,7 @@ impl HallFdn16 {
             dc: [DcBlocker::neu(sr); 16],
             basis_samples,
             mod_hub,
+            drift_tab: MehrphasenLfo::drift_tabelle::<16>(),
             rueck: [0.0; 16],
             freeze_lim: FeedbackLimiter::neu(sr, 1.05),
             shimmer_ps: DualWindowPitchShifter::neu(sr),
@@ -212,9 +227,10 @@ impl HallFdn16 {
         sr: f64,
     ) {
         let sk = groesse.clamp(0.25, 2.0);
+        let satz = DaempfungsSatz::neu(decay_s, bass_mult, uebergang_hz, daempfung_hz, freeze, sr);
+        let sk_durch_sr = sk / sr;
         for i in 0..16 {
-            let tau_s = (self.basis_samples[i] * sk) / sr;
-            self.daempfung[i].konfigurieren(tau_s, decay_s, bass_mult, uebergang_hz, daempfung_hz, freeze, sr);
+            self.daempfung[i].konfigurieren_mit(self.basis_samples[i] * sk_durch_sr, &satz);
         }
         let shim_cut = daempfung_hz.min(7200.0).max(1200.0);
         self.shimmer_lp[0].setzen(shim_cut, sr);
@@ -244,14 +260,21 @@ impl HallFdn16 {
         let dl = self.diff_l.schritt(in_l, diff_g, sk.clamp(0.5, 1.5), lfo_q, diff_mod);
         let dr = self.diff_r.schritt(in_r, diff_g, sk.clamp(0.5, 1.5), (-lfo_q.1, lfo_q.0), diff_mod);
 
-        // 1. Alle 16 Leitungen moduliert auslesen (bis 2,0× für 80er-Chorus-Modulation)
+        // 1. Alle 16 Leitungen moduliert auslesen (3 `sin_cos()` statt 48 `sin()` + 48 `rem_euclid()`)
         let mut gelesen = [0.0; 16];
         let mt = mod_tiefe.clamp(0.0, 2.0);
-        for i in 0..16 {
-            let ph_off = i as f64 / 16.0;
-            let m = if mt > 1e-6 { lfo.wert(LfoWelle::Drift, ph_off) * self.mod_hub[i] * mt } else { 0.0 };
-            let d = (self.basis_samples[i] * sk + m).max(2.0);
-            gelesen[i] = self.leitungen[i].lesen_hermite(d);
+        if mt > 1e-6 {
+            let basis = lfo.drift_basis();
+            for i in 0..16 {
+                let m = MehrphasenLfo::drift_aus_basis(&basis, &self.drift_tab[i]) * self.mod_hub[i] * mt;
+                let d = (self.basis_samples[i] * sk + m).max(2.0);
+                gelesen[i] = self.leitungen[i].lesen_hermite(d);
+            }
+        } else {
+            for i in 0..16 {
+                let d = (self.basis_samples[i] * sk).max(2.0);
+                gelesen[i] = self.leitungen[i].lesen_hermite(d);
+            }
         }
 
         // 2. Orthogonaler Stereo-Ausgang aus allen 16 Kanälen (L/R unkorreliert, energienormiert)
@@ -296,14 +319,15 @@ impl HallFdn16 {
         };
 
         // 5. Dämpfung, DC-Blocker, Injektion und Zurückschreiben
+        let sat = if tank_drive > 1e-4 { Some(AsymTanh::neu(tank_drive, 0.03)) } else { None };
         let inj_in_l = (dl * 0.85 + dr * 0.15) * 0.36;
         let inj_in_r = (dr * 0.85 + dl * 0.15) * 0.36;
         for i in 0..16 {
             let vorz = if ((i >> 2) & 1) == 0 { 1.0 } else { -1.0 };
             let shim_fb = if (i & 1) == 0 { shim_l * vorz } else { shim_r * vorz };
             let mut y = self.daempfung[i].schritt(gemischt[i] * fdn_skala + shim_fb);
-            if tank_drive > 1e-4 {
-                y = asymmetrisch_tanh(y, tank_drive, 0.03);
+            if let Some(s) = sat {
+                y = s.schritt(y);
             }
             y = self.dc[i].schritt(y);
             let inj = if (i & 1) == 0 { inj_in_l * vorz } else { inj_in_r * vorz };
@@ -325,6 +349,17 @@ impl HallFdn16 {
             (fl, fr)
         } else {
             (out_l, out_r)
+        }
+    }
+
+    fn vorruecken_stille(&mut self, n: usize, shimmer_intervall: ReverbShimmerIntervall, shimmer_anteil: f64) {
+        if shimmer_anteil > 1e-4 {
+            match shimmer_intervall {
+                ReverbShimmerIntervall::OktaveHoch => self.shimmer_ps.vorruecken_stille(n, 12.0, None),
+                ReverbShimmerIntervall::QuinteHoch => self.shimmer_ps.vorruecken_stille(n, 7.0, None),
+                ReverbShimmerIntervall::OktaveTief => self.shimmer_ps.vorruecken_stille(n, -12.0, None),
+                ReverbShimmerIntervall::Akkord => self.shimmer_ps.vorruecken_stille(n, 12.0, Some(7.0)),
+            }
         }
     }
 
@@ -366,6 +401,14 @@ struct PlatteDattorro {
     kreuz: [f64; 2],
     freeze_lim: FeedbackLimiter,
     sr: f64,
+    /// Vorberechnete Tap-Längen zu `cache_sk` (spart 26 `.round() as usize` je Sample)
+    cache_sk: f64,
+    in_ap_len: [usize; 6],
+    d1_len: [usize; 2],
+    ap2_len: [usize; 2],
+    d2_len: [usize; 2],
+    taps_l: [usize; 7],
+    taps_r: [usize; 7],
 }
 
 impl PlatteDattorro {
@@ -395,7 +438,50 @@ impl PlatteDattorro {
             kreuz: [0.0; 2],
             freeze_lim: FeedbackLimiter::neu(sr, 1.05),
             sr,
+            cache_sk: f64::NAN,
+            in_ap_len: [2; 6],
+            d1_len: [4; 2],
+            ap2_len: [4; 2],
+            d2_len: [4; 2],
+            taps_l: [2; 7],
+            taps_r: [2; 7],
         }
+    }
+
+    #[inline]
+    fn taps_aktualisieren(&mut self, sk: f64) {
+        if sk == self.cache_sk {
+            return;
+        }
+        self.cache_sk = sk;
+        let sk_in = sk.clamp(0.4, 1.6);
+        for i in 0..6 {
+            self.in_ap_len[i] = (self.in_ap_basis[i] * sk_in).round().max(2.0) as usize;
+        }
+        for h in 0..2 {
+            self.d1_len[h] = (self.d1_basis[h] * sk).round().max(4.0) as usize;
+            self.ap2_len[h] = (self.ap2_basis[h] * sk).round().max(4.0) as usize;
+            self.d2_len[h] = (self.d2_basis[h] * sk).round().max(4.0) as usize;
+        }
+        let tap = |basis: f64, frac: f64| -> usize { ((basis * sk * frac).round() as usize).max(2) };
+        self.taps_l = [
+            tap(self.d1_basis[1], 0.063),
+            tap(self.d1_basis[1], 0.705),
+            tap(self.ap2_basis[1], 0.720),
+            tap(self.d2_basis[1], 0.631),
+            tap(self.d1_basis[0], 0.447),
+            tap(self.ap2_basis[0], 0.104),
+            tap(self.d2_basis[0], 0.503),
+        ];
+        self.taps_r = [
+            tap(self.d1_basis[0], 0.079),
+            tap(self.d1_basis[0], 0.815),
+            tap(self.ap2_basis[0], 0.682),
+            tap(self.d2_basis[0], 0.719),
+            tap(self.d1_basis[1], 0.501),
+            tap(self.ap2_basis[1], 0.126),
+            tap(self.d2_basis[1], 0.038),
+        ];
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -430,6 +516,7 @@ impl PlatteDattorro {
         freeze_aktiv: bool,
     ) -> (f64, f64) {
         let sk = groesse.clamp(0.25, 2.0);
+        self.taps_aktualisieren(sk);
         let diff_eff = (0.45 + 0.55 * diffusion.clamp(0.0, 1.0)).clamp(0.25, 1.0);
         // Eingangs-Summe (wie EMT 140 Stahlplatten-Treiber) + 6-fach Allpass-Diffusion
         let mono_in = 0.5 * (in_l + in_r);
@@ -444,8 +531,7 @@ impl PlatteDattorro {
         ];
         let mut x = diff_bw;
         for i in 0..6 {
-            let d = (self.in_ap_basis[i] * sk.clamp(0.4, 1.6)).round().max(2.0) as usize;
-            x = self.in_ap[i].schritt(x, d, in_gs[i]);
+            x = self.in_ap[i].schritt(x, self.in_ap_len[i], in_gs[i]);
         }
         // Leichte Stereo-Asymmetrie in der Einspeisung bewahrt Stereopanning der Quelle
         let diff_stereo = 0.25 * (in_l - in_r);
@@ -456,6 +542,7 @@ impl PlatteDattorro {
         let mods = [sin_m * self.mod_hub * mt, cos_m * self.mod_hub * mt];
         let ap1_g = -0.72 * diff_eff;
         let ap2_g = 0.58 * diff_eff;
+        let sat = if tank_drive > 1e-4 { Some(AsymTanh::neu(tank_drive, 0.03)) } else { None };
 
         let mut neu_kreuz = [0.0; 2];
         for h in 0..2 {
@@ -464,39 +551,37 @@ impl PlatteDattorro {
             let a1_d = (self.ap1_basis[h] * sk + mods[h]).max(2.0);
             let s1 = self.ap1[h].schritt_moduliert(ein, a1_d, ap1_g);
             self.d1[h].schreiben(s1);
-            let d1_len = (self.d1_basis[h] * sk).round().max(4.0) as usize;
-            let s2 = self.d1[h].lesen_ganz(d1_len);
+            let s2 = self.d1[h].lesen_ganz(self.d1_len[h]);
             let mut s3 = self.damp[h].schritt(s2);
-            if tank_drive > 1e-4 {
-                s3 = asymmetrisch_tanh(s3, tank_drive, 0.03);
+            if let Some(st) = sat {
+                s3 = st.schritt(s3);
             }
             s3 = self.dc[h].schritt(s3);
-            let a2_len = (self.ap2_basis[h] * sk).round().max(4.0) as usize;
-            let s4 = self.ap2[h].schritt(s3, a2_len, ap2_g);
+            let s4 = self.ap2[h].schritt(s3, self.ap2_len[h], ap2_g);
             self.d2[h].schreiben(s4);
-            let d2_len = (self.d2_basis[h] * sk).round().max(4.0) as usize;
-            let aus = self.d2[h].lesen_ganz(d2_len);
+            let aus = self.d2[h].lesen_ganz(self.d2_len[h]);
             neu_kreuz[h] = if freeze_aktiv { aus.clamp(-1.8, 1.8) } else { aus };
         }
         self.kreuz = neu_kreuz;
 
         // 7-Tap Stereo-Ausgangsmatrix nach Dattorro (JAES 1997), proportional zu `sk`:
-        let tap = |basis: f64, frac: f64| -> usize { ((basis * sk * frac).round() as usize).max(2) };
-        let l = self.d1[1].lesen_ganz(tap(self.d1_basis[1], 0.063))
-            + self.d1[1].lesen_ganz(tap(self.d1_basis[1], 0.705))
-            - self.ap2[1].abgriff(tap(self.ap2_basis[1], 0.720))
-            + self.d2[1].lesen_ganz(tap(self.d2_basis[1], 0.631))
-            - self.d1[0].lesen_ganz(tap(self.d1_basis[0], 0.447))
-            - self.ap2[0].abgriff(tap(self.ap2_basis[0], 0.104))
-            - self.d2[0].lesen_ganz(tap(self.d2_basis[0], 0.503));
+        let tl = &self.taps_l;
+        let tr = &self.taps_r;
+        let l = self.d1[1].lesen_ganz(tl[0])
+            + self.d1[1].lesen_ganz(tl[1])
+            - self.ap2[1].abgriff(tl[2])
+            + self.d2[1].lesen_ganz(tl[3])
+            - self.d1[0].lesen_ganz(tl[4])
+            - self.ap2[0].abgriff(tl[5])
+            - self.d2[0].lesen_ganz(tl[6]);
 
-        let r = self.d1[0].lesen_ganz(tap(self.d1_basis[0], 0.079))
-            + self.d1[0].lesen_ganz(tap(self.d1_basis[0], 0.815))
-            - self.ap2[0].abgriff(tap(self.ap2_basis[0], 0.682))
-            + self.d2[0].lesen_ganz(tap(self.d2_basis[0], 0.719))
-            - self.d1[1].lesen_ganz(tap(self.d1_basis[1], 0.501))
-            - self.ap2[1].abgriff(tap(self.ap2_basis[1], 0.126))
-            - self.d2[1].lesen_ganz(tap(self.d2_basis[1], 0.038));
+        let r = self.d1[0].lesen_ganz(tr[0])
+            + self.d1[0].lesen_ganz(tr[1])
+            - self.ap2[0].abgriff(tr[2])
+            + self.d2[0].lesen_ganz(tr[3])
+            - self.d1[1].lesen_ganz(tr[4])
+            - self.ap2[1].abgriff(tr[5])
+            - self.d2[1].lesen_ganz(tr[6]);
 
         let out_l = l * 0.34;
         let out_r = r * 0.34;
@@ -534,6 +619,7 @@ struct RaumEngine {
     dc: [DcBlocker; 8],
     basis_samples: [f64; 8],
     mod_hub: [f64; 8],
+    drift_tab: [[(f64, f64); 3]; 8],
     freeze_lim: FeedbackLimiter,
     sr: f64,
 }
@@ -554,6 +640,7 @@ impl RaumEngine {
             dc: [DcBlocker::neu(sr); 8],
             basis_samples,
             mod_hub: std::array::from_fn(|i| (0.22 + 0.35 * (i as f64 / 8.0)) * 0.001 * sr * if i % 2 == 0 { 1.0 } else { -1.0 }),
+            drift_tab: MehrphasenLfo::drift_tabelle::<8>(),
             freeze_lim: FeedbackLimiter::neu(sr, 1.05),
             sr,
         }
@@ -570,9 +657,10 @@ impl RaumEngine {
         freeze: bool,
     ) {
         let sk = groesse.clamp(0.25, 2.0);
+        let satz = DaempfungsSatz::neu(decay_s, bass_mult, uebergang_hz, daempfung_hz, freeze, self.sr);
+        let sk_durch_sr = sk / self.sr;
         for i in 0..8 {
-            let tau_s = (self.basis_samples[i] * sk) / self.sr;
-            self.daempfung[i].konfigurieren(tau_s, decay_s, bass_mult, uebergang_hz, daempfung_hz, freeze, self.sr);
+            self.daempfung[i].konfigurieren_mit(self.basis_samples[i] * sk_durch_sr, &satz);
         }
     }
 
@@ -599,10 +687,18 @@ impl RaumEngine {
 
         let mut gelesen = [0.0; 8];
         let mt = mod_tiefe.clamp(0.0, 2.0);
-        for i in 0..8 {
-            let m = if mt > 1e-6 { lfo.wert(LfoWelle::Drift, i as f64 / 8.0) * self.mod_hub[i] * mt } else { 0.0 };
-            let d = (self.basis_samples[i] * sk + m).max(2.0);
-            gelesen[i] = self.leitungen[i].lesen_hermite(d);
+        if mt > 1e-6 {
+            let basis = lfo.drift_basis();
+            for i in 0..8 {
+                let m = MehrphasenLfo::drift_aus_basis(&basis, &self.drift_tab[i]) * self.mod_hub[i] * mt;
+                let d = (self.basis_samples[i] * sk + m).max(2.0);
+                gelesen[i] = self.leitungen[i].lesen_hermite(d);
+            }
+        } else {
+            for i in 0..8 {
+                let d = (self.basis_samples[i] * sk).max(2.0);
+                gelesen[i] = self.leitungen[i].lesen_hermite(d);
+            }
         }
 
         let mut late_l = 0.0;
@@ -620,10 +716,11 @@ impl RaumEngine {
 
         let mut gemischt = gelesen;
         hadamard_8(&mut gemischt);
+        let sat = if tank_drive > 1e-4 { Some(AsymTanh::neu(tank_drive, 0.03)) } else { None };
         for i in 0..8 {
             let mut y = self.daempfung[i].schritt(gemischt[i]);
-            if tank_drive > 1e-4 {
-                y = asymmetrisch_tanh(y, tank_drive, 0.03);
+            if let Some(s) = sat {
+                y = s.schritt(y);
             }
             y = self.dc[i].schritt(y);
             let vorz = if ((i >> 1) & 1) == 0 { 1.0 } else { -1.0 };
@@ -846,6 +943,13 @@ pub struct Reverb {
     // Samplezähler für blockgrößen-invariante Koeffizienten-Aktualisierung
     sample_zaehler: u64,
     koeff_schmutzig: bool,
+    /// Cache für `sqrt(1 - send)` und `sqrt(send)` (spart 2 `sqrt()` je Sample bei ruhendem Regler)
+    cache_er_send: f64,
+    cache_dir_w: f64,
+    cache_er_w: f64,
+    /// Stille-Schnellpfad: `false`, solange noch kein Signal ankam oder die Hallfahne komplett auf 0 ausgeklungen ist
+    hat_signal: bool,
+    stille_proben: usize,
 }
 
 impl Reverb {
@@ -896,6 +1000,11 @@ impl Reverb {
             ducking: DuckingFolger::neu(sr),
             sample_zaehler: 0,
             koeff_schmutzig: true,
+            cache_er_send: f64::NAN,
+            cache_dir_w: 1.0,
+            cache_er_w: 0.0,
+            hat_signal: false,
+            stille_proben: 0,
         };
         r.ziele_aktualisieren();
         r.einrasten();
@@ -1058,18 +1167,76 @@ impl Geraet for Reverb {
             return;
         }
         let sidechain = sidechain.filter(|[sl, sr_b]| sl.len() >= n && sr_b.len() >= n);
+        // Stille-Schnellpfad: wenn Tank leer/ausgeklungen, kein Freeze, alle Glätter eingerastet und Block komplett still ist
+        let glatt_ruht = !self.g_mix.laeuft()
+            && !self.g_dry.laeuft()
+            && !self.g_groesse.laeuft()
+            && !self.g_diffusion.laeuft()
+            && !self.g_mod_tiefe.laeuft()
+            && !self.g_breite.laeuft()
+            && !self.g_ducking.laeuft()
+            && !self.g_shimmer.laeuft()
+            && !self.g_ausgang.laeuft()
+            && !self.g_freeze_in.laeuft()
+            && !self.g_frueh_pegel.laeuft()
+            && !self.g_frueh_send.laeuft()
+            && !self.g_spaet_pegel.laeuft()
+            && !self.g_tank_drive.laeuft()
+            && !self.g_chorus_mix.laeuft()
+            && !self.g_chorus_hub.laeuft();
+        if !self.hat_signal && !self.einstellung.freeze && self.wechsel == ModusWechsel::Stabil && glatt_ruht {
+            let eingang_still = l[..n].iter().all(|&v| v == 0.0)
+                && r[..n].iter().all(|&v| v == 0.0)
+                && sidechain.is_none_or(|[sl, sr_b]| sl[..n].iter().all(|&v| v == 0.0) && sr_b[..n].iter().all(|&v| v == 0.0));
+            if eingang_still {
+                if self.koeff_schmutzig {
+                    self.koeffizienten_anwenden();
+                }
+                let (lfo_rate, chorus_rate) = match self.einstellung.aera {
+                    ReverbAera::Era1970s => ((self.einstellung.mod_rate_hz * 0.90).clamp(0.35, 5.0), 0.52),
+                    ReverbAera::Era1980s => ((self.einstellung.mod_rate_hz * 1.28).clamp(0.45, 5.0), 0.72),
+                    ReverbAera::Jetzt => (self.einstellung.mod_rate_hz, 0.50),
+                };
+                self.lfo.weiter_n(lfo_rate, self.sr, n);
+                self.chorus_lfo.weiter_n(chorus_rate, self.sr, n);
+                self.aera_stufe.vorruecken_stille(n);
+                if self.aktiver_modus == ReverbModus::Shimmer {
+                    self.hall_fdn.vorruecken_stille(n, self.einstellung.shimmer_intervall, self.g_shimmer.wert());
+                }
+                self.sample_zaehler = self.sample_zaehler.wrapping_add(n as u64);
+                let az = &anzeige.reverb;
+                az.ducking_db.setzen(0.0);
+                az.aktiv.store(false, Ordering::Relaxed);
+                return;
+            }
+            self.hat_signal = true;
+            self.stille_proben = 0;
+        }
+
         let mut wet_max_l = 0.0f32;
         let mut wet_max_r = 0.0f32;
         let mut duck_max = 0.0f64;
+        let mut block_in_max = 0.0f64;
+        let mut block_wet_max = 0.0f64;
+
+        let pd_ziel_ms = if self.einstellung.predelay_sync {
+            self.einstellung.predelay_note.ms_bei_bpm(self.bpm)
+        } else {
+            self.einstellung.predelay_ms
+        };
+        let pd_direkt = pd_ziel_ms < 0.05 && self.predelay[0].aktuelle_verzoegerung() <= 2.001 && self.predelay[1].aktuelle_verzoegerung() <= 2.001;
 
         for i in 0..n {
-            if self.koeff_schmutzig || (self.sample_zaehler & (KOEFF_TAKT - 1)) == 0 {
+            if self.koeff_schmutzig
+                || ((self.sample_zaehler & (KOEFF_TAKT - 1)) == 0 && (self.g_groesse.laeuft() || self.g_diffusion.laeuft()))
+            {
                 self.koeffizienten_anwenden();
             }
             self.sample_zaehler = self.sample_zaehler.wrapping_add(1);
 
             let in_l = bereinigen(l[i] as f64);
             let in_r = bereinigen(r[i] as f64);
+            block_in_max = block_in_max.max(in_l.abs()).max(in_r.abs());
             let (det_l, det_r) = match sidechain {
                 Some([sl, sr_b]) => (bereinigen(sl[i] as f64), bereinigen(sr_b[i] as f64)),
                 None => (in_l, in_r),
@@ -1104,15 +1271,12 @@ impl Geraet for Reverb {
             self.lfo.weiter(lfo_rate, self.sr);
             self.chorus_lfo.weiter(chorus_rate, self.sr);
 
-            // 1. Pre-Delay (nur wenn > 0,1 ms aktiv; bei 0 ms direkter Durchlass ohne Zusatzlatenz)
-            let pd_ziel_ms = if self.einstellung.predelay_sync {
-                self.einstellung.predelay_note.ms_bei_bpm(self.bpm)
-            } else {
-                self.einstellung.predelay_ms
-            };
+            // 1. Pre-Delay (nur wenn > 0,05 ms aktiv; bei 0 ms direkter Durchlass ohne Hermite-Lesekosten)
             self.predelay[0].schreiben(in_l);
             self.predelay[1].schreiben(in_r);
-            let (pd_l, pd_r) = if pd_ziel_ms < 0.05 {
+            let (pd_l, pd_r) = if pd_direkt {
+                (in_l, in_r)
+            } else if pd_ziel_ms < 0.05 {
                 let _ = self.predelay[0].lesen_und_weiter(0.0);
                 let _ = self.predelay[1].lesen_und_weiter(0.0);
                 (in_l, in_r)
@@ -1123,12 +1287,20 @@ impl Geraet for Reverb {
             // 2. Universelle 12-Tap Early Reflections + Dragonfly `Early Send` in den Late-Hall-Tank
             let pd_in_l = pd_l * freeze_in;
             let pd_in_r = pd_r * freeze_in;
-            let (er_l, er_r) = self.frueh_er.schritt(pd_in_l, pd_in_r, groesse);
+            let (er_l, er_r) = if frueh_pegel <= 1e-6 && frueh_send <= 1e-6 {
+                self.frueh_er.nur_schreiben(pd_in_l, pd_in_r);
+                (0.0, 0.0)
+            } else {
+                self.frueh_er.schritt(pd_in_l, pd_in_r, groesse)
+            };
             let send = frueh_send.clamp(0.0, 1.0);
-            let dir_w = (1.0 - send).sqrt();
-            let er_w = send.sqrt();
-            let tank_in_l = pd_in_l * dir_w + er_l * er_w;
-            let tank_in_r = pd_in_r * dir_w + er_r * er_w;
+            if send != self.cache_er_send {
+                self.cache_er_send = send;
+                self.cache_dir_w = (1.0 - send).sqrt();
+                self.cache_er_w = send.sqrt();
+            }
+            let tank_in_l = pd_in_l * self.cache_dir_w + er_l * self.cache_er_w;
+            let tank_in_r = pd_in_r * self.cache_dir_w + er_r * self.cache_er_w;
 
             // 3. Knackfreier Moduswechsel (falls Modus live geändert wurde)
             match self.wechsel {
@@ -1247,6 +1419,7 @@ impl Geraet for Reverb {
             wl *= duck_g;
             wr *= duck_g;
 
+            block_wet_max = block_wet_max.max(wl.abs()).max(wr.abs());
             wet_max_l = wet_max_l.max((wl * wet_g).abs() as f32);
             wet_max_r = wet_max_r.max((wr * wet_g).abs() as f32);
 
@@ -1256,11 +1429,24 @@ impl Geraet for Reverb {
             r[i] = yr as f32;
         }
 
+        if block_in_max == 0.0 && block_wet_max < 1e-12 && !self.einstellung.freeze && self.wechsel == ModusWechsel::Stabil {
+            self.stille_proben = self.stille_proben.saturating_add(n);
+            if self.stille_proben >= (self.sr as usize) {
+                self.aktiven_tank_leeren(self.aktiver_modus);
+                self.frueh_er.zuruecksetzen();
+                self.predelay[0].zuruecksetzen();
+                self.predelay[1].zuruecksetzen();
+                self.hat_signal = false;
+            }
+        } else {
+            self.stille_proben = 0;
+        }
+
         let az = &anzeige.reverb;
         az.wet_spitze[0].anheben(wet_max_l);
         az.wet_spitze[1].anheben(wet_max_r);
         az.ducking_db.setzen(duck_max as f32);
-        az.aktiv.store(wet_max_l > 1e-4 || wet_max_r > 1e-4 || self.einstellung.freeze, Ordering::Relaxed);
+        az.aktiv.store(wet_max_l > 1e-4 || wet_max_r > 1e-4, Ordering::Relaxed);
     }
 
     fn zuruecksetzen(&mut self) {
@@ -1286,5 +1472,7 @@ impl Geraet for Reverb {
         self.aktiver_modus = self.einstellung.modus;
         self.sample_zaehler = 0;
         self.koeff_schmutzig = true;
+        self.hat_signal = false;
+        self.stille_proben = 0;
     }
 }

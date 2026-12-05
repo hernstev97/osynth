@@ -339,6 +339,8 @@ pub struct Bandregler {
     satz: Satz,
     /// zuletzt entworfen für (Frequenz, Gain von H0, Gain von H1, Q)
     entworfen: (f64, f64, f64, f64),
+    /// zuletzt eingestellte Regelungsparameter (spart Detektor- & Zeiten-Neuberechnung alle 16 Samples)
+    regelung_cache: (EqTyp, u8, f64, f64, f64, f64, f64, DynAusloeser, f64, f64),
     detektor: Detektor,
     zeit: Zeitglied,
     auto: AutoBezug,
@@ -399,6 +401,7 @@ impl Bandregler {
             h1: Kaskade::neu(),
             satz: Satz::DURCHLASS,
             entworfen: (0.0, 0.0, 0.0, 0.0),
+            regelung_cache: (EqTyp::Glocke, 255, f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN, DynAusloeser::Band, f64::NAN, f64::NAN),
             detektor: Detektor::neu(abtastrate),
             zeit: Zeitglied::default(),
             auto: AutoBezug::default(),
@@ -535,11 +538,11 @@ impl Bandregler {
         let g1 = ((gain + self.dynamik_db.wert()) * skalierung).clamp(-90.0, 90.0);
         self.g0 = g0;
         self.skalierung = skalierung;
-        self.a0 = 10f64.powf(g0 / 20.0);
-        self.a1 = 10f64.powf(g1 / 20.0);
         if (f, g0, g1, q) == self.entworfen && !sofort {
             return;
         }
+        self.a0 = crate::bausteine::glaettung::db_zu_faktor(g0);
+        self.a1 = crate::bausteine::glaettung::db_zu_faktor(g1);
         self.entworfen = (f, g0, g1, q);
         let art = super::band::art(a.typ);
         for (kaskade, gain) in [(&mut self.h0, g0), (&mut self.h1, g1)] {
@@ -553,14 +556,20 @@ impl Bandregler {
         }
     }
 
-    /// Detektor und Zeiten an die Einstellungen anpassen.
-    fn regelung_einstellen(&mut self, a: Aufbau) {
+    /// Detektor und Zeiten an die Einstellungen anpassen (überspringt, wenn unverändert).
+    fn regelung_einstellen(&mut self, a: Aufbau, sofort: bool) {
         // Güte in der Zählung des Vorbilds; sie hängt beim Shelf vom Rechenstand des Bands ab
         let (f, q) = (self.frequenz.wert(), guete_vorbild(a.typ, self.stand, self.q.wert()));
+        let dyn_db = self.dynamik_db.wert();
+        let schluessel = (a.typ, self.stand, f, q, self.attack, self.release, dyn_db, self.ausloeser, self.tief, self.hoch);
+        if !sofort && schluessel == self.regelung_cache {
+            return;
+        }
+        self.regelung_cache = schluessel;
         self.detektor.einstellen(Detektor::art_fuer(a.typ, self.ausloeser), f, q, self.tief, self.hoch, self.abtastrate);
         let rate = self.abtastrate / UNTERTAKT as f64;
         self.koeff = ZeitKoeffizienten::neu(&Zeiten::neu(a.typ, f, q, self.attack, self.release), rate);
-        self.knie_db = knie_breite(a.typ, f, q, self.dynamik_db.wert());
+        self.knie_db = knie_breite(a.typ, f, q, dyn_db);
     }
 
     /// Mit dem Ziel-Aufbau neu aufsetzen: Filter leer, Blende von 0. `behalten`: Die Regelung
@@ -574,7 +583,7 @@ impl Bandregler {
         self.q.einrasten();
         self.dynamik_db.einrasten();
         self.entwerfen(e, a, skalierung, true);
-        self.regelung_einstellen(a);
+        self.regelung_einstellen(a, true);
         self.unter_rest = 0;
         if behalten {
             return;
@@ -646,7 +655,7 @@ impl Bandregler {
         self.gain.weiter();
         self.dynamik_db.weiter();
         self.entwerfen(e, a, skalierung, false);
-        self.regelung_einstellen(a);
+        self.regelung_einstellen(a, false);
         self.detektor.ohne_winzig();
     }
 
@@ -667,7 +676,7 @@ impl Bandregler {
         let dynamik = self.dynamik_db.wert();
         let spitze2 = if self.spitze2.is_finite() { self.spitze2 } else { 0.0 };
         self.spitze2 = 0.0;
-        self.pegel_db = 10.0 * spitze2.max(1e-30).log10();
+        self.pegel_db = if spitze2 > 1e-30 { 10.0 * spitze2.log10() } else { -300.0 };
         if self.pegel_db > self.pegel_max_db {
             self.pegel_max_db = self.pegel_db;
         }

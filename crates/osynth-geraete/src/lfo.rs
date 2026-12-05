@@ -166,10 +166,7 @@ impl SvfKanal {
     }
 
     #[inline]
-    fn schritt(&mut self, x: f64, g: f64, k: f64, typ: LfoFilterTyp) -> f64 {
-        let a1 = 1.0 / (1.0 + g * (g + k));
-        let a2 = g * a1;
-        let a3 = g * a2;
+    fn schritt_k(&mut self, x: f64, a1: f64, a2: f64, a3: f64, k: f64, typ: LfoFilterTyp) -> f64 {
         let v3 = x - self.ic2;
         let v1 = a1 * self.ic1 + a2 * v3;
         let v2 = self.ic2 + a2 * self.ic1 + a3 * v3;
@@ -488,6 +485,11 @@ impl Geraet for LfoTool {
         let max_f = (0.45 * self.abtastrate).max(40.0);
         let pi_ueber_sr = PI / self.abtastrate;
         let mut letzte_phase = 0.0f64;
+        let mut svf_last_f = -1.0f64;
+        let mut svf_last_k = -1.0f64;
+        let mut svf_a1 = 0.0f64;
+        let mut svf_a2 = 0.0f64;
+        let mut svf_a3 = 0.0f64;
 
         for i in 0..n {
             let (phase, roh) = self.aktuelle_phase_und_wert();
@@ -519,11 +521,22 @@ impl Geraet for LfoTool {
             // 1. Filter (64-Bit TPT-SVF, knackfrei überblendet bei Ein/Aus)
             if filter_an > 1e-6 {
                 let oktaven = filter_mod * tiefe * (env * 2.0 - 1.0) * FILTER_MOD_OKTAVEN;
-                let f = (cutoff_basis * 2.0f64.powf(oktaven)).clamp(20.0, max_f);
-                let g = (pi_ueber_sr * f).tan();
+                let f = if oktaven == 0.0 {
+                    cutoff_basis.clamp(20.0, max_f)
+                } else {
+                    (cutoff_basis * (oktaven * std::f64::consts::LN_2).exp()).clamp(20.0, max_f)
+                };
                 let k = (2.0 - 2.0 * reso).max(0.08);
-                let fl = self.svf[0].schritt(y_l, g, k, self.filter_typ);
-                let fr = self.svf[1].schritt(y_r, g, k, self.filter_typ);
+                if (f - svf_last_f).abs() > 1e-6 || (k - svf_last_k).abs() > 1e-9 {
+                    let g = (pi_ueber_sr * f).tan();
+                    svf_a1 = 1.0 / (1.0 + g * (g + k));
+                    svf_a2 = g * svf_a1;
+                    svf_a3 = g * svf_a2;
+                    svf_last_f = f;
+                    svf_last_k = k;
+                }
+                let fl = self.svf[0].schritt_k(y_l, svf_a1, svf_a2, svf_a3, k, self.filter_typ);
+                let fr = self.svf[1].schritt_k(y_r, svf_a1, svf_a2, svf_a3, k, self.filter_typ);
                 y_l += (fl - y_l) * filter_an;
                 y_r += (fr - y_r) * filter_an;
             } else {
@@ -542,15 +555,15 @@ impl Geraet for LfoTool {
             // 3. Stereo-Pan (konstante Leistung / Balance, Kurve 0 = links, 0,5 = Mitte, 1 = rechts)
             if pan_an > 1e-6 {
                 let pan = ((env * 2.0 - 1.0) * pan_tiefe * tiefe * pan_an).clamp(-1.0, 1.0);
-                // Konstante Leistung mit Mittelpegel 1,0 (bei pan = 0 unverändert)
-                let winkel = (pan + 1.0) * 0.5 * FRAC_PI_2;
-                let gl = winkel.cos() * std::f64::consts::SQRT_2;
-                let gr = winkel.sin() * std::f64::consts::SQRT_2;
-                // Bei Stereo-Balance nicht lauter als +3 dB auf der offenen Seite; sanfte Balance
-                let bl = gl.min(1.0);
-                let br = gr.min(1.0);
-                y_l *= bl;
-                y_r *= br;
+                if pan != 0.0 {
+                    // Konstante Leistung mit Mittelpegel 1,0 (bei pan = 0 unverändert)
+                    let winkel = (pan + 1.0) * (0.5 * FRAC_PI_2);
+                    let (sin_w, cos_w) = winkel.sin_cos();
+                    let bl = (cos_w * std::f64::consts::SQRT_2).min(1.0);
+                    let br = (sin_w * std::f64::consts::SQRT_2).min(1.0);
+                    y_l *= bl;
+                    y_r *= br;
+                }
             }
 
             // 4. Dry/Wet-Mix + Selbstheilung

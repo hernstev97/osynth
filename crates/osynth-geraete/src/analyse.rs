@@ -650,6 +650,10 @@ struct SpurPuffer {
     db: Vec<f32>,
     /// Peak-Hold-Pegel je Bin in dB (ohne Neigung)
     peak_db: Vec<f32>,
+    /// lineare Leistung passend zu `db` (spart 80.000 `powf`-Aufrufe je Frame in `praefixe_bauen`)
+    lin: Vec<f64>,
+    /// lineare Leistung passend zu `peak_db`
+    peak_lin: Vec<f64>,
     /// Präfixsumme linearer Leistung für O(1)-Oktavglättung (`len = bins + 1`)
     prefix: Vec<f64>,
     /// Präfixsumme linearer Leistung für geglätteten Peak-Hold (`len = bins + 1`)
@@ -661,6 +665,8 @@ impl SpurPuffer {
         SpurPuffer {
             db: vec![SPEKTRUM_BODEN_DB; bins],
             peak_db: vec![SPEKTRUM_BODEN_DB; bins],
+            lin: vec![0.0; bins],
+            peak_lin: vec![0.0; bins],
             prefix: vec![0.0; bins + 1],
             prefix_peak: vec![0.0; bins + 1],
         }
@@ -668,6 +674,7 @@ impl SpurPuffer {
 
     fn peak_leeren(&mut self) {
         self.peak_db.fill(SPEKTRUM_BODEN_DB);
+        self.peak_lin.fill(0.0);
         self.prefix_peak.fill(0.0);
     }
 
@@ -676,9 +683,7 @@ impl SpurPuffer {
         let mut sp = 0.0f64;
         self.prefix[0] = 0.0;
         self.prefix_peak[0] = 0.0;
-        for (i, (&d, &dp)) in self.db.iter().zip(&self.peak_db).enumerate() {
-            let p = if d > SPEKTRUM_BODEN_DB + 0.05 { 10f64.powf(d as f64 * 0.1) } else { 0.0 };
-            let pp = if dp > SPEKTRUM_BODEN_DB + 0.05 { 10f64.powf(dp as f64 * 0.1) } else { 0.0 };
+        for (i, (&p, &pp)) in self.lin.iter().zip(&self.peak_lin).enumerate() {
             s += p;
             sp += pp;
             self.prefix[i + 1] = s;
@@ -803,12 +808,15 @@ impl SpektrumRechner {
             if abfall <= 0.0 {
                 return false;
             }
+            let abfall_mul = (-(abfall as f64) * (std::f64::consts::LN_10 / 10.0)).exp();
             let mut bewegt = false;
             for spur in [&mut self.mid, &mut self.side, &mut self.links, &mut self.rechts, &mut self.stereo] {
                 let mut aend = false;
-                for d in &mut spur.db {
+                for (d, l) in spur.db.iter_mut().zip(&mut spur.lin) {
                     if *d > SPEKTRUM_BODEN_DB {
-                        *d = (*d - abfall).max(SPEKTRUM_BODEN_DB);
+                        let nd = (*d - abfall).max(SPEKTRUM_BODEN_DB);
+                        *d = nd;
+                        *l = if nd > SPEKTRUM_BODEN_DB + 0.05 { *l * abfall_mul } else { 0.0 };
                         aend = true;
                     }
                 }
@@ -848,50 +856,56 @@ impl SpektrumRechner {
         self.fft.process(&mut self.arbeit);
 
         let bins = n / 2 + 1;
-        let norm = self.norm;
-        let zu_db = |mag: f32| -> f32 {
-            let v = mag * norm;
-            if v > 1.0e-6 {
-                (20.0 * v.log10()).max(SPEKTRUM_BODEN_DB)
-            } else {
-                SPEKTRUM_BODEN_DB
-            }
-        };
+        let norm2 = (self.norm as f64) * (self.norm as f64);
+        let abfall_mul = if abfall <= 0.0 { 1.0 } else { (-(abfall as f64) * (std::f64::consts::LN_10 / 10.0)).exp() };
+        let boden_lin = 1.0e-12f64;
 
         for k in 0..bins {
             let zk = self.arbeit[k];
             let zm = self.arbeit[if k == 0 { 0 } else { n - k }].conj();
             // Exakte Zerlegung zweier reeller Signale aus einer komplexen FFT:
             // L[k] = 0.5 * (Z[k] + Z[N-k]*), R[k] = -0.5i * (Z[k] - Z[N-k]*)
-            let cl = Complex32::new(0.5 * (zk.re + zm.re), 0.5 * (zk.im + zm.im));
-            let diff = zk - zm;
-            let cr = Complex32::new(0.5 * diff.im, -0.5 * diff.re);
-            let cm = (cl + cr) * 0.5;
-            let cs = (cl - cr) * 0.5;
+            let cl_re = 0.5 * (zk.re + zm.re);
+            let cl_im = 0.5 * (zk.im + zm.im);
+            let cr_re = 0.5 * (zk.im - zm.im);
+            let cr_im = -0.5 * (zk.re - zm.re);
+            let cm_re = 0.5 * (cl_re + cr_re);
+            let cm_im = 0.5 * (cl_im + cr_im);
+            let cs_re = 0.5 * (cl_re - cr_re);
+            let cs_im = 0.5 * (cl_im - cr_im);
 
-            let mag_l = cl.norm();
-            let mag_r = cr.norm();
-            let mag_m = cm.norm();
-            let mag_s = cs.norm();
-            let mag_st = (0.5 * (mag_l * mag_l + mag_r * mag_r)).sqrt();
+            let p_l = ((cl_re * cl_re + cl_im * cl_im) as f64) * norm2;
+            let p_r = ((cr_re * cr_re + cr_im * cr_im) as f64) * norm2;
+            let p_m = ((cm_re * cm_re + cm_im * cm_im) as f64) * norm2;
+            let p_s = ((cs_re * cs_re + cs_im * cs_im) as f64) * norm2;
+            let p_st = 0.5 * (p_l + p_r);
 
             let werte = [
-                (zu_db(mag_m), &mut self.mid),
-                (zu_db(mag_s), &mut self.side),
-                (zu_db(mag_l), &mut self.links),
-                (zu_db(mag_r), &mut self.rechts),
-                (zu_db(mag_st), &mut self.stereo),
+                (p_m, &mut self.mid),
+                (p_s, &mut self.side),
+                (p_l, &mut self.links),
+                (p_r, &mut self.rechts),
+                (p_st, &mut self.stereo),
             ];
-            for (jetzt, spur) in werte {
-                let alt = spur.db[k];
-                let neu = if abfall <= 0.0 {
-                    jetzt.max(alt)
+            for (p_jetzt, spur) in werte {
+                let (jetzt_db, jetzt_lin) = if p_jetzt > boden_lin {
+                    ((10.0 * p_jetzt.log10()) as f32, p_jetzt)
                 } else {
-                    jetzt.max(alt - abfall)
+                    (SPEKTRUM_BODEN_DB, 0.0)
                 };
-                spur.db[k] = neu;
-                if jetzt > spur.peak_db[k] {
-                    spur.peak_db[k] = jetzt;
+                let alt_db = spur.db[k];
+                let abgefallen_db = if abfall <= 0.0 { alt_db } else { alt_db - abfall };
+                if jetzt_db >= abgefallen_db {
+                    spur.db[k] = jetzt_db;
+                    spur.lin[k] = if jetzt_db > SPEKTRUM_BODEN_DB + 0.05 { jetzt_lin } else { 0.0 };
+                } else {
+                    let nd = abgefallen_db.max(SPEKTRUM_BODEN_DB);
+                    spur.db[k] = nd;
+                    spur.lin[k] = if nd > SPEKTRUM_BODEN_DB + 0.05 { spur.lin[k] * abfall_mul } else { 0.0 };
+                }
+                if jetzt_db > spur.peak_db[k] {
+                    spur.peak_db[k] = jetzt_db;
+                    spur.peak_lin[k] = if jetzt_db > SPEKTRUM_BODEN_DB + 0.05 { jetzt_lin } else { 0.0 };
                 }
             }
         }

@@ -161,15 +161,20 @@ impl Phaser {
                     u = (u + 0.22 * u * u - 0.11).clamp(-1.0, 1.0);
                 }
                 self.akt_lfo[ch] = u;
-                // Modulationshub bis ±2,2 Oktaven um die Mittenfrequenz
-                let f_mitte = (freq_hz * 2.0f64.powf(u * tiefe * 2.2)).clamp(35.0, self.sr * 0.40);
+                // Modulationshub bis ±2,2 Oktaven um die Mittenfrequenz (`exp` statt `powf`)
+                let f_mitte = (freq_hz * (u * tiefe * 2.2 * std::f64::consts::LN_2).exp()).clamp(35.0, self.sr * 0.40);
                 self.akt_mitte_hz[ch] = f_mitte;
 
                 let spanne_okt = spreizung * 2.4;
-                for k in 0..anzahl {
-                    let rel = if anzahl > 1 { k as f64 / (anzahl - 1) as f64 - 0.5 } else { 0.0 };
-                    let fk = (f_mitte * 2.0f64.powf(rel * spanne_okt)).clamp(30.0, self.sr * 0.42);
-                    self.stufen[ch][k].setzen_freq(fk, self.sr);
+                if anzahl > 1 {
+                    let mut fk = f_mitte * (-0.5 * spanne_okt * std::f64::consts::LN_2).exp();
+                    let schritt = (spanne_okt * std::f64::consts::LN_2 / (anzahl - 1) as f64).exp();
+                    for k in 0..anzahl {
+                        self.stufen[ch][k].setzen_freq(fk.clamp(30.0, self.sr * 0.42), self.sr);
+                        fk *= schritt;
+                    }
+                } else {
+                    self.stufen[ch][0].setzen_freq(f_mitte.clamp(30.0, self.sr * 0.42), self.sr);
                 }
             }
         }

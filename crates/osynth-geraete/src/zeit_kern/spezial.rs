@@ -55,7 +55,12 @@ impl HilbertFreqShifter {
         let yr = bereinigen(ir * cos_r - qr * sin_r);
 
         let inc = f / self.abtastrate;
-        self.phase = (self.phase + inc).rem_euclid(1.0);
+        self.phase += inc;
+        if self.phase >= 1.0 {
+            self.phase -= self.phase.floor();
+        } else if self.phase < 0.0 {
+            self.phase -= self.phase.floor();
+        }
         (yl, yr)
     }
 
@@ -81,9 +86,14 @@ impl HilbertFreqShifter {
 pub struct DualWindowPitchShifter {
     puffer: [Verzoegerung; 2],
     fenster: f64,
+    inv_fenster: f64,
     phase: f64,
     /// Zweite optionale Stimme für Akkord-Shimmer (+12 & +7 ST gleichzeitig ohne Zusatz-Allokation!)
     phase_b: f64,
+    cache_st_a: f64,
+    cache_dp_a: f64,
+    cache_st_b: f64,
+    cache_dp_b: f64,
 }
 
 impl DualWindowPitchShifter {
@@ -95,8 +105,13 @@ impl DualWindowPitchShifter {
         DualWindowPitchShifter {
             puffer: [Verzoegerung::neu(max_s), Verzoegerung::neu(max_s)],
             fenster,
+            inv_fenster: 1.0 / fenster,
             phase: 0.0,
             phase_b: 0.25,
+            cache_st_a: f64::NAN,
+            cache_dp_a: 0.0,
+            cache_st_b: f64::NAN,
+            cache_dp_b: 0.0,
         }
     }
 
@@ -106,13 +121,30 @@ impl DualWindowPitchShifter {
     }
 
     #[inline]
+    fn wrap_phase(mut p: f64) -> f64 {
+        if p >= 1.0 {
+            p -= 1.0;
+            if p >= 1.0 {
+                p -= p.floor();
+            }
+        } else if p < 0.0 {
+            p += 1.0;
+            if p < 0.0 {
+                p -= p.floor();
+            }
+        }
+        p
+    }
+
+    #[inline]
     fn lesen_stimme(buf: &Verzoegerung, fenster: f64, phase: f64) -> f64 {
         let p0 = phase;
         let p1 = if p0 >= 0.5 { p0 - 0.5 } else { p0 + 0.5 };
         let d0 = 3.0 + p0 * fenster;
         let d1 = 3.0 + p1 * fenster;
+        // Exakte Hann-Identität: hann(p + 0.5) ≡ 1 - hann(p) (halbiert `cos()`-Aufrufe)
         let w0 = Self::hann(p0);
-        let w1 = Self::hann(p1);
+        let w1 = 1.0 - w0;
         buf.lesen_hermite(d0) * w0 + buf.lesen_hermite(d1) * w1
     }
 
@@ -122,12 +154,14 @@ impl DualWindowPitchShifter {
         self.puffer[0].schreiben(l);
         self.puffer[1].schreiben(r);
         let st = if halbtoene.is_finite() { halbtoene.clamp(-24.0, 24.0) } else { 0.0 };
-        let verhaeltnis = 2.0f64.powf(st / 12.0);
+        if st != self.cache_st_a {
+            self.cache_st_a = st;
+            self.cache_dp_a = (1.0 - (st * (std::f64::consts::LN_2 / 12.0)).exp()) * self.inv_fenster;
+        }
         // Verzögerungs-Änderung je Sample: `1 - ratio` (für +12 ST = -1 Sample/Sample -> Phase läuft rückwärts)
-        let delta_p = (1.0 - verhaeltnis) / self.fenster;
-        self.phase = (self.phase + delta_p).rem_euclid(1.0);
+        self.phase = Self::wrap_phase(self.phase + self.cache_dp_a);
         // Leichter Phasenversatz auf dem rechten Kanal für noch breiteren, natürlicheren Shimmer
-        let ph_r = (self.phase + 0.17).rem_euclid(1.0);
+        let ph_r = Self::wrap_phase(self.phase + 0.17);
         let yl = Self::lesen_stimme(&self.puffer[0], self.fenster, self.phase);
         let yr = Self::lesen_stimme(&self.puffer[1], self.fenster, ph_r);
         (bereinigen(yl), bereinigen(yr))
@@ -138,12 +172,20 @@ impl DualWindowPitchShifter {
     pub fn schritt_zweiklang(&mut self, l: f64, r: f64, st_a: f64, st_b: f64, misch_b: f64) -> (f64, f64) {
         self.puffer[0].schreiben(l);
         self.puffer[1].schreiben(r);
-        let ra = 2.0f64.powf(st_a.clamp(-24.0, 24.0) / 12.0);
-        let rb = 2.0f64.powf(st_b.clamp(-24.0, 24.0) / 12.0);
-        self.phase = (self.phase + (1.0 - ra) / self.fenster).rem_euclid(1.0);
-        self.phase_b = (self.phase_b + (1.0 - rb) / self.fenster).rem_euclid(1.0);
-        let ph_ar = (self.phase + 0.17).rem_euclid(1.0);
-        let ph_br = (self.phase_b + 0.31).rem_euclid(1.0);
+        let sa = st_a.clamp(-24.0, 24.0);
+        let sb = st_b.clamp(-24.0, 24.0);
+        if sa != self.cache_st_a {
+            self.cache_st_a = sa;
+            self.cache_dp_a = (1.0 - (sa * (std::f64::consts::LN_2 / 12.0)).exp()) * self.inv_fenster;
+        }
+        if sb != self.cache_st_b {
+            self.cache_st_b = sb;
+            self.cache_dp_b = (1.0 - (sb * (std::f64::consts::LN_2 / 12.0)).exp()) * self.inv_fenster;
+        }
+        self.phase = Self::wrap_phase(self.phase + self.cache_dp_a);
+        self.phase_b = Self::wrap_phase(self.phase_b + self.cache_dp_b);
+        let ph_ar = Self::wrap_phase(self.phase + 0.17);
+        let ph_br = Self::wrap_phase(self.phase_b + 0.31);
         let mb = misch_b.clamp(0.0, 1.0);
         let ma = 1.0 - mb;
         let yl = ma * Self::lesen_stimme(&self.puffer[0], self.fenster, self.phase)
@@ -151,6 +193,28 @@ impl DualWindowPitchShifter {
         let yr = ma * Self::lesen_stimme(&self.puffer[1], self.fenster, ph_ar)
             + mb * Self::lesen_stimme(&self.puffer[1], self.fenster, ph_br);
         (bereinigen(yl), bereinigen(yr))
+    }
+
+    /// O(1)-Phasenfortschritt über `n` stille Samples bei leerem Ringpuffer (blockgrößen-invariant).
+    #[inline]
+    pub fn vorruecken_stille(&mut self, n: usize, st_a: f64, st_b: Option<f64>) {
+        if n == 0 {
+            return;
+        }
+        let sa = if st_a.is_finite() { st_a.clamp(-24.0, 24.0) } else { 0.0 };
+        if sa != self.cache_st_a {
+            self.cache_st_a = sa;
+            self.cache_dp_a = (1.0 - (sa * (std::f64::consts::LN_2 / 12.0)).exp()) * self.inv_fenster;
+        }
+        self.phase = (self.phase + self.cache_dp_a * n as f64).rem_euclid(1.0);
+        if let Some(sb_raw) = st_b {
+            let sb = if sb_raw.is_finite() { sb_raw.clamp(-24.0, 24.0) } else { 0.0 };
+            if sb != self.cache_st_b {
+                self.cache_st_b = sb;
+                self.cache_dp_b = (1.0 - (sb * (std::f64::consts::LN_2 / 12.0)).exp()) * self.inv_fenster;
+            }
+            self.phase_b = (self.phase_b + self.cache_dp_b * n as f64).rem_euclid(1.0);
+        }
     }
 
     pub fn zuruecksetzen(&mut self) {

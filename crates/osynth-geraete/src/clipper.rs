@@ -335,6 +335,7 @@ impl Geraet for Clipper {
             let ein = [if l[i].is_finite() { l[i] as f64 } else { 0.0 }, if r[i].is_finite() { r[i] as f64 } else { 0.0 }];
             let g_ein = self.eingang.weiter();
             let decke = self.decke.weiter();
+            let inv_decke = 1.0 / decke;
             let g_aus = self.ausgang.weiter();
             let clip = KnieClip { knie: self.weichheit.weiter() };
             let mut aus = [0.0f64; 2];
@@ -349,14 +350,14 @@ impl Geraet for Clipper {
                 alt
             };
             self.ein_max = self.ein_max.max(betrag);
-            let norm = betrag / decke;
+            let norm = betrag * inv_decke;
             if norm > self.norm_max {
                 self.norm_max = norm;
                 self.norm_weich = clip.knie;
             }
             for k in 0..2 {
                 let x = ein[k] * g_ein;
-                let (y, tp) = self.kanal(k, x / decke, &clip);
+                let (y, tp) = self.kanal(k, x * inv_decke, &clip);
                 let (mut y, mut tp) = (y * decke, tp * decke * g_aus);
                 if !y.is_finite() || !tp.is_finite() {
                     self.filter_leeren();

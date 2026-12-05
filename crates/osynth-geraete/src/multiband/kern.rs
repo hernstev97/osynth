@@ -331,19 +331,21 @@ struct Vorlauf {
     gesamt: usize,
     /// Länge der Mittelung in Samples
     fenster: usize,
+    inv_fenster: f64,
     /// um so viele Samples ist die Mittelung vor dem Signal fertig
     vorhalt: usize,
 }
 
 impl Vorlauf {
     fn neu(gesamt: usize) -> Vorlauf {
-        Vorlauf { ring: vec![0.0; gesamt + 2].into_boxed_slice(), pos: 0, summe: 0.0, gesamt, fenster: 0, vorhalt: 0 }
+        Vorlauf { ring: vec![0.0; gesamt + 2].into_boxed_slice(), pos: 0, summe: 0.0, gesamt, fenster: 0, inv_fenster: 1.0, vorhalt: 0 }
     }
 
     #[inline]
     fn alt(&self, zurueck: usize) -> f64 {
         let l = self.ring.len();
-        self.ring[(self.pos + l - zurueck) % l]
+        let idx = self.pos + l - zurueck;
+        self.ring[if idx >= l { idx - l } else { idx }]
     }
 
     /// Summe über das Fenster genau neu bilden (nach einem Wechsel des Fensters und einmal je
@@ -365,6 +367,7 @@ impl Vorlauf {
         let vorhalt = (la - fenster).max(vorhalt_min.min(self.gesamt - fenster));
         if fenster != self.fenster || vorhalt != self.vorhalt {
             self.fenster = fenster;
+            self.inv_fenster = 1.0 / (fenster + 1) as f64;
             self.vorhalt = vorhalt;
             self.nachsummieren();
         }
@@ -372,6 +375,9 @@ impl Vorlauf {
 
     #[inline]
     fn schritt(&mut self, x: f64) -> f64 {
+        if self.gesamt == 0 {
+            return x;
+        }
         let l = self.ring.len();
         self.pos += 1;
         if self.pos == l {
@@ -384,7 +390,18 @@ impl Vorlauf {
             let ende = self.gesamt - self.vorhalt;
             self.summe += self.alt(ende - self.fenster) - self.alt(ende + 1);
         }
-        (self.summe / (self.fenster + 1) as f64).max(self.alt(self.gesamt))
+        (self.summe * self.inv_fenster).max(self.alt(self.gesamt))
+    }
+
+    /// Zustand allokationsfrei aus dem gekoppelten Kanal übernehmen.
+    fn sync_von(&mut self, quelle: &Vorlauf) {
+        self.ring.copy_from_slice(&quelle.ring);
+        self.pos = quelle.pos;
+        self.summe = quelle.summe;
+        self.gesamt = quelle.gesamt;
+        self.fenster = quelle.fenster;
+        self.inv_fenster = quelle.inv_fenster;
+        self.vorhalt = quelle.vorhalt;
     }
 
     /// Zustand löschen: der Ring steht überall auf `wert`.
@@ -507,6 +524,11 @@ struct Band {
     dyn_min: f64,
     dyn_max: f64,
     pegel_max: f64,
+    /// Cache für Detektor-Filter-Entwurf und Zeitkonstanten (spart ~110 Transzendenten je Takt bei Ruhe)
+    det_cache: (f64, f64, Bauart, bool),
+    zeit_cache: (f64, f64, f64, bool, usize),
+    /// Beide Kanäle laufen synchron in Ballistik & Vorlauf (100 % Stereo-Kopplung, kein M/S)
+    stereo_sync: bool,
 }
 
 /// Stand eines Bands für die Anzeige.
@@ -574,6 +596,9 @@ impl Band {
             dyn_min: 0.0,
             dyn_max: 0.0,
             pegel_max: -200.0,
+            det_cache: (f64::NAN, f64::NAN, offen, false),
+            zeit_cache: (f64::NAN, f64::NAN, f64::NAN, false, usize::MAX),
+            stereo_sync: true,
         }
     }
 
@@ -595,6 +620,7 @@ impl Band {
         self.ballistik = [Ballistik { y1: ruhe, y2: ruhe, y3: ruhe }; 2];
         self.vorlauf[0].fuellen(ruhe);
         self.vorlauf[1].fuellen(ruhe);
+        self.stereo_sync = true;
         self.det_aus = [0.0; 2];
         self.dyn_db = [0.0; 2];
         self.pegel_det = -200.0;
@@ -662,6 +688,8 @@ pub struct Kern {
     bereiche: [[usize; MAX_KANTEN + 1]; 2],
     weiche_aktiv: usize,
     weichen_blende: Rampe,
+    /// Ist die Solo-Weiche im Modus „Dynamisch“ auf aktuellem Stand?
+    weiche_aktuell: bool,
     // Modus „Linear“
     faltung: Option<Faltung>,
     /// Zahl der Samples, deren Ausgang keine Zahl war (Selbstheilung)
@@ -706,6 +734,7 @@ impl Kern {
             bereiche: [[usize::MAX; MAX_KANTEN + 1]; 2],
             weiche_aktiv: 0,
             weichen_blende: Rampe::neu(1.0, WEICHEN_BLENDE_S, fs),
+            weiche_aktuell: true,
             faltung,
             geheilt: 0,
         };
@@ -829,6 +858,8 @@ impl Kern {
             }
         }
         b.entworfen = [f64::NAN; 2];
+        b.det_cache = (f64::NAN, f64::NAN, Bauart { unten: None, oben: None }, false);
+        b.zeit_cache = (f64::NAN, f64::NAN, f64::NAN, false, usize::MAX);
         b.entwurf = Bandfaktor::neu(b.bauart, g.von, g.bis, fs);
         b.faktor_n = b.entwurf.abschnitte();
         if neu {
@@ -1008,45 +1039,63 @@ impl Kern {
                 (von, bis, b.bauart)
             };
             let einfach = w.sc_frei || w.sidechain;
-            let n = bandpass(&d_bau, d_von, d_bis, fs, einfach, &mut ab);
-            let umbau = !d_bau.gleiche_weiche(&b.det_bauart) || einfach != b.det_einfach;
-            let sofort = umbau || schritte == 0;
-            if umbau {
-                b.det_n = n;
-                for s in b.det.iter_mut() {
-                    *s = [Svf::neu(); 2];
+            let det_neu = (d_von, d_bis, d_bau, einfach);
+            if schritte == 0 || det_neu != b.det_cache {
+                let n = bandpass(&d_bau, d_von, d_bis, fs, einfach, &mut ab);
+                let umbau = !d_bau.gleiche_weiche(&b.det_bauart) || einfach != b.det_einfach;
+                let sofort = umbau || schritte == 0;
+                if umbau {
+                    b.det_n = n;
+                    for s in b.det.iter_mut() {
+                        *s = [Svf::neu(); 2];
+                    }
                 }
-            }
-            b.det_bauart = d_bau;
-            b.det_einfach = einfach;
-            for (s, c) in b.det.iter_mut().zip(&ab[..n]) {
-                s[0].ziel(c, if sofort { 0 } else { schritte });
-                s[1].ziel(c, if sofort { 0 } else { schritte });
+                b.det_bauart = d_bau;
+                b.det_einfach = einfach;
+                for (s, c) in b.det.iter_mut().zip(&ab[..n]) {
+                    s[0].ziel(c, if sofort { 0 } else { schritte });
+                    s[1].ziel(c, if sofort { 0 } else { schritte });
+                }
+                b.det_cache = det_neu;
             }
             let mitte = (d_von.max(mp::FREQ_MIN) * d_bis.min(20_000.0).max(d_von)).sqrt();
-            b.a_att = koeff(attack_s(w.attack, mitte), fs);
-            let (r1, r2) = release_s(w.release);
-            b.a_rel1 = koeff(r1, fs);
-            b.a_rel2 = koeff(r2, fs);
-            // doppelt so langsam laden wie entladen, höchstens 250 ms (M: nach 1 s voll geladen)
-            b.a_lade = koeff((2.0 * r2).min(0.25), fs);
-            b.a_zu = if b.kennlinie.ueber_schwelle() { 0.0 } else { koeff(SCHLIESSEN_S, fs) };
-            // Lookahead des Bands, mit dem Ausgleich der Laufzeit des Detektors
-            let vorhalt = if self.la == 0 {
-                0
-            } else {
-                Huellkurve::laufzeit(mitte, fs).clamp(0.0, DETEKTOR_AUSGLEICH_MAX_S * fs).round() as usize
-            };
-            b.vorlauf[0].lookahead_setzen(b.la_soll, vorhalt);
-            b.vorlauf[1].lookahead_setzen(b.la_soll, vorhalt);
+            let ueber = b.kennlinie.ueber_schwelle();
+            let zeit_neu = (mitte, w.attack, w.release, ueber, b.la_soll);
+            if schritte == 0 || zeit_neu != b.zeit_cache {
+                b.a_att = koeff(attack_s(w.attack, mitte), fs);
+                let (r1, r2) = release_s(w.release);
+                b.a_rel1 = koeff(r1, fs);
+                b.a_rel2 = koeff(r2, fs);
+                // doppelt so langsam laden wie entladen, höchstens 250 ms (M: nach 1 s voll geladen)
+                b.a_lade = koeff((2.0 * r2).min(0.25), fs);
+                b.a_zu = if ueber { 0.0 } else { koeff(SCHLIESSEN_S, fs) };
+                // Lookahead des Bands, mit dem Ausgleich der Laufzeit des Detektors
+                let vorhalt = if self.la == 0 {
+                    0
+                } else {
+                    Huellkurve::laufzeit(mitte, fs).clamp(0.0, DETEKTOR_AUSGLEICH_MAX_S * fs).round() as usize
+                };
+                b.vorlauf[0].lookahead_setzen(b.la_soll, vorhalt);
+                b.vorlauf[1].lookahead_setzen(b.la_soll, vorhalt);
+                b.zeit_cache = zeit_neu;
+            }
         }
         match self.modus {
             MbModus::Dynamisch => {
                 self.takt_dynamisch(schritte);
-                // die Weiche läuft für das Solo mit
-                self.takt_minimal(schritte);
+                // die Weiche wird im Modus „Dynamisch“ nur für Solo gebraucht
+                if self.solo.wert() > 0.0 || self.solo.laeuft() || schritte == 0 {
+                    let s = if self.weiche_aktuell { schritte } else { 0 };
+                    self.takt_minimal(s);
+                    self.weiche_aktuell = true;
+                } else {
+                    self.weiche_aktuell = false;
+                }
             }
-            MbModus::Minimal => self.takt_minimal(schritte),
+            MbModus::Minimal => {
+                self.takt_minimal(schritte);
+                self.weiche_aktuell = true;
+            }
             MbModus::Linear => {}
         }
     }
@@ -1107,7 +1156,14 @@ impl Kern {
         // Ziel-Plan (Bau)
         let n = self.weichen_plan(|i| self.geordnet[i].map_or((0.0, 0.0), |g| (g.von, g.bis)), &mut plan, &mut bereiche);
         let gleich = self.weichen[a].gleich_gebaut(&plan[..n]) && self.bereiche[a] == bereiche;
-        if !gleich && !blendet && schritte != 0 {
+        if !gleich && !blendet {
+            if schritte == 0 {
+                self.weichen[a] = Weiche::neu();
+                self.weichen[a].setzen(&plan[..n], self.fs, 0);
+                self.bereiche[a] = bereiche;
+                self.weichen_blende.setzen(1.0);
+                return;
+            }
             let neu = 1 - a;
             self.weichen[neu] = Weiche::neu();
             self.weichen[neu].setzen(&plan[..n], self.fs, 0);
@@ -1194,22 +1250,6 @@ impl Kern {
             // Bei 50 % und einem Auslöser nur rechts regelt links am Vorbild schon −9,7 von
             // −11,6 dB (mit einer Mischung der Pegel in dB wären es −3,9 dB).
             let lauter = h[0].max(h[1]);
-            let pegel = if b.ms {
-                // Mitte/Seite: ganz gekoppelt. Bei „nur Mitte“ / „nur Seite“ wandert der Detektor
-                // mit dem Anteil vom lauteren Kanal zur Hüllkurve des gewählten Anteils, wieder
-                // als Mischung der Amplituden (M: Signal nur links mit −30 dBFS, Schwelle −40,
-                // 100:1 → bei 100 % regelt die Mitte −4,0 dB, wie für ihren eigenen Pegel von
-                // −36 dBFS; bei 50 % −7,4 dB, wie für −32,5 dBFS)
-                let anteil = (kopplung - 1.0).clamp(0.0, 1.0);
-                let eigen = if anteil > 0.0 { b.huell_ms.schritt(0.5 * if w.seite { d[0] - d[1] } else { d[0] + d[1] }) } else { lauter };
-                let p = db(lauter + anteil * (eigen - lauter));
-                [p, p]
-            } else {
-                let k = kopplung.clamp(0.0, 1.0);
-                [db(h[0] + k * (lauter - h[0])), db(h[1] + k * (lauter - h[1]))]
-            };
-            b.pegel_det = pegel[0].max(pegel[1]);
-            b.pegel_max = b.pegel_max.max(b.pegel_det);
             let an = b.an.weiter();
             let pegel_db = b.pegel.weiter();
             let laut = b.laut.weiter();
@@ -1217,32 +1257,73 @@ impl Kern {
             let balance = b.balance.weiter();
             // Regelgröße mit dem Vorzeichen „lauter = größer“ (siehe `Ballistik`)
             let richtung = if b.kennlinie.ueber_schwelle() { 1.0 } else { -1.0 };
-            for c in 0..2 {
-                let ziel = richtung * b.kennlinie.gain_db(pegel[c]).abs();
-                let u = b.ballistik[c].schritt(ziel, b.a_att, b.a_rel1, b.a_rel2, b.a_lade, b.a_zu);
-                let mut dyn_db = b.vorlauf[c].schritt(u).abs().copysign(b.kennlinie.bereich);
-                if b.ms && kopplung > 1.0 {
-                    // nur Mitte bzw. nur Seite: Der andere Anteil bekommt die Pegeländerung
-                    // anteilig, linear gemischt (M: bei 50 % und −12 dB am gewählten Anteil
-                    // −4,07 dB am anderen = 20·lg(0,5·0,251 + 0,5))
-                    let gewaehlt = (c == 1) == w.seite;
-                    if !gewaehlt {
-                        let p = (kopplung - 1.0).clamp(0.0, 1.0);
-                        dyn_db = db((1.0 - p) * linear(dyn_db) + p);
-                    }
-                }
-                b.dyn_db[c] = dyn_db * an;
-                b.dyn_min = b.dyn_min.min(b.dyn_db[c]);
-                b.dyn_max = b.dyn_max.max(b.dyn_db[c]);
+
+            // Voll gekoppelter Stereo-Schnellpfad: Ballistik, Vorlauf & Gain nur einmal rechnen
+            if !b.ms && kopplung >= 1.0 && !b.kopplung.laeuft() && b.stereo_sync {
+                let p = db(lauter);
+                b.pegel_det = p;
+                b.pegel_max = b.pegel_max.max(p);
+                let ziel = richtung * b.kennlinie.gain_db(p).abs();
+                let u = b.ballistik[0].schritt(ziel, b.a_att, b.a_rel1, b.a_rel2, b.a_lade, b.a_zu);
+                let dyn_db = b.vorlauf[0].schritt(u).abs().copysign(b.kennlinie.bereich);
+                let dyn_an = dyn_db * an;
+                b.dyn_db = [dyn_an, dyn_an];
+                b.dyn_min = b.dyn_min.min(dyn_an);
+                b.dyn_max = b.dyn_max.max(dyn_an);
                 let gesamt_db = mix * an * (dyn_db + pegel_db);
-                let mut g = if gesamt_db == 0.0 { 1.0 } else { linear(gesamt_db) };
-                if b.ms {
-                    // Balance: −1 = nur Mitte (Seite stumm), +1 = nur Seite
-                    let anteil = if c == 0 { 1.0 - balance.max(0.0) } else { 1.0 + balance.min(0.0) };
-                    g *= 1.0 + an * (anteil - 1.0);
+                let g = (if gesamt_db == 0.0 { 1.0 } else { crate::bausteine::glaettung::db_zu_faktor_schnell(gesamt_db) }) * laut;
+                let g_blende = 1.0 + blende * (g - 1.0);
+                b.gain = [g_blende, g_blende];
+            } else {
+                if b.stereo_sync {
+                    b.ballistik[1] = b.ballistik[0];
+                    let (v0, v1) = b.vorlauf.split_at_mut(1);
+                    v1[0].sync_von(&v0[0]);
+                    b.stereo_sync = false;
                 }
-                g *= laut;
-                b.gain[c] = 1.0 + blende * (g - 1.0);
+                let pegel = if b.ms {
+                    // Mitte/Seite: ganz gekoppelt. Bei „nur Mitte“ / „nur Seite“ wandert der Detektor
+                    // mit dem Anteil vom lauteren Kanal zur Hüllkurve des gewählten Anteils, wieder
+                    // als Mischung der Amplituden (M: Signal nur links mit −30 dBFS, Schwelle −40,
+                    // 100:1 → bei 100 % regelt die Mitte −4,0 dB, wie für ihren eigenen Pegel von
+                    // −36 dBFS; bei 50 % −7,4 dB, wie für −32,5 dBFS)
+                    let anteil = (kopplung - 1.0).clamp(0.0, 1.0);
+                    let eigen = if anteil > 0.0 { b.huell_ms.schritt(0.5 * if w.seite { d[0] - d[1] } else { d[0] + d[1] }) } else { lauter };
+                    let p = db(lauter + anteil * (eigen - lauter));
+                    [p, p]
+                } else {
+                    let k = kopplung.clamp(0.0, 1.0);
+                    [db(h[0] + k * (lauter - h[0])), db(h[1] + k * (lauter - h[1]))]
+                };
+                b.pegel_det = pegel[0].max(pegel[1]);
+                b.pegel_max = b.pegel_max.max(b.pegel_det);
+                for c in 0..2 {
+                    let ziel = richtung * b.kennlinie.gain_db(pegel[c]).abs();
+                    let u = b.ballistik[c].schritt(ziel, b.a_att, b.a_rel1, b.a_rel2, b.a_lade, b.a_zu);
+                    let mut dyn_db = b.vorlauf[c].schritt(u).abs().copysign(b.kennlinie.bereich);
+                    if b.ms && kopplung > 1.0 {
+                        // nur Mitte bzw. nur Seite: Der andere Anteil bekommt die Pegeländerung
+                        // anteilig, linear gemischt (M: bei 50 % und −12 dB am gewählten Anteil
+                        // −4,07 dB am anderen = 20·lg(0,5·0,251 + 0,5))
+                        let gewaehlt = (c == 1) == w.seite;
+                        if !gewaehlt {
+                            let p = (kopplung - 1.0).clamp(0.0, 1.0);
+                            dyn_db = db((1.0 - p) * crate::bausteine::glaettung::db_zu_faktor_schnell(dyn_db) + p);
+                        }
+                    }
+                    b.dyn_db[c] = dyn_db * an;
+                    b.dyn_min = b.dyn_min.min(b.dyn_db[c]);
+                    b.dyn_max = b.dyn_max.max(b.dyn_db[c]);
+                    let gesamt_db = mix * an * (dyn_db + pegel_db);
+                    let mut g = if gesamt_db == 0.0 { 1.0 } else { crate::bausteine::glaettung::db_zu_faktor_schnell(gesamt_db) };
+                    if b.ms {
+                        // Balance: −1 = nur Mitte (Seite stumm), +1 = nur Seite
+                        let anteil = if c == 0 { 1.0 - balance.max(0.0) } else { 1.0 + balance.min(0.0) };
+                        g *= 1.0 + an * (anteil - 1.0);
+                    }
+                    g *= laut;
+                    b.gain[c] = 1.0 + blende * (g - 1.0);
+                }
             }
         }
         // --- Signalweg ---

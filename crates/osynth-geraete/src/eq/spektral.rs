@@ -457,17 +457,55 @@ impl Kern {
         }
     }
 
-    /// Fenster auf einen Ring legen und transformieren.
-    fn spektrum(fft: &dyn Fft<f64>, arbeit: &mut [Complex64], fenster: &[f64], ring: &[f64], pos: usize, ziel: &mut [Complex64]) {
-        let n = ring.len();
-        for (j, (z, w)) in ziel.iter_mut().zip(fenster).enumerate() {
+    /// Fenster auf beide Stereo-Ringe legen und in **einer** komplexen FFT transformieren
+    /// (Dual-Mono `L == R` bitgleich rein reell, sonst Stereo `L + i·R`).
+    fn spektrum_stereo(
+        fft: &dyn Fft<f64>,
+        arbeit: &mut [Complex64],
+        fenster: &[f64],
+        ring: &[Vec<f64>; 2],
+        pos: usize,
+        ziel: &mut [Vec<Complex64>; 2],
+    ) {
+        let n = ring[0].len();
+        let half = n / 2;
+        let (zl, zr) = ziel.split_at_mut(1);
+        let (zl, zr) = (&mut zl[0], &mut zr[0]);
+        if ring[0] == ring[1] {
+            for (j, (z, &w)) in zl.iter_mut().zip(fenster).enumerate() {
+                let mut i = pos + j;
+                if i >= n {
+                    i -= n;
+                }
+                *z = Complex64::new(ring[0][i] * w, 0.0);
+            }
+            fft.process_with_scratch(zl, arbeit);
+            zr[..=half].copy_from_slice(&zl[..=half]);
+            return;
+        }
+        for (j, (z, &w)) in zl.iter_mut().zip(fenster).enumerate() {
             let mut i = pos + j;
             if i >= n {
                 i -= n;
             }
-            *z = Complex64::new(ring[i] * w, 0.0);
+            *z = Complex64::new(ring[0][i] * w, ring[1][i] * w);
         }
-        fft.process_with_scratch(ziel, arbeit);
+        fft.process_with_scratch(zl, arbeit);
+        // Entpacken: L[k] = 0.5*(Z[k] + Z[N-k]*), R[k] = -0.5i*(Z[k] - Z[N-k]*)
+        let z0 = zl[0];
+        zl[0] = Complex64::new(z0.re, 0.0);
+        zr[0] = Complex64::new(z0.im, 0.0);
+        let zh = zl[half];
+        zl[half] = Complex64::new(zh.re, 0.0);
+        zr[half] = Complex64::new(zh.im, 0.0);
+        for k in 1..half {
+            let a = zl[k];
+            let b = zl[n - k];
+            let lk = Complex64::new(0.5 * (a.re + b.re), 0.5 * (a.im - b.im));
+            let rk = Complex64::new(0.5 * (a.im + b.im), 0.5 * (b.re - a.re));
+            zl[k] = lk;
+            zr[k] = rk;
+        }
     }
 
     /// Ein neues Spektrum: Regelung aller Bänder, Änderung überlappt addieren.
@@ -488,14 +526,10 @@ impl Kern {
             }
         }
         if braucht_eigen {
-            for c in 0..2 {
-                Kern::spektrum(&*self.fft, &mut self.arbeit, &self.fenster_quelle, &self.eigen[c], self.pos, &mut self.q_eigen[c]);
-            }
+            Kern::spektrum_stereo(&*self.fft, &mut self.arbeit, &self.fenster_quelle, &self.eigen, self.pos, &mut self.q_eigen);
         }
         if braucht_seite {
-            for c in 0..2 {
-                Kern::spektrum(&*self.fft, &mut self.arbeit, &self.fenster_quelle, &self.seite[c], self.pos, &mut self.q_seite[c]);
-            }
+            Kern::spektrum_stereo(&*self.fft, &mut self.arbeit, &self.fenster_quelle, &self.seite, self.pos, &mut self.q_seite);
         }
         for (w, aktiv) in self.weg_db.iter_mut().zip(&mut self.weg_aktiv) {
             if *aktiv {
@@ -663,42 +697,66 @@ impl Kern {
                 w[k] = 0.25 * self.glatt[k - 1] + 0.5 * self.glatt[k] + 0.25 * self.glatt[k + 1];
             }
         }
-        for c in 0..2 {
-            Kern::spektrum(&*self.fft, &mut self.arbeit, &self.fenster, &self.ein[c], self.pos, &mut self.x[c]);
-        }
-        let faktor = |db: f32| if db == 0.0 { 1.0 } else { 10f64.powf(db as f64 / 20.0) };
+        Kern::spektrum_stereo(&*self.fft, &mut self.arbeit, &self.fenster, &self.ein, self.pos, &mut self.x);
+        let faktor = |db: f32| if db == 0.0 { 1.0 } else { crate::bausteine::glaettung::db_zu_faktor(db as f64) };
+        let half = n / 2;
+        // Stereo-Änderung: Dual-Mono (L == R) rein reell & bitgleich, sonst `Y_L + i·Y_R` in einer IFFT
+        let mut mono_aus = true;
         for k in 0..linien {
             let (st, li, re, mi, se) = (self.weg_db[0][k], self.weg_db[1][k], self.weg_db[2][k], self.weg_db[3][k], self.weg_db[4][k]);
-            let spiegel = if k == 0 || k == n / 2 { k } else { n - k };
             if st == 0.0 && li == 0.0 && re == 0.0 && mi == 0.0 && se == 0.0 {
                 self.x[0][k] = Complex64::default();
                 self.x[1][k] = Complex64::default();
-                self.x[0][spiegel] = Complex64::default();
-                self.x[1][spiegel] = Complex64::default();
                 continue;
             }
             let (a_st, a_li, a_re, a_mi, a_se) = (faktor(st), faktor(li), faktor(re), faktor(mi), faktor(se));
             let (gl, gr) = (a_st * a_li, a_st * a_re);
-            for kk in [k, spiegel] {
-                let (l, r) = (self.x[0][kk], self.x[1][kk]);
-                let ms = 0.5 * (l + r) * (a_mi - 1.0);
-                let ss = 0.5 * (l - r) * (a_se - 1.0);
-                self.x[0][kk] = l * (gl - 1.0) + (ms + ss) * gl;
-                self.x[1][kk] = r * (gr - 1.0) + (ms - ss) * gr;
-                if kk == spiegel {
-                    break;
-                }
+            let (l, r) = (self.x[0][k], self.x[1][k]);
+            let ms = 0.5 * (l + r) * (a_mi - 1.0);
+            let ss = 0.5 * (l - r) * (a_se - 1.0);
+            let yl = l * (gl - 1.0) + (ms + ss) * gl;
+            let yr = r * (gr - 1.0) + (ms - ss) * gr;
+            self.x[0][k] = yl;
+            self.x[1][k] = yr;
+            if yl != yr {
+                mono_aus = false;
             }
         }
-        for c in 0..2 {
-            self.ifft.process_with_scratch(&mut self.x[c], &mut self.arbeit);
-            let (ring, pos) = (&mut self.aus[c], self.pos);
-            for (j, (v, w)) in self.x[c].iter().zip(&self.fenster).enumerate() {
+        let (aus_l, aus_r) = self.aus.split_at_mut(1);
+        let (ring_l, ring_r) = (&mut aus_l[0], &mut aus_r[0]);
+        let pos = self.pos;
+        let norm = self.norm;
+        if mono_aus {
+            for k in 1..half {
+                self.x[0][n - k] = self.x[0][k].conj();
+            }
+            self.ifft.process_with_scratch(&mut self.x[0], &mut self.arbeit);
+            for (j, (v, &w)) in self.x[0].iter().zip(&self.fenster).enumerate() {
                 let mut i = pos + j;
                 if i >= n {
                     i -= n;
                 }
-                ring[i] += v.re * w * self.norm;
+                let y = v.re * w * norm;
+                ring_l[i] += y;
+                ring_r[i] += y;
+            }
+        } else {
+            for k in 0..linien {
+                let (yl, yr) = (self.x[0][k], self.x[1][k]);
+                self.x[0][k] = Complex64::new(yl.re - yr.im, yl.im + yr.re);
+                if k > 0 && k < half {
+                    self.x[0][n - k] = Complex64::new(yl.re + yr.im, yr.re - yl.im);
+                }
+            }
+            self.ifft.process_with_scratch(&mut self.x[0], &mut self.arbeit);
+            for (j, (v, &w)) in self.x[0].iter().zip(&self.fenster).enumerate() {
+                let mut i = pos + j;
+                if i >= n {
+                    i -= n;
+                }
+                let wn = w * norm;
+                ring_l[i] += v.re * wn;
+                ring_r[i] += v.im * wn;
             }
         }
     }

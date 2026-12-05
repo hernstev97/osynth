@@ -405,7 +405,8 @@ impl KanalEq {
 
     fn takt(&mut self, anzeige: &Anzeige) {
         let skalierung = self.skalierung.weiter();
-        let mut g = db_zu_faktor(self.ausgang_db.weiter());
+        let aus_db = self.ausgang_db.weiter();
+        let mut g = if aus_db == 0.0 { 1.0 } else { db_zu_faktor(aus_db) };
         if self.auto_gain {
             let db = self.auto.takt(&self.baender, skalierung);
             self.auto_db.ziel(db);

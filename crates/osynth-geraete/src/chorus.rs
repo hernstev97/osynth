@@ -47,8 +47,6 @@ impl ChorusAnzeige {
 
 /// Maximale Delay-Pufferdauer in Sekunden (genügend Reserve für 35 ms + Modulation + Ensemble-Staffelung).
 const MAX_VERZ_S: f64 = 0.085;
-/// Blockgrößen-invarianter Sample-Takt für Filterkoeffizienten-Updates.
-const KOEFF_TAKT: u64 = 32;
 
 /// Das DSP-Gerät OSYNTH Chorus (`OSY-139`).
 pub struct Chorus {
@@ -194,7 +192,7 @@ impl Geraet for Chorus {
         let mut letzte_lfo = [0.0f32; 4];
 
         for i in 0..n {
-            if self.koeff_schmutzig || (self.sample_zaehler & (KOEFF_TAKT - 1)) == 0 {
+            if self.koeff_schmutzig {
                 self.koeffizienten_anwenden();
             }
             self.sample_zaehler = self.sample_zaehler.wrapping_add(1);

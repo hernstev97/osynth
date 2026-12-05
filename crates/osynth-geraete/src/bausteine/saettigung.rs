@@ -61,7 +61,8 @@ impl Kennlinie for KnieClip {
         } else if u >= b {
             x.signum()
         } else {
-            (u - (u - a) * (u - a) / (2.0 * (b - a))).copysign(x)
+            let d = u - a;
+            (u - (d * d) / (4.0 * k)).copysign(x)
         }
     }
 
@@ -73,10 +74,11 @@ impl Kennlinie for KnieClip {
         if u <= a {
             0.5 * u * u
         } else if u >= b {
-            // F0(b) = b²/2 − (b − a)²/6, danach Steigung 1
-            0.5 * b * b - (b - a) * (b - a) / 6.0 + (u - b)
+            // F0(b) = b²/2 − (2k)²/6, danach Steigung 1
+            0.5 * b * b - (2.0 / 3.0) * k * k + (u - b)
         } else {
-            0.5 * u * u - (u - a).powi(3) / (6.0 * (b - a))
+            let d = u - a;
+            0.5 * u * u - (d * d * d) / (12.0 * k)
         }
     }
 }

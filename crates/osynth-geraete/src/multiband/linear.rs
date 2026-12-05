@@ -77,6 +77,8 @@ pub struct Faltung {
     entwurf_rueck: Arc<dyn Fft<f64>>,
     notiz: Vec<C>,
     arbeit: Vec<C>,
+    /// Zusatzpuffer für gekoppelte Stereo-IFFT (`L + i·R` in einer Transformation, 50 % weniger FFTs)
+    arbeit_r: Vec<C>,
     entwurf: Vec<C>,
     fir: Vec<f64>,
     /// je Kanal: voriger Block | laufender Block
@@ -114,6 +116,7 @@ impl Faltung {
             entwurf_rueck,
             notiz: vec![NULL; notiz],
             arbeit: vec![NULL; 2 * p],
+            arbeit_r: vec![NULL; bins],
             entwurf: vec![NULL; 16 * p],
             fir: vec![0.0; TEILE * p],
             ein: [vec![0.0; 2 * p], vec![0.0; 2 * p]],
@@ -220,43 +223,95 @@ impl Faltung {
         [self.aus[ab + i], self.aus[ab + self.p + i]]
     }
 
-    /// Einen vollen Block falten.
+    /// Einen vollen Block falten (Stereo `L + i·R` in einer komplexen Vorwärts- und je einer
+    /// Rückwärts-FFT pro Band gepackt → halbiert die FFT-Zahl bei identischer 64-Bit-Genauigkeit).
     #[inline(never)]
     fn block(&mut self) {
         let (p, bins) = (self.p, self.p + 1);
+        let n2 = 2 * p;
         self.x_pos = (self.x_pos + TEILE - 1) % TEILE;
-        for c in 0..2 {
-            for (a, e) in self.arbeit.iter_mut().zip(&self.ein[c]) {
-                *a = C { re: *e, im: 0.0 };
+        // 1. Gemeinsame Vorwärts-FFT: Dual-Mono (L == R) rein reell & bitgleich, sonst `L + i·R`
+        let ab0 = self.x_pos * bins;
+        let ab1 = (TEILE + self.x_pos) * bins;
+        let mono_ein = self.ein[0] == self.ein[1];
+        if mono_ein {
+            for (a, &el) in self.arbeit.iter_mut().zip(&self.ein[0]) {
+                *a = C { re: el, im: 0.0 };
             }
             self.vor.process_with_scratch(&mut self.arbeit, &mut self.notiz);
-            let ab = (c * TEILE + self.x_pos) * bins;
-            self.x[ab..ab + bins].copy_from_slice(&self.arbeit[..bins]);
-            // laufender Block wird zum vorigen
-            self.ein[c].copy_within(p.., 0);
+            self.x[ab0..ab0 + bins].copy_from_slice(&self.arbeit[..bins]);
+            self.x[ab1..ab1 + bins].copy_from_slice(&self.arbeit[..bins]);
+        } else {
+            for ((a, &el), &er) in self.arbeit.iter_mut().zip(&self.ein[0]).zip(&self.ein[1]) {
+                *a = C { re: el, im: er };
+            }
+            self.vor.process_with_scratch(&mut self.arbeit, &mut self.notiz);
+            // DC (k = 0) und Nyquist (k = p) sind für reelle Signale rein reell
+            self.x[ab0] = C { re: self.arbeit[0].re, im: 0.0 };
+            self.x[ab1] = C { re: self.arbeit[0].im, im: 0.0 };
+            self.x[ab0 + p] = C { re: self.arbeit[p].re, im: 0.0 };
+            self.x[ab1 + p] = C { re: self.arbeit[p].im, im: 0.0 };
+            for k in 1..p {
+                let a = self.arbeit[k];
+                let b = self.arbeit[n2 - k];
+                self.x[ab0 + k] = C { re: 0.5 * (a.re + b.re), im: 0.5 * (a.im - b.im) };
+                self.x[ab1 + k] = C { re: 0.5 * (a.im + b.im), im: 0.5 * (b.re - a.re) };
+            }
         }
-        let skala = 1.0 / (2 * p) as f64;
+        self.ein[0].copy_within(p.., 0);
+        self.ein[1].copy_within(p.., 0);
+
+        // 2. Je aktives Band: Spektren L und R falten, eine IFFT (Dual-Mono rein reell, sonst `Y_L + i·Y_R`)
+        let skala = 1.0 / n2 as f64;
         for band in 0..MB_BAENDER {
             if !self.aktiv[band] {
                 continue;
             }
-            for c in 0..2 {
-                self.arbeit[..bins].fill(NULL);
-                for t in 0..TEILE {
-                    let xa = (c * TEILE + (self.x_pos + t) % TEILE) * bins;
-                    let ha = (band * TEILE + t) * bins;
-                    let (xs, hs) = (&self.x[xa..xa + bins], &self.h[ha..ha + bins]);
-                    for ((a, x), h) in self.arbeit[..bins].iter_mut().zip(xs).zip(hs) {
-                        *a += x * h;
-                    }
+            self.arbeit[..bins].fill(NULL);
+            self.arbeit_r[..bins].fill(NULL);
+            for t in 0..TEILE {
+                let teil = (self.x_pos + t) % TEILE;
+                let xa0 = teil * bins;
+                let xa1 = (TEILE + teil) * bins;
+                let ha = (band * TEILE + t) * bins;
+                let xs0 = &self.x[xa0..xa0 + bins];
+                let xs1 = &self.x[xa1..xa1 + bins];
+                let hs = &self.h[ha..ha + bins];
+                for (((al, ar), (&x0, &x1)), &h) in self.arbeit[..bins].iter_mut().zip(self.arbeit_r.iter_mut()).zip(xs0.iter().zip(xs1.iter())).zip(hs) {
+                    *al += x0 * h;
+                    *ar += x1 * h;
                 }
-                for i in 1..p {
-                    self.arbeit[2 * p - i] = self.arbeit[i].conj();
+            }
+            let ab_l = band * 2 * p;
+            let (aus_l, aus_r) = self.aus[ab_l..ab_l + 2 * p].split_at_mut(p);
+            if self.arbeit[..bins] == self.arbeit_r[..bins] {
+                for k in 1..p {
+                    self.arbeit[n2 - k] = self.arbeit[k].conj();
                 }
                 self.rueck.process_with_scratch(&mut self.arbeit, &mut self.notiz);
-                let ab = band * 2 * p + c * p;
-                for (z, a) in self.aus[ab..ab + p].iter_mut().zip(&self.arbeit[p..]) {
-                    *z = a.re * skala;
+                for ((zl, zr), &a) in aus_l.iter_mut().zip(aus_r.iter_mut()).zip(&self.arbeit[p..]) {
+                    let y = a.re * skala;
+                    *zl = y;
+                    *zr = y;
+                }
+            } else {
+                // Y[k] = Y_L[k] + i·Y_R[k], Y[2p - k] = conj(Y_L[k]) + i·conj(Y_R[k])
+                let l0 = self.arbeit[0];
+                let r0 = self.arbeit_r[0];
+                self.arbeit[0] = C { re: l0.re - r0.im, im: l0.im + r0.re };
+                let lp = self.arbeit[p];
+                let rp = self.arbeit_r[p];
+                self.arbeit[p] = C { re: lp.re - rp.im, im: lp.im + rp.re };
+                for k in 1..p {
+                    let yl = self.arbeit[k];
+                    let yr = self.arbeit_r[k];
+                    self.arbeit[k] = C { re: yl.re - yr.im, im: yl.im + yr.re };
+                    self.arbeit[n2 - k] = C { re: yl.re + yr.im, im: yr.re - yl.im };
+                }
+                self.rueck.process_with_scratch(&mut self.arbeit, &mut self.notiz);
+                for ((zl, zr), &a) in aus_l.iter_mut().zip(aus_r.iter_mut()).zip(&self.arbeit[p..]) {
+                    *zl = a.re * skala;
+                    *zr = a.im * skala;
                 }
             }
         }

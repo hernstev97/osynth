@@ -166,6 +166,7 @@ impl Kennlinie for Saettiger {
 #[derive(Clone, Copy, Debug)]
 struct Glied {
     b0: f64,
+    inv_b0: f64,
     b1: f64,
     a1: f64,
 }
@@ -175,7 +176,8 @@ impl Glied {
         // bilinear, jede Ecke für sich vorverzerrt
         let ecke = |hz: f64| 1.0 / (PI * hz.min(0.49 * abtastrate) / abtastrate).tan();
         let (cz, cp) = (ecke(null_hz), ecke(pol_hz));
-        Glied { b0: pegel * (1.0 + cz) / (1.0 + cp), b1: pegel * (1.0 - cz) / (1.0 + cp), a1: (1.0 - cp) / (1.0 + cp) }
+        let b0 = pegel * (1.0 + cz) / (1.0 + cp);
+        Glied { b0, inv_b0: 1.0 / b0, b1: pegel * (1.0 - cz) / (1.0 + cp), a1: (1.0 - cp) / (1.0 + cp) }
     }
 
     /// Tiefen-Shelf: unter `eck_hz` um `db` angehoben, bei 1 kHz genau 1.
@@ -201,7 +203,7 @@ impl Glied {
     /// der genaue Kehrwert von [`Glied::vor`]
     #[inline(always)]
     fn zurueck(&self, z: &mut (f64, f64), x: f64) -> f64 {
-        let y = (x + self.a1 * z.0 - self.b1 * z.1) / self.b0;
+        let y = (x + self.a1 * z.0 - self.b1 * z.1) * self.inv_b0;
         *z = (x, y);
         y
     }
@@ -284,6 +286,8 @@ struct Kanal {
     hoehen_nach: (f64, f64),
     rueck: (f64, f64),
     kerbe_nach: (f64, f64),
+    /// Ob im Nachfilter-Zweig (Sättigungsdifferenz) noch nicht-verschwindende Zustände schwingen.
+    rueck_aktiv: bool,
     /// Tiefen-Shelf vor dem Quadrat (Basisrate)
     bass: (f64, f64),
     /// Hochpass hinter dem Quadrat: (letzter Eingang, letzter Ausgang)
@@ -302,8 +306,26 @@ impl Kanal {
             hoehen_nach: (0.0, 0.0),
             rueck: (0.0, 0.0),
             kerbe_nach: (0.0, 0.0),
+            rueck_aktiv: false,
             bass: (0.0, 0.0),
             dc: (0.0, 0.0),
+        }
+    }
+
+    #[inline]
+    fn rueck_beruhigen(&mut self) {
+        if self.rueck_aktiv
+            && self.hoehen_nach.0.abs() < 1e-24
+            && self.hoehen_nach.1.abs() < 1e-24
+            && self.rueck.0.abs() < 1e-24
+            && self.rueck.1.abs() < 1e-24
+            && self.kerbe_nach.0.abs() < 1e-24
+            && self.kerbe_nach.1.abs() < 1e-24
+        {
+            self.hoehen_nach = (0.0, 0.0);
+            self.rueck = (0.0, 0.0);
+            self.kerbe_nach = (0.0, 0.0);
+            self.rueck_aktiv = false;
         }
     }
 }
@@ -314,6 +336,8 @@ pub struct Charakter {
     aktiv: bool,
     /// 0 = „Dezent“, 1 = „Warm“; gleitet beim Umschalten, je Sample
     warm: Rampe,
+    /// Vorberechneter Pegel-Faktor für „Warm“ (`10^(WARM_PEGEL_DB / 20)`)
+    warm_pegel: f64,
     /// Bass des Vorfilters für „Dezent“ und „Warm“; beim Gleiten zwischen beiden gemischt
     fluss: [Glied; 2],
     hoehen_vor: Glied,
@@ -339,6 +363,7 @@ impl Charakter {
         Charakter {
             aktiv: false,
             warm: Rampe::neu(0.0, BLENDE_S, abtastrate),
+            warm_pegel: 10f64.powf(WARM_PEGEL_DB / 20.0),
             fluss: FLUSS.map(|(hz, db)| Glied::tiefen_shelf(hz, db, rate)),
             hoehen_vor: Glied::neu(HOEHEN_VOR_HZ.0, HOEHEN_VOR_HZ.1, 1.0, rate),
             hoehen_nach: Glied::neu(HOEHEN_NACH_HZ.0, HOEHEN_NACH_HZ.1, 1.0, rate),
@@ -398,7 +423,7 @@ impl Charakter {
             return;
         }
         let n = l.len().min(r.len());
-        let warm_pegel = 10f64.powf(WARM_PEGEL_DB / 20.0);
+        let warm_pegel = self.warm_pegel;
         let (kerbe, hoehen_vor, hoehen_nach, bass, dc_r) = (self.kerbe, self.hoehen_vor, self.hoehen_nach, self.bass, self.dc_r);
         let mut start = 0;
         while start < n {
@@ -429,7 +454,8 @@ impl Charakter {
                 } else if w == 1.0 {
                     wm
                 } else {
-                    Glied { b0: d.b0 + (wm.b0 - d.b0) * w, b1: d.b1 + (wm.b1 - d.b1) * w, a1: d.a1 + (wm.a1 - d.a1) * w }
+                    let b0 = d.b0 + (wm.b0 - d.b0) * w;
+                    Glied { b0, inv_b0: 1.0 / b0, b1: d.b1 + (wm.b1 - d.b1) * w, a1: d.a1 + (wm.a1 - d.a1) * w }
                 };
                 for (k, (kanal, x)) in self.kanaele.iter_mut().zip([&mut l[i], &mut r[i]]).enumerate() {
                     let xg = *x * pegel;
@@ -450,8 +476,11 @@ impl Charakter {
                         let dezent = if w < 1.0 { kanal.adaa_dezent.schritt(&Saettiger::DEZENT, v) } else { 0.0 };
                         let warm = if w > 0.0 { kanal.adaa_warm.schritt(&Saettiger::WARM, v) } else { 0.0 };
                         let differenz = dezent + (warm - dezent) * w;
-                        let zusatz = fluss.zurueck(&mut kanal.rueck, hoehen_nach.vor(&mut kanal.hoehen_nach, differenz));
-                        *s += kerbe.schritt(&mut kanal.kerbe_nach, zusatz);
+                        if differenz != 0.0 || kanal.rueck_aktiv {
+                            kanal.rueck_aktiv = true;
+                            let zusatz = fluss.zurueck(&mut kanal.rueck, hoehen_nach.vor(&mut kanal.hoehen_nach, differenz));
+                            *s += kerbe.schritt(&mut kanal.kerbe_nach, zusatz);
+                        }
                     }
                     *x = kanal.vier.runter(z);
                 }
@@ -473,9 +502,10 @@ impl Charakter {
             }
             start = ende;
         }
-        // winzige Zustände der Halbbänder nicht ewig ausklingen lassen
+        // winzige Zustände der Halbbänder und des Rückwegs nicht ewig ausklingen lassen
         for kanal in &mut self.kanaele {
             kanal.vier.beruhigen();
+            kanal.rueck_beruhigen();
         }
     }
 }

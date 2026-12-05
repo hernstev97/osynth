@@ -710,6 +710,7 @@ impl Geraet for Limiter {
                 huell[k] = [self.huell_ring_g[k].alt(lage.huell_verzug + 1), self.huell_ring_g[k].alt(lage.huell_verzug), self.huell_ring_g[k].alt(lage.huell_verzug - 1)];
             }
             // 5. hohe Rate: Transientenstufe, Minimum mit der Hüllstufe, Verstärkung
+            let inv_n = 1.0 / n as f64;
             let mut g_min = [1.0f64; 2];
             for j in 0..n {
                 let mut m = [0.0f64; 2];
@@ -725,7 +726,7 @@ impl Geraet for Limiter {
                     m[k] = if p > 1.0 { 1.0 - 1.0 / p } else { 0.0 }.max(anf_basis[k]);
                 }
                 // Hüllstufe an dieser Stelle zwischen zwei Samples der Basisrate
-                let lage_bruch = j as f64 / n as f64 - lage.huell_bruch;
+                let lage_bruch = j as f64 * inv_n - lage.huell_bruch;
                 let mut g_huell = [1.0f64; 2];
                 for k in 0..2 {
                     let h = &huell[k];
@@ -734,7 +735,14 @@ impl Geraet for Limiter {
                 // Kopplung der Transientenstufe. Klassische Stile: die ganze Anforderung des
                 // anderen Kanals. Klirrarme Stile: nur der Teil, den dessen Hüllstufe noch nicht
                 // trägt (siehe `StilProfil::kopplung_nur_rest`)
-                let rest = [(1.0 - (1.0 - m[0]) / g_huell[0]).max(0.0), (1.0 - (1.0 - m[1]) / g_huell[1]).max(0.0)];
+                let rest = if kopplung_nur_rest && link_t > 0.0 {
+                    [
+                        if m[0] > 0.0 || g_huell[0] < 1.0 { (1.0 - (1.0 - m[0]) / g_huell[0]).max(0.0) } else { 0.0 },
+                        if m[1] > 0.0 || g_huell[1] < 1.0 { (1.0 - (1.0 - m[1]) / g_huell[1]).max(0.0) } else { 0.0 },
+                    ]
+                } else {
+                    [0.0, 0.0]
+                };
                 for k in 0..2 {
                     // … zusätzlich zu dem, was die eigene Hüllstufe schon wegnimmt (die beiden
                     // Stufen wirken über das Minimum; für den gekoppelten Kanal muss der Rest
@@ -786,21 +794,22 @@ impl Geraet for Limiter {
             l[i] = aus[0] as f32;
             r[i] = aus[1] as f32;
 
-            // 8. Messung am Ausgang vor 1:1 und Differenz
+            // 8. Messung am Ausgang vor 1:1 und Differenz (linear akkumulieren, `log10` nur bei Bedarf)
             if !pause {
                 self.lautheit.schritt(y[0], y[1]);
             }
-            let mut minderung = [0.0f64; 2];
             for k in 0..2 {
-                minderung[k] = if g_min[k] < 1.0 { -db(g_min[k]) } else { 0.0 };
                 block_tp[k] = block_tp[k].max(tp_aus[k]);
                 block_sp[k] = block_sp[k].max(y[k].abs());
                 block_ein[k] = block_ein[k].max(ein[k].abs());
             }
-            // Die Minderung gehört zum Signal an der Verstärkung; bis zum Ausgang vergeht noch
-            // die Wachstufe (gut 1 ms). Für die Anzeige zählt das nicht.
-            let m_beide = minderung[0].max(minderung[1]);
-            letzte_minderung = minderung;
+            let g_beide = g_min[0].min(g_min[1]);
+            let m_beide = if g_beide < 1.0 { -db(g_beide) } else { 0.0 };
+            letzte_minderung = if g_min[0] < 1.0 || g_min[1] < 1.0 {
+                [if g_min[0] < 1.0 { -db(g_min[0]) } else { 0.0 }, if g_min[1] < 1.0 { -db(g_min[1]) } else { 0.0 }]
+            } else {
+                [0.0, 0.0]
+            };
             block_minderung = block_minderung.max(m_beide);
             let ein_beide = ein[0].abs().max(ein[1].abs()) as f32;
             let aus_beide = if tp { tp_aus[0].max(tp_aus[1]) } else { y[0].abs().max(y[1].abs()) } as f32;

@@ -374,7 +374,7 @@ impl Faltung {
     /// Ausgang eines Satzes für den fertigen Block aus seiner Summe (oder, ohne Kern, aus dem
     /// verzögerten Eingang).
     fn ausgeben(&mut self, ziel: usize) {
-        let (p, bins) = (self.p, self.p + 1);
+        let p = self.p;
         let satz = if ziel == 0 { self.aktiv } else { 1 - self.aktiv };
         if self.saetze[satz].art == KernArt::Einheit {
             // Sample i des Blocks: Eingang von vor `mitte` Samples (der Block ist schon ganz im Ring)
@@ -387,16 +387,39 @@ impl Faltung {
             }
             return;
         }
-        for kanal in 0..2 {
-            let (ar, ai) = (&self.acc_re[ziel][kanal], &self.acc_im[ziel][kanal]);
-            self.arbeit_re[..bins].copy_from_slice(ar);
-            self.arbeit_im[..bins].copy_from_slice(ai);
+        // Dual-Mono (L == R): eine rein reelle IFFT, bitgleich für L und R;
+        // sonst Stereo `Y_L + i·Y_R` in einer komplexen Rückwärts-FFT (halbiert die IFFT-Last).
+        let n2 = 2 * p;
+        let (ar0, ai0) = (&self.acc_re[ziel][0], &self.acc_im[ziel][0]);
+        let (ar1, ai1) = (&self.acc_re[ziel][1], &self.acc_im[ziel][1]);
+        if ar0 == ar1 && ai0 == ai1 {
+            self.arbeit_re[0] = ar0[0];
+            self.arbeit_im[0] = ai0[0];
+            self.arbeit_re[p] = ar0[p];
+            self.arbeit_im[p] = ai0[p];
             for b in 1..p {
-                self.arbeit_re[2 * p - b] = ar[b];
-                self.arbeit_im[2 * p - b] = -ai[b];
+                self.arbeit_re[b] = ar0[b];
+                self.arbeit_im[b] = ai0[b];
+                self.arbeit_re[n2 - b] = ar0[b];
+                self.arbeit_im[n2 - b] = -ai0[b];
             }
             self.fft.rechne(&mut self.arbeit_re, &mut self.arbeit_im, true);
-            self.aus[ziel][kanal].copy_from_slice(&self.arbeit_re[p..2 * p]);
+            self.aus[ziel][0].copy_from_slice(&self.arbeit_re[p..n2]);
+            self.aus[ziel][1].copy_from_slice(&self.arbeit_re[p..n2]);
+        } else {
+            self.arbeit_re[0] = ar0[0] - ai1[0];
+            self.arbeit_im[0] = ai0[0] + ar1[0];
+            self.arbeit_re[p] = ar0[p] - ai1[p];
+            self.arbeit_im[p] = ai0[p] + ar1[p];
+            for b in 1..p {
+                self.arbeit_re[b] = ar0[b] - ai1[b];
+                self.arbeit_im[b] = ai0[b] + ar1[b];
+                self.arbeit_re[n2 - b] = ar0[b] + ai1[b];
+                self.arbeit_im[n2 - b] = ar1[b] - ai0[b];
+            }
+            self.fft.rechne(&mut self.arbeit_re, &mut self.arbeit_im, true);
+            self.aus[ziel][0].copy_from_slice(&self.arbeit_re[p..n2]);
+            self.aus[ziel][1].copy_from_slice(&self.arbeit_im[p..n2]);
         }
     }
 
@@ -404,17 +427,44 @@ impl Faltung {
     /// gegebenenfalls den Kern tauschen.
     fn block_fertig(&mut self) {
         let (p, bins, k) = (self.p, self.p + 1, self.k);
+        let n2 = 2 * p;
         self.vorarbeiten(k);
         let mit_alt = self.blende_rest > 0;
         let platz = (self.fdl_pos + 1) % k;
-        for kanal in 0..2 {
-            self.arbeit_re.copy_from_slice(&self.ein[kanal]);
+        let off = platz * bins;
+        // Dual-Mono (L == R): eine rein reelle Vorwärts-FFT (bitgleich für L und R);
+        // sonst Stereo `L + i·R` in einer komplexen Vorwärts-FFT.
+        if self.ein[0] == self.ein[1] {
+            self.arbeit_re.copy_from_slice(&self.ein[0]);
             self.arbeit_im.fill(0.0);
             self.fft.rechne(&mut self.arbeit_re, &mut self.arbeit_im, false);
-            self.fdl_re[kanal][platz * bins..(platz + 1) * bins].copy_from_slice(&self.arbeit_re[..bins]);
-            self.fdl_im[kanal][platz * bins..(platz + 1) * bins].copy_from_slice(&self.arbeit_im[..bins]);
-            self.ein[kanal].copy_within(p..2 * p, 0);
+            self.fdl_re[0][off..off + bins].copy_from_slice(&self.arbeit_re[..bins]);
+            self.fdl_im[0][off..off + bins].copy_from_slice(&self.arbeit_im[..bins]);
+            self.fdl_re[1][off..off + bins].copy_from_slice(&self.arbeit_re[..bins]);
+            self.fdl_im[1][off..off + bins].copy_from_slice(&self.arbeit_im[..bins]);
+        } else {
+            self.arbeit_re.copy_from_slice(&self.ein[0]);
+            self.arbeit_im.copy_from_slice(&self.ein[1]);
+            self.fft.rechne(&mut self.arbeit_re, &mut self.arbeit_im, false);
+            self.fdl_re[0][off] = self.arbeit_re[0];
+            self.fdl_im[0][off] = 0.0;
+            self.fdl_re[1][off] = self.arbeit_im[0];
+            self.fdl_im[1][off] = 0.0;
+            self.fdl_re[0][off + p] = self.arbeit_re[p];
+            self.fdl_im[0][off + p] = 0.0;
+            self.fdl_re[1][off + p] = self.arbeit_im[p];
+            self.fdl_im[1][off + p] = 0.0;
+            for b in 1..p {
+                let (ar, ai) = (self.arbeit_re[b], self.arbeit_im[b]);
+                let (br, bi) = (self.arbeit_re[n2 - b], self.arbeit_im[n2 - b]);
+                self.fdl_re[0][off + b] = 0.5 * (ar + br);
+                self.fdl_im[0][off + b] = 0.5 * (ai - bi);
+                self.fdl_re[1][off + b] = 0.5 * (ai + bi);
+                self.fdl_im[1][off + b] = 0.5 * (br - ar);
+            }
         }
+        self.ein[0].copy_within(p..n2, 0);
+        self.ein[1].copy_within(p..n2, 0);
         self.fdl_pos = platz;
         self.addieren(0, 0, platz);
         self.ausgeben(0);

@@ -917,6 +917,34 @@ impl Geraet for Sampler {
         let hat_audio = self.daten.as_ref().is_some_and(|d| !d.audio.ist_leer());
         let sr = self.sr;
         let bpm = self.bpm;
+        let max_st = self.param.amp_polyphonie.max_stimmen().clamp(1, SAMPLER_MAX_STIMMEN);
+        let hat_aktive_stimmen = hat_audio && self.stimmen[..max_st].iter().any(|s| s.aktiv);
+        let hat_entknack = self.entknack.iter().any(|e| e.rest > 0);
+        // Leerlauf-Schnellpfad: keine Stimme aktiv und keine Ausblende mehr offen
+        if !hat_aktive_stimmen && !hat_entknack {
+            let lfo_an = [self.param.lfo[0].an, self.param.lfo[1].an];
+            for _ in 0..n {
+                self.pegel_lin += (self.pegel_ziel - self.pegel_lin) * self.glaett_a;
+                self.pan_akt += (self.param.amp_pan - self.pan_akt) * self.glaett_a;
+                self.cutoff_akt += (self.param.filter_cutoff_hz - self.cutoff_akt) * self.glaett_a;
+                if lfo_an[0] && self.param.lfo[0].modus == LfoModus::Mono {
+                    let _ = self.mono_lfo[0].schritt(&self.param.lfo[0], sr, bpm, 0.0);
+                }
+                if lfo_an[1] && self.param.lfo[1].modus == LfoModus::Mono {
+                    let _ = self.mono_lfo[1].schritt(&self.param.lfo[1], sr, bpm, 0.0);
+                }
+            }
+            anzeige.sampler.stimmen_aktiv.store(0, Ordering::Relaxed);
+            for k in 0..2 {
+                let w = if self.param.lfo[k].modus == LfoModus::Mono { self.mono_lfo[k].wert as f32 } else { 0.0 };
+                anzeige.sampler.lfo_wert[k].setzen(w);
+            }
+            for slot in anzeige.sampler.abspielkoepfe.iter() {
+                slot.setzen(-1.0);
+            }
+            return;
+        }
+        let sinc_tab = resampler::sinc_tabelle_holen();
         let glide_coeff = if self.param.pitch_glide_ms > 0.1 {
             1.0 - (-1.0 / (self.param.pitch_glide_ms * 0.001 * sr)).exp()
         } else {
@@ -930,7 +958,6 @@ impl Geraet for Sampler {
         let lfo_an = [self.param.lfo[0].an, self.param.lfo[1].an];
         let lfo_hat_mod = (lfo_an[0] && self.param.lfo[0].ziel != ModZiel::Aus) || (lfo_an[1] && self.param.lfo[1].ziel != ModZiel::Aus);
         let mod_aktiv = self.hat_mod_matrix || lfo_hat_mod;
-        let max_st = self.param.amp_polyphonie.max_stimmen().clamp(1, SAMPLER_MAX_STIMMEN);
 
         // In 64-Sample-Stücken rechnen: globale Glättung/Mono-LFOs einmal auf den Stack,
         // danach jede aktive Stimme am Stück (L1-Cache-freundlich, null Heap, exakt blockgrößen-invariant).
@@ -1091,8 +1118,8 @@ impl Geraet for Sampler {
                             (s_anf, s_end)
                         };
 
-                        // Sample lesen (mit Equal-Power Loop-Crossfade)
-                        let (mut sl, mut sr_ch) = audio.lesen(st.pos, rate);
+                        // Sample lesen (mit Equal-Power Loop-Crossfade, vorab geholte Sinc-Tabelle)
+                        let (mut sl, mut sr_ch) = audio.lesen_mit(st.pos, rate, sinc_tab);
                         if loop_aktiv && self.param.loop_xfade > 1e-4 {
                             let xf = ((le_f - ls_f) * self.param.loop_xfade).clamp(0.0, (le_f - ls_f) * 0.5);
                             if xf >= 2.0 {
@@ -1100,7 +1127,7 @@ impl Geraet for Sampler {
                                     LoopModus::Vorwaerts | LoopModus::Ausklang if st.dir > 0.0 && st.pos >= le_f - xf && st.pos < le_f => {
                                         let t = (st.pos - (le_f - xf)) / xf;
                                         let in_pos = if ls_f >= xf { ls_f - xf + (st.pos - (le_f - xf)) } else { ls_f + (st.pos - (le_f - xf)) };
-                                        let (il, ir) = audio.lesen(in_pos, rate);
+                                        let (il, ir) = audio.lesen_mit(in_pos, rate, sinc_tab);
                                         let (go, gi) = gleichleistung(t);
                                         sl = sl * go + il * gi;
                                         sr_ch = sr_ch * go + ir * gi;
@@ -1108,7 +1135,7 @@ impl Geraet for Sampler {
                                     LoopModus::Rueckwaerts if st.dir < 0.0 && st.pos <= ls_f + xf && st.pos > ls_f => {
                                         let t = (ls_f + xf - st.pos) / xf;
                                         let in_pos = (le_f + xf - (ls_f + xf - st.pos)).min(frames_f - 1.0);
-                                        let (il, ir) = audio.lesen(in_pos, rate);
+                                        let (il, ir) = audio.lesen_mit(in_pos, rate, sinc_tab);
                                         let (go, gi) = gleichleistung(t);
                                         sl = sl * go + il * gi;
                                         sr_ch = sr_ch * go + ir * gi;

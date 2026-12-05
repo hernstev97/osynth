@@ -54,8 +54,6 @@ pub fn latenz_samples(e: &FlangerEinstellung, abtastrate: f64) -> usize {
 
 /// Maximale Verzögerungs-Pufferdauer in Sekunden (32 ms für volle Flanger- & TZF-Reserve).
 const MAX_VERZ_S: f64 = 0.032;
-/// Blockgrößen-invarianter Sample-Takt für Filterkoeffizienten-Updates.
-const KOEFF_TAKT: u64 = 32;
 
 /// Das DSP-Gerät OSYNTH Flanger (`OSY-139`).
 pub struct Flanger {
@@ -204,7 +202,7 @@ impl Geraet for Flanger {
         let mut letzte_lfo = [0.0f32; 2];
 
         for i in 0..n {
-            if self.koeff_schmutzig || (self.sample_zaehler & (KOEFF_TAKT - 1)) == 0 {
+            if self.koeff_schmutzig {
                 self.koeffizienten_anwenden();
             }
             self.sample_zaehler = self.sample_zaehler.wrapping_add(1);

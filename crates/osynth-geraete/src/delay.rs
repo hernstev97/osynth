@@ -52,8 +52,6 @@ impl DelayAnzeige {
 
 /// Maximal unterstützte Verzögerung in Sekunden (4,0 s + Reserven für Spread/Groove/Modulation).
 const MAX_VERZ_S: f64 = 4.25;
-/// Sample-Takt für Filterkoeffizienten-Updates (blockgrößen-invariant).
-const KOEFF_TAKT: u64 = 32;
 
 /// Das DSP-Gerät OSYNTH Echo (`OSY-125`).
 pub struct Delay {
@@ -274,7 +272,7 @@ impl Geraet for Delay {
         let mut duck_max = 0.0f64;
 
         for i in 0..n {
-            if self.koeff_schmutzig || (self.sample_zaehler & (KOEFF_TAKT - 1)) == 0 {
+            if self.koeff_schmutzig {
                 self.koeffizienten_anwenden();
             }
             self.sample_zaehler = self.sample_zaehler.wrapping_add(1);
@@ -417,7 +415,7 @@ impl Geraet for Delay {
         az.zeit_ms[0].setzen((self.verz[0].aktuelle_verzoegerung() * 1000.0 / self.sr) as f32);
         az.zeit_ms[1].setzen((self.verz[1].aktuelle_verzoegerung() * 1000.0 / self.sr) as f32);
         az.ducking_db.setzen(duck_max as f32);
-        az.aktiv.store(wet_max_l > 1e-4 || wet_max_r > 1e-4 || self.einstellung.freeze, Ordering::Relaxed);
+        az.aktiv.store(wet_max_l > 1e-4 || wet_max_r > 1e-4, Ordering::Relaxed);
     }
 
     fn zuruecksetzen(&mut self) {

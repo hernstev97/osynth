@@ -73,6 +73,9 @@ struct Durchgang {
     /// Spitzen, um `KERN − 1 + spanne − VERZUG` verzögert (passend zum Sample am Ausgang)
     ring_p: Box<[f64]>,
     pos_p: usize,
+    /// Noch abzuarbeitende Samples nach letztem Nicht-Null-Eingang (Stille-Schnellpfad, bitgenau)
+    aktiv_rest: usize,
+    aktiv_voll: usize,
 }
 
 impl Durchgang {
@@ -85,6 +88,7 @@ impl Durchgang {
         let mut glatt = Dreieck::neu(spanne);
         glatt.spanne(spanne);
         let lang_ring = kern - 1 + spanne;
+        let aktiv_voll = 2 * (kern + spanne) + (VERZUG_LANG - VERZUG) + 16;
         Durchgang {
             spitze: Zwischenspitze::neu(),
             lang: lang.then(Langspitze::neu),
@@ -101,6 +105,8 @@ impl Durchgang {
             pos: 0,
             ring_p: vec![0.0; lang_ring - verzug].into_boxed_slice(),
             pos_p: 0,
+            aktiv_rest: 0,
+            aktiv_voll,
         }
     }
 
@@ -109,6 +115,13 @@ impl Durchgang {
     /// begrenzt wird (für die Anzeige).
     #[inline]
     fn schritt(&mut self, x: f64, art: Wachart, ziel: f64, messen: bool) -> (f64, f64) {
+        if x != 0.0 {
+            self.aktiv_rest = self.aktiv_voll;
+        } else if self.aktiv_rest == 0 && self.huelle == 0.0 && self.sockel == 0.0 {
+            return (0.0, 0.0);
+        } else if self.aktiv_rest > 0 {
+            self.aktiv_rest -= 1;
+        }
         // (gemeldet wird die Spitze nur aus dem zweiten Durchgang; hier dient sie der Absenkung)
         let (mut p_anzeige, mut p) = if art == Wachart::WahreSpitze || messen {
             let voll = self.spitze.schritt(x);
@@ -122,7 +135,10 @@ impl Durchgang {
             // bis beide dasselbe Stück beurteilen. Es zählt der größere.
             let alt = self.kurz_ring[self.kurz_pos];
             self.kurz_ring[self.kurz_pos] = p;
-            self.kurz_pos = (self.kurz_pos + 1) % self.kurz_ring.len();
+            self.kurz_pos += 1;
+            if self.kurz_pos == self.kurz_ring.len() {
+                self.kurz_pos = 0;
+            }
             p = alt;
             if art == Wachart::WahreSpitze {
                 p = p.max(lang.schritt(x));
@@ -168,6 +184,7 @@ impl Durchgang {
             l.zuruecksetzen();
         }
         self.kurz_ring = [0.0; VERZUG_LANG - VERZUG];
+        self.aktiv_rest = 0;
         self.kurz_pos = 0;
         self.halten.zuruecksetzen();
         self.huelle = 0.0;

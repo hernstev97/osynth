@@ -55,6 +55,45 @@ impl MehrphasenLfo {
         }
     }
 
+    /// Rückt die Phase in O(1) um `n` Samples weiter (für Stille-Schnellpfad ohne Drift).
+    #[inline]
+    pub fn weiter_n(&mut self, rate_hz: f64, abtastrate: f64, n: usize) {
+        let inc = (rate_hz.clamp(0.0, abtastrate * 0.25)) / abtastrate.max(1000.0) * n as f64;
+        self.phase = (self.phase + inc).rem_euclid(1.0);
+        self.drift_b = (self.drift_b + inc * 1.618_033_988_7).rem_euclid(1.0);
+        self.drift_c = (self.drift_c + inc * 0.707_106_781_2).rem_euclid(1.0);
+    }
+
+    /// Basis-Quadratur `(sin, cos)` der 3 Drift-Teiltöne (einmal je Sample statt 3×N `sin()`).
+    #[inline]
+    pub fn drift_basis(&self) -> [(f64, f64); 3] {
+        [
+            (TAU * self.phase).sin_cos(),
+            (TAU * self.drift_b).sin_cos(),
+            (TAU * self.drift_c).sin_cos(),
+        ]
+    }
+
+    /// Vorberechnete `(sin, cos)`-Versatztabelle für `N` gleichmäßig verteilte Drift-Phasen (`i / N`).
+    pub fn drift_tabelle<const N: usize>() -> [[(f64, f64); 3]; N] {
+        std::array::from_fn(|i| {
+            let v = i as f64 / N as f64;
+            [
+                (TAU * v).sin_cos(),
+                (TAU * (v * 1.37)).sin_cos(),
+                (TAU * (v * 2.19)).sin_cos(),
+            ]
+        })
+    }
+
+    /// Exakter Drift-Wert aus Basis-Quadratur und vorbereitetem Phasenversatz `sin(a+b) = sin(a)cos(b) + cos(a)sin(b)`.
+    #[inline]
+    pub fn drift_aus_basis(b: &[(f64, f64); 3], s: &[(f64, f64); 3]) -> f64 {
+        0.55 * (b[0].0 * s[0].1 + b[0].1 * s[0].0)
+            + 0.30 * (b[1].0 * s[1].1 + b[1].1 * s[1].0)
+            + 0.15 * (b[2].0 * s[2].1 + b[2].1 * s[2].0)
+    }
+
     /// Aktuelle Phase in `[0, 1)`.
     #[inline]
     pub fn phase(&self) -> f64 {
@@ -128,22 +167,20 @@ impl EnsembleLfo {
         }
     }
 
-    /// Liefert die 3 um 120° versetzten Ensemble-Werte in `[-1, 1]`.
-    /// `schnell_anteil`: Mischanteil des ~6-Hz-Vibratos (`0.0..=0.5`, klassisch ~`0.24`).
-    /// `versatz`: zusätzlicher globaler Phasenversatz in `[0, 1)` (z. B. für Stereo-Phase).
+    /// Liefert die 3 um 120° versetzten Ensemble-Werte in `[-1, 1]` (exakte 120°-Additionstheoreme:
+    /// 2 `sin_cos()` statt 6 `sin()`).
     #[inline]
     pub fn werte(&self, schnell_anteil: f64, versatz: f64) -> [f64; 3] {
-        const DRITTEL: f64 = 1.0 / 3.0;
+        const SQRT3_HALB: f64 = 0.866_025_403_784_438_6;
         let k = schnell_anteil.clamp(0.0, 0.5);
         let m = 1.0 - k;
-        let mut aus = [0.0; 3];
-        for (i, slot) in aus.iter_mut().enumerate() {
-            let ph_off = i as f64 * DRITTEL + versatz;
-            let s_l = (TAU * (self.phase_langsam + ph_off)).sin();
-            let s_s = (TAU * (self.phase_schnell + i as f64 * DRITTEL + versatz * 0.5)).sin();
-            *slot = m * s_l + k * s_s;
-        }
-        aus
+        let (sl0, cl0) = (TAU * (self.phase_langsam + versatz)).sin_cos();
+        let (ss0, cs0) = (TAU * (self.phase_schnell + versatz * 0.5)).sin_cos();
+        let sl1 = -0.5 * sl0 + SQRT3_HALB * cl0;
+        let sl2 = -0.5 * sl0 - SQRT3_HALB * cl0;
+        let ss1 = -0.5 * ss0 + SQRT3_HALB * cs0;
+        let ss2 = -0.5 * ss0 - SQRT3_HALB * cs0;
+        [m * sl0 + k * ss0, m * sl1 + k * ss1, m * sl2 + k * ss2]
     }
 
     #[inline]
@@ -364,9 +401,68 @@ pub struct DaempfungsFilter {
     hf_misch: f64,
 }
 
+/// Gemeinsame vorberechnete Parameter für alle Kanäle eines FDN (spart wiederholte `exp`/`ln`).
+#[derive(Clone, Copy, Debug)]
+pub struct DaempfungsSatz {
+    sr: f64,
+    a_xover: f64,
+    a_damp: f64,
+    k_mid: f64,
+    k_low: f64,
+    k_hi: f64,
+    freeze: bool,
+}
+
+impl DaempfungsSatz {
+    pub fn neu(decay_s: f64, bass_mult: f64, uebergang_hz: f64, daempfung_hz: f64, freeze: bool, abtastrate: f64) -> Self {
+        const LN10_MAL_3: f64 = 3.0 * std::f64::consts::LN_10;
+        let sr = abtastrate.max(1000.0);
+        let fx = uebergang_hz.clamp(60.0, sr * 0.25);
+        let a_xover = 1.0 - (-TAU * fx / sr).exp();
+        let fd = daempfung_hz.clamp(400.0, sr * 0.48);
+        let a_damp = 1.0 - (-TAU * fd / sr).exp();
+        if freeze {
+            return DaempfungsSatz { sr, a_xover, a_damp, k_mid: 0.0, k_low: 0.0, k_hi: 0.0, freeze: true };
+        }
+        let t_mid = decay_s.clamp(0.15, 60.0);
+        let t_low = (t_mid * bass_mult.clamp(0.2, 3.0)).clamp(0.12, 80.0);
+        let hell_norm = ((fd.ln() - 500.0f64.ln()) / (20_000.0f64.ln() - 500.0f64.ln())).clamp(0.0, 1.0);
+        let hf_verhaeltnis = 0.12 + 0.86 * hell_norm * hell_norm;
+        let t_hi = (t_mid * hf_verhaeltnis).clamp(0.06, t_mid);
+        DaempfungsSatz {
+            sr,
+            a_xover,
+            a_damp,
+            k_mid: -LN10_MAL_3 / t_mid,
+            k_low: -LN10_MAL_3 / t_low,
+            k_hi: -LN10_MAL_3 / t_hi,
+            freeze: false,
+        }
+    }
+}
+
 impl DaempfungsFilter {
     pub fn neu() -> Self {
         Self::default()
+    }
+
+    /// Koeffizienten aus einem gemeinsamen [`DaempfungsSatz`] übernehmen (für 8-/16-Kanal-FDNs).
+    #[inline]
+    pub fn konfigurieren_mit(&mut self, tau_s: f64, s: &DaempfungsSatz) {
+        let tau = tau_s.clamp(1.0 / s.sr, 2.0);
+        self.a_xover = s.a_xover;
+        self.a_damp = s.a_damp;
+        if s.freeze {
+            self.g_mid = 1.0;
+            self.g_low = 1.0;
+            self.hf_misch = 0.0;
+            return;
+        }
+        self.g_mid = (s.k_mid * tau).exp().clamp(0.0, 0.9999);
+        self.g_low = (s.k_low * tau).exp().clamp(0.0, 0.9999);
+        let g_hi = (s.k_hi * tau).exp().clamp(0.0, self.g_mid);
+        let faktor = if self.g_mid > 1e-9 { (g_hi / self.g_mid).clamp(0.0, 1.0) } else { 1.0 };
+        self.hf_misch = (1.0 - faktor).clamp(0.0, 0.96);
     }
 
     /// Koeffizienten für eine Leitung der Dauer `tau_s` (Sekunden) bei `abtastrate` berechnen.
@@ -381,38 +477,8 @@ impl DaempfungsFilter {
         freeze: bool,
         abtastrate: f64,
     ) {
-        let sr = abtastrate.max(1000.0);
-        let tau = tau_s.clamp(1.0 / sr, 2.0);
-        let fx = uebergang_hz.clamp(60.0, sr * 0.25);
-        self.a_xover = 1.0 - (-TAU * fx / sr).exp();
-
-        let fd = daempfung_hz.clamp(400.0, sr * 0.48);
-        self.a_damp = 1.0 - (-TAU * fd / sr).exp();
-
-        if freeze {
-            self.g_mid = 1.0;
-            self.g_low = 1.0;
-            self.hf_misch = 0.0;
-            return;
-        }
-
-        let t_mid = decay_s.clamp(0.15, 60.0);
-        let t_low = (t_mid * bass_mult.clamp(0.2, 3.0)).clamp(0.12, 80.0);
-        // g = 10^(-3 * tau / T60) -> genau −60 dB nach T60 Sekunden
-        self.g_mid = 10.0f64.powf(-3.0 * tau / t_mid).clamp(0.0, 0.9999);
-        self.g_low = 10.0f64.powf(-3.0 * tau / t_low).clamp(0.0, 0.9999);
-
-        // Höhen-Dämpfung: je tiefer `daempfung_hz`, desto stärker wird der Höhenanteil gegenüber
-        // dem Mitten-T60 gedämpft. Bei 20 kHz praktisch aus (0), bei 1 kHz starke natürliche Luftabsorption.
-        let hell_norm = ((fd.ln() - 500.0f64.ln()) / (20_000.0f64.ln() - 500.0f64.ln())).clamp(0.0, 1.0);
-        // Ziel-Verhältnis T60_high / T60_mid: von ~0.12 (dunkel) bis ~0.95 (sehr hell)
-        let hf_verhaeltnis = 0.12 + 0.86 * hell_norm * hell_norm;
-        let t_hi = (t_mid * hf_verhaeltnis).clamp(0.06, t_mid);
-        let g_hi = 10.0f64.powf(-3.0 * tau / t_hi).clamp(0.0, self.g_mid);
-        // Ausgang der HF-Stufe: y = (1 - m) * y1 + m * lp(y1)
-        // Bei Nyquist ist lp ≈ 0, also Verstärkung ≈ (1 - m); gewählt zu g_hi / g_mid!
-        let faktor = if self.g_mid > 1e-9 { (g_hi / self.g_mid).clamp(0.0, 1.0) } else { 1.0 };
-        self.hf_misch = (1.0 - faktor).clamp(0.0, 0.96);
+        let satz = DaempfungsSatz::neu(decay_s, bass_mult, uebergang_hz, daempfung_hz, freeze, abtastrate);
+        self.konfigurieren_mit(tau_s, &satz);
     }
 
     #[inline]
@@ -465,16 +531,18 @@ impl DuckingFolger {
         let a = if pegel > self.huell { self.a_att } else { self.a_rel };
         self.huell = bereinigen(self.huell + a * (pegel - self.huell));
         let s = staerke.clamp(0.0, 1.0);
-        if s <= 1e-6 || self.huell <= 1e-6 {
+        // Lineare Schwelle für −34 dBFS (`10^(-34/20)`): spart `log10` + `exp` bei Stille/leisen Pegeln
+        const SCHWELLE_LIN: f64 = 0.019_952_623_149_688_796;
+        if s <= 1e-6 || self.huell <= SCHWELLE_LIN {
             self.akt_gr_db = 0.0;
             return 1.0;
         }
         // Weiche Ducking-Kurve: ab ca. −34 dBFS spürbar, bei 0 dBFS bis zu −24 dB Absenkung bei 100 %
-        let det_db = 20.0 * self.huell.max(1e-6).log10();
+        let det_db = 20.0 * self.huell.log10();
         let ueber = (det_db + 34.0).max(0.0);
         let gr_db = (ueber * 0.72 * s).min(24.0 * s);
         self.akt_gr_db = gr_db;
-        10.0f64.powf(-gr_db / 20.0)
+        crate::bausteine::glaettung::db_zu_faktor(-gr_db)
     }
 
     /// Aktuelle Ducking-Pegelminderung in dB (≥ 0, für die Anzeige).

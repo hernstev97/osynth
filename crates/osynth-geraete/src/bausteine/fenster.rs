@@ -19,12 +19,13 @@ pub struct Rechteck {
     pos: usize,
     summe: f64,
     fenster: usize,
+    inv_fenster: f64,
 }
 
 impl Rechteck {
     /// `max_fenster`: größte Fensterlänge, die je eingestellt wird
     pub fn neu(max_fenster: usize) -> Rechteck {
-        Rechteck { ring: vec![0.0; max_fenster.max(1) + 1].into_boxed_slice(), pos: 0, summe: 0.0, fenster: 1 }
+        Rechteck { ring: vec![0.0; max_fenster.max(1) + 1].into_boxed_slice(), pos: 0, summe: 0.0, fenster: 1, inv_fenster: 1.0 }
     }
 
     /// Fensterlänge in Samples (1 = kein Mitteln). Kostet einmal `fenster` Additionen.
@@ -32,6 +33,7 @@ impl Rechteck {
         let w = samples.clamp(1, self.ring.len() - 1);
         if w != self.fenster {
             self.fenster = w;
+            self.inv_fenster = 1.0 / w as f64;
             self.nachrechnen();
         }
     }
@@ -65,7 +67,7 @@ impl Rechteck {
             self.pos = 0;
             self.nachrechnen();
         }
-        self.summe / self.fenster as f64
+        self.summe * self.inv_fenster
     }
 
     /// Ring mit `wert` füllen (Ruhezustand: das Mittel ist dann `wert`).

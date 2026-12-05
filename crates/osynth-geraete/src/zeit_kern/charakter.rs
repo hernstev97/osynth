@@ -3,23 +3,48 @@
 //! * [`BbdStufe`]: warmes BBD-Tiefpass-Roll-Off, weiche Compander-Dynamik, analoge Wärme.
 //! * [`VintageDigitalStufe`]: 1970s / 1980s / Lo-Fi Bandbreitenbegrenzung & sanfte Körnigkeit.
 //! * [`FeedbackLimiter`]: transparente Begrenzung & musikalische Selbstoszillation (bis 115 % Feedback).
-use super::modulation::{DcBlocker, EinpolHochpass, EinpolTiefpass, LfoWelle, MehrphasenLfo, TptSvf};
+use super::modulation::{DcBlocker, EinpolHochpass, EinpolTiefpass, MehrphasenLfo, TptSvf};
 use super::verzoegerung::bereinigen;
+
+/// Vorberechnete Parameter für [`asymmetrisch_tanh`] (spart das doppelte `tanh` & die Division
+/// je Kanal/Leitung bei gleichem Antrieb und Vorspannung).
+#[derive(Clone, Copy, Debug)]
+pub struct AsymTanh {
+    a: f64,
+    b: f64,
+    ruhe: f64,
+    inv_norm: f64,
+    aktiv: bool,
+}
+
+impl AsymTanh {
+    #[inline]
+    pub fn neu(antrieb: f64, vorspannung: f64) -> Self {
+        let a = antrieb.clamp(0.0, 6.0);
+        if a < 1e-6 {
+            return AsymTanh { a: 0.0, b: 0.0, ruhe: 0.0, inv_norm: 1.0, aktiv: false };
+        }
+        let b = vorspannung.clamp(-0.5, 0.5);
+        let ruhe = (a * b).tanh();
+        let norm = (a * (1.0 - ruhe * ruhe)).max(1e-6);
+        AsymTanh { a, b, ruhe, inv_norm: 1.0 / norm, aktiv: true }
+    }
+
+    #[inline]
+    pub fn schritt(&self, x: f64) -> f64 {
+        let x = bereinigen(x);
+        if !self.aktiv {
+            return x;
+        }
+        ((self.a * (x + self.b)).tanh() - self.ruhe) * self.inv_norm
+    }
+}
 
 /// Weiche asymmetrische Sättigung (erzeugt warme gerade 2. + ungerade 3. Harmonische) mit
 /// Kleinsignal-Verstärkung ≈ 1.
 #[inline]
 pub fn asymmetrisch_tanh(x: f64, antrieb: f64, vorspannung: f64) -> f64 {
-    let x = bereinigen(x);
-    let a = antrieb.clamp(0.0, 6.0);
-    if a < 1e-6 {
-        return x;
-    }
-    let b = vorspannung.clamp(-0.5, 0.5);
-    let ruhe = (a * b).tanh();
-    // Ableitung an x = 0 ist a * sech²(a*b) = a * (1 - ruhe²)
-    let norm = (a * (1.0 - ruhe * ruhe)).max(1e-6);
-    ((a * (x + b)).tanh() - ruhe) / norm
+    AsymTanh::neu(antrieb, vorspannung).schritt(x)
 }
 
 /// Bandmaschinen-Charakterstufe (Stereo): asymmetrische Bandsättigung, Kopf-EQ, HF-Roll-Off,
@@ -52,12 +77,11 @@ impl TapeStufe {
     #[inline]
     pub fn schritt(&mut self, l: f64, r: f64, staerke: f64) -> (f64, f64) {
         let s = staerke.clamp(0.0, 1.0);
-        let antrieb = 0.65 + 1.15 * s;
-        let bias = 0.10 * s;
+        let sat_k = AsymTanh::neu(0.65 + 1.15 * s, 0.10 * s);
         let bump = 0.12 * s;
         let mut out = [0.0; 2];
         for (ch, x) in [l, r].into_iter().enumerate() {
-            let sat = self.dc[ch].schritt(asymmetrisch_tanh(x, antrieb, bias));
+            let sat = self.dc[ch].schritt(sat_k.schritt(x));
             // Dezenter Kopf-Bass-Bump (+~1 dB unter 110 Hz) und sanfter Höhen-Roll-Off
             let tief = self.kopf_bump[ch].schritt(sat);
             let warm = sat + bump * tief;
@@ -70,13 +94,22 @@ impl TapeStufe {
     /// internen Band-LFOs weiter.
     #[inline]
     pub fn wow_flutter_ms(&mut self, intensitaet: f64) -> (f64, f64) {
+        use std::f64::consts::TAU;
+        // Vorberechnete (sin, cos) für Versatz 0,18 (Drift) und 0,31 (Sinus)
+        const WOW_OFF: [(f64, f64); 3] = [
+            (0.904_827_052_466_019_6, 0.425_779_291_565_072_7),      // TAU * 0.18
+            (0.999_867_295_212_531_1, 0.016_290_855_237_796_25),     // TAU * 0.18 * 1.37
+            (0.617_484_605_421_120_6, -0.786_582_965_788_174_6),     // TAU * 0.18 * 2.19
+        ];
+        const FLUT_OFF: (f64, f64) = (0.929_776_485_888_251_5, -0.368_124_552_684_677_9); // TAU * 0.31
         let k = intensitaet.clamp(0.0, 1.0);
         self.wow_lfo.weiter(0.47, self.abtastrate);
         self.flutter_lfo.weiter(5.85, self.abtastrate);
-        let wl = self.wow_lfo.wert(LfoWelle::Drift, 0.0);
-        let wr = self.wow_lfo.wert(LfoWelle::Drift, 0.18);
-        let fl = self.flutter_lfo.wert(LfoWelle::Sinus, 0.0);
-        let fr = self.flutter_lfo.wert(LfoWelle::Sinus, 0.31);
+        let wb = self.wow_lfo.drift_basis();
+        let wl = 0.55 * wb[0].0 + 0.30 * wb[1].0 + 0.15 * wb[2].0;
+        let wr = MehrphasenLfo::drift_aus_basis(&wb, &WOW_OFF);
+        let (fl, fc) = (TAU * self.flutter_lfo.phase()).sin_cos();
+        let fr = fl * FLUT_OFF.1 + fc * FLUT_OFF.0;
         let ms_l = k * (wl * 1.15 + fl * 0.16);
         let ms_r = k * (wr * 1.15 + fr * 0.16);
         (ms_l, ms_r)
@@ -119,6 +152,7 @@ impl BbdStufe {
 
     #[inline]
     pub fn schritt(&mut self, l: f64, r: f64) -> (f64, f64) {
+        let sat_k = AsymTanh::neu(1.15, 0.06);
         let mut out = [0.0; 2];
         for (ch, x) in [l, r].into_iter().enumerate() {
             let x = bereinigen(x);
@@ -127,7 +161,7 @@ impl BbdStufe {
             self.env[ch] = bereinigen(self.env[ch] + k * (a_in - self.env[ch]));
             // Sanfter Compander: verdichtet laute Spitzen leicht, bewahrt Wärme bei mittleren Pegeln
             let comp = 1.0 / (1.0 + 0.35 * self.env[ch]);
-            let sat = asymmetrisch_tanh(x * comp, 1.15, 0.06);
+            let sat = sat_k.schritt(x * comp);
             let fil = self.lp[ch].tiefpass(sat);
             out[ch] = self.dc[ch].schritt(fil);
         }
@@ -261,11 +295,21 @@ impl VintageDigitalStufe {
         let blende = ((ax - 1.0e-4) / 1.2e-3).clamp(0.0, 1.0);
         // Sanfte Kompression vor der Stufenrundung sorgt dafür, dass die Körnigkeit über den gesamten
         // musikalischen Arbeitsbereich (−36 bis −3 dBFS) gleichmäßig greifbar bleibt
-        let mu = 12.0;
-        let k = (1.0 + mu * ax).ln() / (1.0 + mu).ln();
+        const MU: f64 = 12.0;
+        const LN_1_PLUS_MU: f64 = 2.5649493574615367; // (1.0 + 12.0).ln()
+        const INV_LN_1_PLUS_MU: f64 = 1.0 / LN_1_PLUS_MU;
+        let k = (1.0 + MU * ax).ln() * INV_LN_1_PLUS_MU;
         let kq = (k * stufen).round() / stufen;
-        let q = (((1.0 + mu).powf(kq) - 1.0) / mu).copysign(x);
+        let q = (((kq * LN_1_PLUS_MU).exp() - 1.0) * (1.0 / MU)).copysign(x);
         x + (q - x) * (misch * blende)
+    }
+
+    /// O(1)-Phasenfortschritt über `n` stille Samples bei leeren Filterzuständen (blockgrößen-invariant).
+    #[inline]
+    pub fn vorruecken_stille(&mut self, n: usize) {
+        if self.modus != VintageDigitalModus::Klar && self.sh_rate > 0.0 && self.sh_misch > 0.0 && n > 0 {
+            self.sh_phase = (self.sh_phase + (self.sh_rate / self.abtastrate) * n as f64).rem_euclid(1.0);
+        }
     }
 
     #[inline]
@@ -288,6 +332,7 @@ impl VintageDigitalStufe {
                 sh_takt = true;
             }
         }
+        let sat = AsymTanh::neu(drive, asym);
         let mut out = [0.0; 2];
         for (ch, x) in [l, r].into_iter().enumerate() {
             let x = bereinigen(x);
@@ -299,7 +344,7 @@ impl VintageDigitalStufe {
                 }
                 y = pre + (self.sh_halt[ch] - pre) * self.sh_misch;
             }
-            y = asymmetrisch_tanh(y, drive, asym);
+            y = sat.schritt(y);
             y = Self::weiche_koernung(y, stufen, misch);
             if (self.ton_gain - 1.0).abs() > 1e-4 {
                 y = self.ton[ch].glocke(y, self.ton_gain);
@@ -367,11 +412,10 @@ impl FeedbackLimiter {
         let p = 0.5 * (l * l + r * r);
         let k = if p > self.rms { self.a_att } else { self.a_rel };
         self.rms = bereinigen(self.rms + k * (p - self.rms));
-        let rms_amp = self.rms.sqrt();
-        // Sanfter automatischer Rückregel-Faktor, sobald der Dauerpegel im Loop über 0,75 * Decke steigt
+        // Quadrat-Schwelle spart `sqrt()` + `powf()` auf fast allen Samples
         let ziel_amp = 0.75 * self.decke;
-        let g = if rms_amp > ziel_amp {
-            (ziel_amp / rms_amp).powf(0.65)
+        let g = if self.rms > ziel_amp * ziel_amp {
+            (ziel_amp / self.rms.sqrt()).powf(0.65)
         } else {
             1.0
         };
@@ -417,13 +461,12 @@ impl FetStufe {
     #[inline]
     pub fn schritt(&mut self, l: f64, r: f64, staerke: f64) -> (f64, f64) {
         let s = staerke.clamp(0.0, 1.0);
-        let antrieb = 0.85 + 1.45 * s;
-        let bias = 0.14 * s;
+        let sat_k = AsymTanh::neu(0.85 + 1.45 * s, 0.14 * s);
         let g = 1.0 + (self.praesenz_gain - 1.0) * (0.55 + 0.45 * s);
         let mut out = [0.0; 2];
         for (ch, x) in [l, r].into_iter().enumerate() {
             let x = self.hp[ch].schritt(bereinigen(x));
-            let sat = self.dc[ch].schritt(asymmetrisch_tanh(x, antrieb, bias));
+            let sat = self.dc[ch].schritt(sat_k.schritt(x));
             let eq = self.praesenz[ch].glocke(sat, g);
             out[ch] = self.lp[ch].schritt(eq);
         }
@@ -466,12 +509,11 @@ impl OptoStufe {
     #[inline]
     pub fn schritt(&mut self, l: f64, r: f64, staerke: f64) -> (f64, f64) {
         let s = staerke.clamp(0.0, 1.0);
-        let antrieb = 0.75 + 1.25 * s;
-        let bias = 0.18 * s;
+        let sat_k = AsymTanh::neu(0.75 + 1.25 * s, 0.18 * s);
         let g = 1.0 + (self.koerper_gain - 1.0) * (0.60 + 0.40 * s);
         let mut out = [0.0; 2];
         for (ch, x) in [l, r].into_iter().enumerate() {
-            let sat = self.dc[ch].schritt(asymmetrisch_tanh(bereinigen(x), antrieb, bias));
+            let sat = self.dc[ch].schritt(sat_k.schritt(bereinigen(x)));
             let warm = self.koerper[ch].glocke(sat, g);
             out[ch] = self.lp[ch].tiefpass(warm);
         }

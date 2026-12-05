@@ -64,13 +64,21 @@ fn bessel_i0(x: f64) -> f64 {
 /// Eine Mipmap-Stufe mit festem Dezimierungsfaktor (`1, 1, 2, 2, 4, 4, 8, 8`).
 #[derive(Clone, Debug)]
 struct MipStufe {
-    /// Dezimierungsfaktor gegenüber der Basisstufe (1, 2, 4, 8)
-    dezim: usize,
+    /// Kehrwert des Dezimierungsfaktors (`1.0 / dezim`, spart Division je Sample)
+    inv_dezim: f64,
     /// Maximale Schrittweite `rate` (in Original-Frames je Ausgabesample), für die diese
     /// Stufe aliasingfrei ist.
     max_rate: f64,
     l: Box<[f32]>,
     r: Box<[f32]>,
+}
+
+/// Vorab aufgelöste Sinc-Tabelle für heißen Stimmen-Loop ohne wiederholte `OnceLock`-Prüfung.
+pub type SincTabelle = [[f32; SINC_TAPS]; SINC_PHASEN + 1];
+
+#[inline]
+pub fn sinc_tabelle_holen() -> &'static SincTabelle {
+    sinc_tabelle()
 }
 
 /// Vorbereitetes Stereo-Sample mit Bandbegrenzungs-Mipmaps (erzeugt außerhalb des Audio-Threads).
@@ -128,7 +136,7 @@ impl SamplerAudio {
         let mut stufen = Vec::with_capacity(plan.len());
         // Stufe 0: Original
         stufen.push(MipStufe {
-            dezim: 1,
+            inv_dezim: 1.0,
             max_rate: 1.0,
             l: l0.clone().into_boxed_slice(),
             r: r0.clone().into_boxed_slice(),
@@ -153,7 +161,7 @@ impl SamplerAudio {
             } else {
                 (halb_l.clone(), halb_r.clone())
             };
-            stufen.push(MipStufe { dezim: akt_dezim, max_rate, l: fl.into_boxed_slice(), r: fr.into_boxed_slice() });
+            stufen.push(MipStufe { inv_dezim: 1.0 / akt_dezim as f64, max_rate, l: fl.into_boxed_slice(), r: fr.into_boxed_slice() });
         }
 
         // Sinc-Tabelle schon außerhalb des Audio-Threads anlegen
@@ -179,10 +187,14 @@ impl SamplerAudio {
     /// Null Speicherreservierung.
     #[inline]
     pub fn lesen(&self, pos: f64, rate_abs: f64) -> (f64, f64) {
+        self.lesen_mit(pos, rate_abs, sinc_tabelle())
+    }
+
+    #[inline]
+    pub fn lesen_mit(&self, pos: f64, rate_abs: f64, tab: &SincTabelle) -> (f64, f64) {
         if self.stufen.is_empty() || self.frames == 0 {
             return (0.0, 0.0);
         }
-        let tab = sinc_tabelle();
         let r = rate_abs.max(0.0);
         // Stufe 0 genügt bei Abwärts- oder 1:1-Wiedergabe
         if r <= 1.0 || self.stufen.len() == 1 {
@@ -220,7 +232,7 @@ fn stufe_lesen(st: &MipStufe, pos_basis: f64, tab: &[[f32; SINC_TAPS]; SINC_PHAS
     if n == 0 {
         return (0.0, 0.0);
     }
-    let pos = pos_basis / st.dezim as f64;
+    let pos = pos_basis * st.inv_dezim;
     if !pos.is_finite() {
         return (0.0, 0.0);
     }

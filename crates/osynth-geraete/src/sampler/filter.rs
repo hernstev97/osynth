@@ -83,6 +83,73 @@ impl AdaaSoft {
     }
 }
 
+/// Vorberechnete Koeffizienten für SVF (2-Pol & 4-Pol) und 4-Pol-Ladder (einmal je `(g, reso)` statt 4–8× je Sample).
+#[derive(Clone, Copy, Debug)]
+struct FilterKoeff {
+    k2: f64,
+    k2_sqrt: f64,
+    a1_2: f64,
+    a2_2: f64,
+    a3_2: f64,
+    k4: f64,
+    a1_4: f64,
+    a2_4: f64,
+    a3_4: f64,
+    big_g: f64,
+    g2: f64,
+    g3: f64,
+    k_lad: f64,
+    inv_denom_lad: f64,
+    fett_mul: f64,
+    boost_k2: f64,
+    sanft_mul: f64,
+}
+
+impl Default for FilterKoeff {
+    fn default() -> Self {
+        Self::neu(0.1, 0.0)
+    }
+}
+
+impl FilterKoeff {
+    #[inline]
+    fn neu(g: f64, reso: f64) -> Self {
+        let k2 = (std::f64::consts::SQRT_2 * (1.0 - reso * 0.955)).max(0.06);
+        let a1_2 = 1.0 / (1.0 + g * (g + k2));
+        let a2_2 = g * a1_2;
+        let a3_2 = g * a2_2;
+        let k4 = (std::f64::consts::SQRT_2 * (1.0 - reso * 0.88)).max(0.16);
+        let a1_4 = 1.0 / (1.0 + g * (g + k4));
+        let a2_4 = g * a1_4;
+        let a3_4 = g * a2_4;
+        let big_g = g / (1.0 + g);
+        let g2 = big_g * big_g;
+        let g3 = g2 * big_g;
+        let g4 = g2 * g2;
+        let k_lad = reso.clamp(0.0, 1.0) * 3.85;
+        let inv_denom_lad = 1.0 / (1.0 + k_lad * g4);
+        FilterKoeff {
+            k2,
+            k2_sqrt: k2.sqrt(),
+            a1_2,
+            a2_2,
+            a3_2,
+            k4,
+            a1_4,
+            a2_4,
+            a3_4,
+            big_g,
+            g2,
+            g3,
+            k_lad,
+            inv_denom_lad,
+            fett_mul: 1.0 + 0.55 * k_lad,
+            boost_k2: k2 * (1.0 + reso * 6.0),
+            sanft_mul: 1.0 + 0.12 * reso,
+        }
+    }
+}
+
 /// Ein Zustandsvariablenfilter (TPT-SVF, Simper/Zavalishin) in 64 Bit.
 #[derive(Clone, Copy, Debug, Default)]
 struct Svf {
@@ -97,12 +164,9 @@ impl Svf {
         self.ic2 = 0.0;
     }
 
-    /// Rechnet einen Schritt und liefert `(lp, bp, hp)`.
+    /// Rechnet einen Schritt mit vorberechneten `(a1, a2, a3, k)` und liefert `(lp, bp, hp)`.
     #[inline]
-    fn schritt(&mut self, v0: f64, g: f64, k: f64) -> (f64, f64, f64) {
-        let a1 = 1.0 / (1.0 + g * (g + k));
-        let a2 = g * a1;
-        let a3 = g * a2;
+    fn schritt_k(&mut self, v0: f64, a1: f64, a2: f64, a3: f64, k: f64) -> (f64, f64, f64) {
         let v3 = v0 - self.ic2;
         let v1 = a1 * self.ic1 + a2 * v3;
         let v2 = self.ic2 + a2 * self.ic1 + a3 * v3;
@@ -116,12 +180,9 @@ impl Svf {
         (v2, v1, hp)
     }
 
-    /// Wie `schritt`, aber mit sanfter `tanh`-Sättigung im Bandpass-Rückkopplungszweig (Rau/Gritty, A).
+    /// Wie `schritt_k`, aber mit sanfter `tanh`-Sättigung im Bandpass-Rückkopplungszweig (Rau/Gritty, A).
     #[inline]
-    fn schritt_rau(&mut self, v0: f64, g: f64, k: f64, saett: f64) -> (f64, f64, f64) {
-        let a1 = 1.0 / (1.0 + g * (g + k));
-        let a2 = g * a1;
-        let a3 = g * a2;
+    fn schritt_rau_k(&mut self, v0: f64, a1: f64, a2: f64, a3: f64, k: f64, saett: f64) -> (f64, f64, f64) {
         let v3 = v0 - self.ic2;
         let v1 = a1 * self.ic1 + a2 * v3;
         let v1_s = if saett > 1e-4 {
@@ -156,22 +217,16 @@ impl Ladder4 {
     }
 
     #[inline]
-    fn schritt(&mut self, x: f64, g: f64, res: f64, fett: bool) -> f64 {
-        let big_g = g / (1.0 + g);
-        let g2 = big_g * big_g;
-        let g3 = g2 * big_g;
-        let g4 = g2 * g2;
-        // Resonanz k in 0…3.85 (knapp unter Selbstoszillation bei 4.0, stabil für alle Sweeps)
-        let k = res.clamp(0.0, 1.0) * 3.85;
-        let big_s = g3 * self.s[0] + g2 * self.s[1] + big_g * self.s[2] + self.s[3];
+    fn schritt_k(&mut self, x: f64, c: &FilterKoeff, fett: bool) -> f64 {
+        let big_s = c.g3 * self.s[0] + c.g2 * self.s[1] + c.big_g * self.s[2] + self.s[3];
         // Bass-Kompensation bei „Fett“: hebt Eingang leicht mit `k` an, damit der Tiefbass bei
         // hoher Resonanz nicht einbricht (A).
-        let ein = if fett { x * (1.0 + 0.55 * k) } else { x };
-        let u = (ein - k * big_s) / (1.0 + k * g4);
+        let ein = if fett { x * c.fett_mul } else { x };
+        let u = (ein - c.k_lad * big_s) * c.inv_denom_lad;
         // Sanfte nichtlineare Begrenzung im Eingang der Leiter
         let mut y = tanh_schnell(u * 0.7) * (1.0 / 0.7);
         for st in &mut self.s {
-            let v = (y - *st) * big_g;
+            let v = (y - *st) * c.big_g;
             let out = v + *st;
             *st = out + v;
             y = out;
@@ -208,69 +263,64 @@ impl KanalFilter {
     }
 
     #[inline]
-    fn kern(&mut self, x: f64, typ: SamplerFilterTyp, g: f64, reso: f64, drive: f64, drive_gain: f64, drive_inv: f64) -> f64 {
+    fn kern(&mut self, x: f64, typ: SamplerFilterTyp, c: &FilterKoeff, drive: f64, drive_gain: f64, drive_inv: f64) -> f64 {
         let mut v = x;
         if drive > 1e-4 {
             v = self.adaa.schritt(v * drive_gain) * drive_inv;
         }
-        // Dämpfung k für 2-Pol-SVF: reso 0 → Butterworth (√2), reso 1 → Q ≈ 16 (k = 0,06)
-        let k2 = (std::f64::consts::SQRT_2 * (1.0 - reso * 0.955)).max(0.06);
-        // Für kaskadierte 4-Pol-SVF etwas gutmütiger dämpfen
-        let k4 = (std::f64::consts::SQRT_2 * (1.0 - reso * 0.88)).max(0.16);
 
         match typ {
             SamplerFilterTyp::Lp12Sanft => {
                 // Sanft (Lush 12): leichte Sättigung bei Resonanz + dezente Tiefen-Erhaltung (A)
-                let (lp, _, _) = self.svf1.schritt_rau(v, g, k2, 0.25 + 0.5 * drive);
-                lp * (1.0 + 0.12 * reso)
+                let (lp, _, _) = self.svf1.schritt_rau_k(v, c.a1_2, c.a2_2, c.a3_2, c.k2, 0.25 + 0.5 * drive);
+                lp * c.sanft_mul
             }
-            SamplerFilterTyp::Lp24Warm => self.ladder.schritt(v, g, reso, false),
-            SamplerFilterTyp::Lp24Fett => self.ladder.schritt(v, g, reso, true),
-            SamplerFilterTyp::Lp12Klar => self.svf1.schritt(v, g, k2).0,
+            SamplerFilterTyp::Lp24Warm => self.ladder.schritt_k(v, c, false),
+            SamplerFilterTyp::Lp24Fett => self.ladder.schritt_k(v, c, true),
+            SamplerFilterTyp::Lp12Klar => self.svf1.schritt_k(v, c.a1_2, c.a2_2, c.a3_2, c.k2).0,
             SamplerFilterTyp::Lp24Kantig => {
-                let (lp1, _, _) = self.svf1.schritt(v, g, k4);
-                let (lp2, _, _) = self.svf2.schritt(lp1, g, k4);
+                let (lp1, _, _) = self.svf1.schritt_k(v, c.a1_4, c.a2_4, c.a3_4, c.k4);
+                let (lp2, _, _) = self.svf2.schritt_k(lp1, c.a1_4, c.a2_4, c.a3_4, c.k4);
                 lp2
             }
             SamplerFilterTyp::Lp12Rau => {
-                let (lp, _, _) = self.svf1.schritt_rau(v, g, k2, 1.4 + 2.5 * drive);
+                let (lp, _, _) = self.svf1.schritt_rau_k(v, c.a1_2, c.a2_2, c.a3_2, c.k2, 1.4 + 2.5 * drive);
                 lp
             }
-            SamplerFilterTyp::Hp12Klar => self.svf1.schritt(v, g, k2).2,
+            SamplerFilterTyp::Hp12Klar => self.svf1.schritt_k(v, c.a1_2, c.a2_2, c.a3_2, c.k2).2,
             SamplerFilterTyp::Hp24Kantig => {
-                let (_, _, hp1) = self.svf1.schritt(v, g, k4);
-                let (_, _, hp2) = self.svf2.schritt(hp1, g, k4);
+                let (_, _, hp1) = self.svf1.schritt_k(v, c.a1_4, c.a2_4, c.a3_4, c.k4);
+                let (_, _, hp2) = self.svf2.schritt_k(hp1, c.a1_4, c.a2_4, c.a3_4, c.k4);
                 hp2
             }
             SamplerFilterTyp::Bp12Sanft => {
-                let (_, bp, _) = self.svf1.schritt(v, g, k2);
-                bp * k2.sqrt()
+                let (_, bp, _) = self.svf1.schritt_k(v, c.a1_2, c.a2_2, c.a3_2, c.k2);
+                bp * c.k2_sqrt
             }
             SamplerFilterTyp::Bp24Kantig => {
-                let (_, bp1, _) = self.svf1.schritt(v, g, k4);
-                let (_, bp2, _) = self.svf2.schritt(bp1, g, k4);
-                bp2 * k4
+                let (_, bp1, _) = self.svf1.schritt_k(v, c.a1_4, c.a2_4, c.a3_4, c.k4);
+                let (_, bp2, _) = self.svf2.schritt_k(bp1, c.a1_4, c.a2_4, c.a3_4, c.k4);
+                bp2 * c.k4
             }
             SamplerFilterTyp::Notch12 => {
-                let (lp, _, hp) = self.svf1.schritt(v, g, k2);
+                let (lp, _, hp) = self.svf1.schritt_k(v, c.a1_2, c.a2_2, c.a3_2, c.k2);
                 lp + hp
             }
             SamplerFilterTyp::Peak12 => {
-                let (lp, bp, hp) = self.svf1.schritt(v, g, k2);
-                let boost = 1.0 + reso * 6.0;
-                lp + hp + bp * (k2 * boost)
+                let (lp, bp, hp) = self.svf1.schritt_k(v, c.a1_2, c.a2_2, c.a3_2, c.k2);
+                lp + hp + bp * c.boost_k2
             }
         }
     }
 
     #[inline]
-    fn schritt_mit(&mut self, x: f64, typ: SamplerFilterTyp, g: f64, reso: f64, drive: f64, drive_gain: f64, drive_inv: f64, os: bool) -> f64 {
+    fn schritt_mit(&mut self, x: f64, typ: SamplerFilterTyp, c: &FilterKoeff, drive: f64, drive_gain: f64, drive_inv: f64, os: bool) -> f64 {
         let x = if x.is_finite() { x } else { 0.0 };
         if os {
             let mid = 0.5 * (self.prev_in + x);
             self.prev_in = x;
-            let y0 = self.kern(mid, typ, g, reso, drive, drive_gain, drive_inv);
-            let y1 = self.kern(x, typ, g, reso, drive, drive_gain, drive_inv);
+            let y0 = self.kern(mid, typ, c, drive, drive_gain, drive_inv);
+            let y1 = self.kern(x, typ, c, drive, drive_gain, drive_inv);
             let y = 0.25 * self.prev_os + 0.5 * y0 + 0.25 * y1;
             self.prev_os = if y1.is_finite() { y1 } else { 0.0 };
             if y.is_finite() {
@@ -281,7 +331,7 @@ impl KanalFilter {
             }
         } else {
             self.prev_in = x;
-            let y = self.kern(x, typ, g, reso, 0.0, 1.0, 1.0);
+            let y = self.kern(x, typ, c, 0.0, 1.0, 1.0);
             if y.is_finite() {
                 self.prev_os = y;
                 y
@@ -293,14 +343,16 @@ impl KanalFilter {
     }
 }
 
-/// Stereo-Filter für eine Sampler-Stimme (teilt `g` und Drive-Skalierung zwischen L und R).
+/// Stereo-Filter für eine Sampler-Stimme (teilt `FilterKoeff` und Drive-Skalierung zwischen L und R).
 #[derive(Clone, Copy, Debug)]
 pub struct StereoFilter {
     l: KanalFilter,
     r: KanalFilter,
     cache_fc: f64,
     cache_sr_os: f64,
+    cache_reso: f64,
     cache_g: f64,
+    cache_koeff: FilterKoeff,
     cache_drive: f64,
     cache_drive_gain: f64,
     cache_drive_inv: f64,
@@ -313,7 +365,9 @@ impl Default for StereoFilter {
             r: KanalFilter::default(),
             cache_fc: -1.0,
             cache_sr_os: -1.0,
+            cache_reso: -1.0,
             cache_g: 0.0,
+            cache_koeff: FilterKoeff::default(),
             cache_drive: -1.0,
             cache_drive_gain: 1.0,
             cache_drive_inv: 1.0,
@@ -336,10 +390,16 @@ impl StereoFilter {
         let os = drive > 0.01 || matches!(typ, SamplerFilterTyp::Lp12Rau | SamplerFilterTyp::Lp24Warm | SamplerFilterTyp::Lp24Fett);
         let sr_eff = if os { sr * 2.0 } else { sr };
         let fc = cutoff_hz.clamp(20.0, (sr * if os { 0.48 } else { 0.47 }).min(20_000.0));
+        let mut koeff_neu = false;
         if (fc - self.cache_fc).abs() > 1e-6 || (sr_eff - self.cache_sr_os).abs() > 1e-6 {
             self.cache_fc = fc;
             self.cache_sr_os = sr_eff;
             self.cache_g = tan_schnell(PI * fc / sr_eff);
+            koeff_neu = true;
+        }
+        if koeff_neu || (reso - self.cache_reso).abs() > 1e-6 {
+            self.cache_reso = reso;
+            self.cache_koeff = FilterKoeff::neu(self.cache_g, reso);
         }
         if (drive - self.cache_drive).abs() > 1e-6 {
             self.cache_drive = drive;
@@ -352,12 +412,12 @@ impl StereoFilter {
                 self.cache_drive_inv = 1.0;
             }
         }
-        let g = self.cache_g;
+        let c = self.cache_koeff;
         let dg = self.cache_drive_gain;
         let di = self.cache_drive_inv;
         (
-            self.l.schritt_mit(l, typ, g, reso, drive, dg, di, os),
-            self.r.schritt_mit(r, typ, g, reso, drive, dg, di, os),
+            self.l.schritt_mit(l, typ, &c, drive, dg, di, os),
+            self.r.schritt_mit(r, typ, &c, drive, dg, di, os),
         )
     }
 }
