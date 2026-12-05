@@ -38,7 +38,7 @@ impl Kennlinie {
     }
 
     pub fn aus_werten(s: &Schaltung, schwelle_db: f64, ratio: f64, knee: f64) -> Kennlinie {
-        Kennlinie { schwelle: schwelle_db, steigung: s.steigung(ratio), knie: s.knie_db(knee), grenze: s.grenze_db(ratio), weich: s.grenze.weich }
+        Kennlinie { schwelle: schwelle_db, steigung: s.steigung(ratio), knie: s.knie_db(knee, ratio), grenze: s.grenze_db(ratio), weich: s.grenze.weich }
     }
 
     /// Pegelminderung in dB (≥ 0) zum Pegel `x_db` am Detektor, **ohne** Reduktionsgrenze.

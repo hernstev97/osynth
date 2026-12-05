@@ -1475,6 +1475,15 @@ impl Abschnitt {
         }
     }
 
+    /// Alle Zustände auf 0 setzen, wenn alle gemeinsam unter `grenze` liegen (für zügiges
+    /// Ausklingen in Stille ohne Verzerrung realer Kleinsignale).
+    pub fn beruhigen(&mut self, grenze: f64) {
+        if self.ic1.iter().chain(&self.ic2).all(|v| v.abs() < grenze) {
+            self.ic1 = [0.0; 2];
+            self.ic2 = [0.0; 2];
+        }
+    }
+
     fn rampe_fertig(&mut self) {
         self.jetzt = self.ziel;
         self.pole();
@@ -1691,6 +1700,13 @@ impl Kaskade {
     pub fn zuruecksetzen(&mut self) {
         for a in self.haupt.iter_mut().chain(&mut self.korrektur) {
             a.zuruecksetzen();
+        }
+    }
+
+    /// Winzige Ausklang-Reste in allen Abschnitten unter `grenze` auf 0 setzen.
+    pub fn beruhigen(&mut self, grenze: f64) {
+        for a in self.haupt.iter_mut().chain(&mut self.korrektur) {
+            a.beruhigen(grenze);
         }
     }
 
