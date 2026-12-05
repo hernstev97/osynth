@@ -72,6 +72,10 @@ pub mod limiter;
 pub mod multiband;
 // OSY-139: OSYNTH Phaser
 pub mod phaser;
+// OSY-231: OSYNTH Opto-2A (1:1 Vintage-Silber Röhren-Opto-Leveler)
+pub mod opto2a;
+// OSY-232: OSYNTH Passiv-EQ 1A (1:1 Stahlblau Passiver Programm-EQ)
+pub mod passiv_eq1a;
 // plastische Bausteine im Rack-Stil (Kompressor)
 pub mod rack;
 // OSY-124: Flaggschiff-Reverb (Raumhall)
@@ -324,6 +328,8 @@ fn grundgroesse(art: EigenArt) -> egui::Vec2 {
         EigenArt::Flanger => flanger::GRUNDGROESSE,
         EigenArt::Phaser => phaser::GRUNDGROESSE,
         EigenArt::Analyse => analyse::GRUNDGROESSE,
+        EigenArt::Opto2a => opto2a::GRUNDGROESSE,
+        EigenArt::PassivEq1a => passiv_eq1a::GRUNDGROESSE,
     };
     g + vec2(0.0, KOPF_H)
 }
@@ -346,6 +352,8 @@ fn mindestgroesse(art: EigenArt) -> egui::Vec2 {
         EigenArt::Flanger => flanger::MINDESTGROESSE + vec2(0.0, KOPF_H),
         EigenArt::Phaser => phaser::MINDESTGROESSE + vec2(0.0, KOPF_H),
         EigenArt::Analyse => analyse::MINDESTGROESSE + vec2(0.0, KOPF_H),
+        EigenArt::Opto2a => opto2a::MINDESTGROESSE + vec2(0.0, KOPF_H),
+        EigenArt::PassivEq1a => passiv_eq1a::MINDESTGROESSE + vec2(0.0, KOPF_H),
     }
 }
 
@@ -821,6 +829,8 @@ pub fn inhalt(ui: &mut Ui, d: &mut Inhalt) -> bool {
         Some(EigenGeraet::Flanger(fl)) => flanger::fenster(&mut kind, fl, &u),
         Some(EigenGeraet::Phaser(ph)) => phaser::fenster(&mut kind, ph, &u),
         Some(EigenGeraet::Analyse(an)) => analyse::fenster(&mut kind, an, &u),
+        Some(EigenGeraet::Opto2a(op)) => opto2a::fenster(&mut kind, op, &u),
+        Some(EigenGeraet::PassivEq1a(pe)) => passiv_eq1a::fenster(&mut kind, pe, &u),
         Some(EigenGeraet::Unbekannt(_)) | None => {}
     }
     zu
@@ -907,6 +917,8 @@ pub fn hat_detailfenster(art: EigenArt) -> bool {
             | EigenArt::Flanger
             | EigenArt::Phaser
             | EigenArt::Analyse
+            | EigenArt::Opto2a
+            | EigenArt::PassivEq1a
     )
 }
 
@@ -935,6 +947,8 @@ pub fn kurz_breite(pl: &Plugin) -> Option<f32> {
         EigenArt::Flanger => flanger::KURZ_BREITE,
         EigenArt::Phaser => phaser::KURZ_BREITE,
         EigenArt::Analyse => osynth_modell::AnalyseRackBreite::default().breite_pt(),
+        EigenArt::Opto2a => opto2a::KURZ_BREITE,
+        EigenArt::PassivEq1a => passiv_eq1a::KURZ_BREITE,
     })
 }
 
@@ -963,6 +977,8 @@ pub fn kurz(ui: &mut Ui, rect: Rect, pl: &mut Plugin, engine: &Engine) {
         Some(EigenGeraet::Flanger(f)) => flanger::kurz(ui, rect, f, &u),
         Some(EigenGeraet::Phaser(p)) => phaser::kurz(ui, rect, p, &u),
         Some(EigenGeraet::Analyse(a)) => analyse::kurz(ui, rect, a, &u),
+        Some(EigenGeraet::Opto2a(o)) => opto2a::kurz(ui, rect, o, &u),
+        Some(EigenGeraet::PassivEq1a(p)) => passiv_eq1a::kurz(ui, rect, p, &u),
         Some(EigenGeraet::Unbekannt(unb)) => {
             let p = ui.painter_at(rect);
             let kasten = rect.shrink(6.0);
@@ -1105,7 +1121,9 @@ mod tests {
                 "Chorus",
                 "Flanger",
                 "Phaser",
-                "Analyse"
+                "Analyse",
+                "Opto-2A",
+                "Passiv-EQ 1A"
             ]
         );
         assert!(l.iter().all(|i| i.format == PluginFormat::Eigen && i.hersteller == "OSYNTH" && i.pfad.is_empty()));
@@ -1121,6 +1139,8 @@ mod tests {
         assert_eq!(l[13].plugin_id, osynth_modell::FLANGER_KENNUNG);
         assert_eq!(l[14].plugin_id, osynth_modell::PHASER_KENNUNG);
         assert_eq!(l[15].plugin_id, osynth_modell::ANALYSE_KENNUNG);
+        assert_eq!(l[16].plugin_id, osynth_modell::OPTO2A_KENNUNG);
+        assert_eq!(l[17].plugin_id, osynth_modell::PASSIV_EQ1A_KENNUNG);
         assert_eq!(l[0].plugin_id, osynth_modell::EQ_KENNUNG);
         assert_eq!(l[4].plugin_id, osynth_modell::MULTIBAND_KENNUNG);
         assert_eq!(l[5].plugin_id, osynth_modell::SAMPLER_KENNUNG);

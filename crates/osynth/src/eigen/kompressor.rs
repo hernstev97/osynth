@@ -1109,7 +1109,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut KompEinstellung, u: &Umfeld) {
     analog_rack::schrauben_ecken(&p_bg, &ctx, rect, 9.0, 3.6);
 
     let innen = rect.shrink2(vec2(12.0, 6.0));
-    if innen.width() < 160.0 || innen.height() < 120.0 {
+    if innen.width() < 160.0 || innen.height() < 80.0 {
         return;
     }
     let eng = innen.height() < 208.0;
@@ -1167,8 +1167,17 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut KompEinstellung, u: &Umfeld) {
 
     // 3. Zwei Reihen à 3 echte Bakelit-Potis (Schwelle, Ratio, Make-up / Attack, Release, Mix)
     let schalter_h = if eng { 19.0 } else { 21.0 };
-    let frei_h = (innen.bottom() - y - schalter_h - gap).max(94.0);
-    let reihe_h = ((frei_h - gap) * 0.5).clamp(47.0, 68.0);
+    let ein_reihe = innen.bottom() - y < 102.0;
+    let frei_h = if ein_reihe {
+        (innen.bottom() - y).max(46.0)
+    } else {
+        (innen.bottom() - y - schalter_h - gap).max(94.0)
+    };
+    let reihe_h = if ein_reihe {
+        frei_h.clamp(46.0, 68.0)
+    } else {
+        ((frei_h - gap) * 0.5).clamp(47.0, 68.0)
+    };
     let poti_r = if reihe_h < 54.0 { 10.5 } else if reihe_h < 62.0 { 13.5 } else { 15.5 };
 
     let regler_reihe = |ui: &mut Ui, e: &mut KompEinstellung, ry: f32, spalten: [u32; 3]| {

@@ -12,13 +12,13 @@ use egui_kittest::kittest::Queryable;
 use osynth::analog_rack;
 use osynth::app::{App, Start};
 use osynth::dotmatrix::{self, LedFarbe};
-use osynth::eigen::{Umfeld, analyse, aufab, chorus, clipper, delay, eq, flanger, kompressor, lfo, limiter, phaser, reverb, transient, werkzeug};
+use osynth::eigen::{Umfeld, analyse, aufab, chorus, clipper, delay, eq, flanger, kompressor, lfo, limiter, opto2a, passiv_eq1a, phaser, reverb, transient, werkzeug};
 use osynth::theme::{self, OberflaechenThema};
 use osynth::zustand::UntenReiter;
 use osynth_modell::{
     AnalyseEinstellung, AufAbEinstellung, ChorusEinstellung, ClipEinstellung, DelayEinstellung, EigenGeraet, EqEinstellung,
-    FlangerEinstellung, KompEinstellung, KompTyp, LfoEinstellung, LimiterEinstellung, PhaserEinstellung,
-    ReverbEinstellung, ReverbModus, TransientEinstellung, WerkzeugEinstellung,
+    FlangerEinstellung, KompEinstellung, KompTyp, LfoEinstellung, LimiterEinstellung, Opto2aEinstellung, PassivEq1aEinstellung,
+    PhaserEinstellung, ReverbEinstellung, ReverbModus, TransientEinstellung, WerkzeugEinstellung,
 };
 use std::time::Instant;
 
@@ -66,6 +66,8 @@ fn null_hz_idle_repaints_fuer_alle_neuen_module_in_beiden_themes() {
         fla: FlangerEinstellung,
         pha: PhaserEinstellung,
         ana: AnalyseEinstellung,
+        opto: Opto2aEinstellung,
+        peq: PassivEq1aEinstellung,
     }
     let mut z = AlleModule {
         eq: EqEinstellung::default(),
@@ -83,11 +85,13 @@ fn null_hz_idle_repaints_fuer_alle_neuen_module_in_beiden_themes() {
         fla: FlangerEinstellung::default(),
         pha: PhaserEinstellung::default(),
         ana: AnalyseEinstellung::default(),
+        opto: Opto2aEinstellung::default(),
+        peq: PassivEq1aEinstellung::default(),
     };
 
     for thema in [OberflaechenThema::NachtAlu, OberflaechenThema::AluHell] {
         let mut h = Harness::builder()
-            .with_size(vec2(2460.0, 1340.0))
+            .with_size(vec2(2460.0, 1600.0))
             .with_step_dt(1.0 / 60.0)
             .with_context_setup(move |ctx| {
                 theme::einrichten(ctx);
@@ -121,6 +125,8 @@ fn null_hz_idle_repaints_fuer_alle_neuen_module_in_beiden_themes() {
                     phaser::kurz(ui, Rect::from_min_size(pos2(1210.0, 1020.0), vec2(phaser::KURZ_BREITE, 236.0)), &mut st.pha, &u("ph1"));
                     let an_b = analyse::kurz_breite(&st.ana);
                     analyse::kurz(ui, Rect::from_min_size(pos2(1810.0, 1020.0), vec2(an_b, 236.0)), &mut st.ana, &u("an1"));
+                    opto2a::kurz(ui, Rect::from_min_size(pos2(10.0, 1270.0), vec2(opto2a::KURZ_BREITE, 236.0)), &mut st.opto, &u("op1"));
+                    passiv_eq1a::kurz(ui, Rect::from_min_size(pos2(460.0, 1270.0), vec2(passiv_eq1a::KURZ_BREITE, 236.0)), &mut st.peq, &u("pe1"));
                 },
                 AlleModule {
                     eq: z.eq.clone(),
@@ -138,6 +144,8 @@ fn null_hz_idle_repaints_fuer_alle_neuen_module_in_beiden_themes() {
                     fla: z.fla.clone(),
                     pha: z.pha.clone(),
                     ana: z.ana.clone(),
+                    opto: z.opto.clone(),
+                    peq: z.peq.clone(),
                 },
             );
         h.run_steps(6);

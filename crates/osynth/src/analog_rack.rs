@@ -296,6 +296,22 @@ impl PlattenStil {
         ist_hell: true,
     };
 
+    /// OSY-232 Passiv-EQ 1A: klassisches tiefes Stahlblau-Anthrazit (Lack-Körnung, 0 extra VRAM).
+    pub const STAHLBLAU: PlattenStil = PlattenStil {
+        oben: rgb(0x2d435b),
+        mitte: rgb(0x213347),
+        unten: rgb(0x152231),
+        textur: TexturArt::Lack,
+        tinte: rgb(0xf3efe5),
+        tinte_sub: rgba(0xf3efe5, 196),
+        akzent: rgb(0xe8a838),
+        gravur_linie: None,
+        schild_bg: rgb(0x101822),
+        schild_fg: rgb(0xf3efe5),
+        vu_metall_rahmen: true,
+        ist_hell: false,
+    };
+
     /// Passende farbige 1:1-Frontplatte für jeden der 7 Schaltungstypen des Kompressors.
     pub fn fuer_komp_typ(typ: KompTyp) -> PlattenStil {
         match typ {
