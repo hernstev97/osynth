@@ -529,7 +529,7 @@ pub fn fenster_zeigen(ctx: &egui::Context, projekt: &mut Projekt, status: &Statu
     let eq_offen = liste.iter().any(|f| finden(projekt, &f.plugin_id).is_some_and(|(_, p)| p.eigen_art() == Some(EigenArt::KanalEq)));
     let alle_eqs = if eq_offen { instanzen(ctx, projekt, engine) } else { Vec::new() };
     for mut f in liste {
-        let sc_wahl = osynth_engine::sidechain_quellen(projekt, &f.plugin_id);
+        let sc_wahl = geraete::sidechain_quellen_gepuffert(ctx, projekt, &f.plugin_id);
         let Some((kanal_name, kanal_farbe, pl)) = finden_mit_farbe(projekt, &f.plugin_id) else {
             abmelden(&f);
             continue;
@@ -969,7 +969,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, pl: &mut Plugin, engine: &Engine) {
             if kasten.width() > 20.0 && kasten.height() > 20.0 {
                 let warn = theme::amber();
                 p.rect_filled(kasten, theme::ecke_s(), warn.gamma_multiply(0.10));
-                p.rect_stroke(kasten, theme::ecke_s(), egui::Stroke::new(1.0, warn.gamma_multiply(0.45)), egui::StrokeKind::Inside);
+                p.rect_stroke(kasten, theme::ecke_s(), theme::strich(ui.pixels_per_point(), warn.gamma_multiply(0.45)), egui::StrokeKind::Inside);
                 let cx = kasten.center().x;
                 let cy = kasten.center().y;
                 p.text(

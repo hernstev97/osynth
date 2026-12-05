@@ -220,26 +220,32 @@ fn raster_frequenzen() -> impl Iterator<Item = f64> {
 
 fn raster(p: &egui::Painter, plan: &Plan) {
     let a = &plan.a;
+    let ppp = p.pixels_per_point();
+    let mut mesh = egui::Mesh::default();
+    mesh.reserve_vertices(48 * 4);
+    mesh.reserve_triangles(48 * 2);
     for f in raster_frequenzen() {
         let x = a.x_von(f);
         if x > plan.display.left() && x < plan.display.right() {
-            widgets::linie_v(p, x, plan.display.top(), plan.display.bottom(), PAL.raster);
+            kurve::raster_vlinie(&mut mesh, ppp, x, plan.display.top(), plan.display.bottom(), PAL.raster);
         }
     }
     // waagerecht: alle Stufen der gelben Skala, darunter mit gleicher Teilung weiter
     let schritt = kurve::db_schritt(a.bereich_db);
-    if !(a.unten > a.oben && schritt.is_finite() && schritt > 0.0 && a.bereich_db.is_finite() && a.bereich_db > 0.0) {
-        return;
-    }
-    let n = (a.bereich_db / schritt).floor().clamp(0.0, 64.0) as i32;
-    let mut i = n;
-    while i >= -128 {
-        let y = a.y_von(i as f64 * schritt);
-        if !y.is_finite() || y > plan.feld_unten + 1.0 {
-            break;
+    if a.unten > a.oben && schritt.is_finite() && schritt > 0.0 && a.bereich_db.is_finite() && a.bereich_db > 0.0 {
+        let n = (a.bereich_db / schritt).floor().clamp(0.0, 64.0) as i32;
+        let mut i = n;
+        while i >= -128 {
+            let y = a.y_von(i as f64 * schritt);
+            if !y.is_finite() || y > plan.feld_unten + 1.0 {
+                break;
+            }
+            kurve::raster_hlinie(&mut mesh, ppp, plan.display.left(), plan.display.right(), y, deck(PAL.raster, if i >= -n { 1.0 } else { 0.6 }));
+            i -= 1;
         }
-        widgets::linie_h(p, plan.display.left(), plan.display.right(), y, deck(PAL.raster, if i >= -n { 1.0 } else { 0.6 }));
-        i -= 1;
+    }
+    if !mesh.vertices.is_empty() {
+        p.add(egui::Shape::mesh(mesh));
     }
 }
 

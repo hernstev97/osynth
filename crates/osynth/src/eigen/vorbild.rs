@@ -287,10 +287,52 @@ pub fn linie_farbig(p: &Painter, punkte: &[Pos2], breite: f32, farbe: impl Fn(us
     flaeche_zwischen(p, &links, &rechts, &farbe, &farbe);
 }
 
-/// Gestrichelte Linie (Vorschau bei bestehender Auswahl).
+/// Gestrichelte Linie (Vorschau bei bestehender Auswahl, Grenzlinien im Multiband) –
+/// gebündelt in ein einziges `Mesh` statt hunderter `LineSegment`-Shapes.
 pub fn gestrichelt(p: &Painter, punkte: &[Pos2], breite: f32, farbe: Color32, strich: f32, luecke: f32) {
-    if punkte.len() >= 2 {
-        p.extend(Shape::dashed_line(punkte, Stroke::new(breite, farbe), strich, luecke));
+    if punkte.len() < 2 || strich <= 0.0 || breite <= 0.0 {
+        return;
+    }
+    let periode = strich + luecke.max(0.0);
+    if periode <= 0.0 {
+        return;
+    }
+    let halb = breite * 0.5;
+    let mut mesh = Mesh::default();
+    let mut strecke = 0.0f32;
+    for w in punkte.windows(2) {
+        let a = w[0];
+        let b = w[1];
+        let d = b - a;
+        let len = d.length();
+        if len <= 1e-4 {
+            continue;
+        }
+        let dir = d / len;
+        let n = vec2(-dir.y, dir.x) * halb;
+        let mut t = 0.0f32;
+        while t < len {
+            let phase = (strecke + t).rem_euclid(periode);
+            if phase < strich {
+                let seg_len = (strich - phase).min(len - t);
+                let p0 = a + dir * t;
+                let p1 = a + dir * (t + seg_len);
+                let i = mesh.vertices.len() as u32;
+                mesh.colored_vertex(p0 - n, farbe);
+                mesh.colored_vertex(p0 + n, farbe);
+                mesh.colored_vertex(p1 + n, farbe);
+                mesh.colored_vertex(p1 - n, farbe);
+                mesh.add_triangle(i, i + 1, i + 2);
+                mesh.add_triangle(i, i + 2, i + 3);
+                t += seg_len + luecke.max(0.0);
+            } else {
+                t += periode - phase;
+            }
+        }
+        strecke += len;
+    }
+    if !mesh.vertices.is_empty() {
+        p.add(Shape::mesh(mesh));
     }
 }
 

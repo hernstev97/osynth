@@ -375,14 +375,35 @@ fn polar(c: Pos2, r: f32, grad: f32) -> Pos2 {
     pos2(c.x + r * a.cos(), c.y + r * a.sin())
 }
 
+/// Adaptive Bogen-Unterteilung mit maximaler Sehnenabweichung <= 0,12 physische Pixel:
+/// optisch nicht von feinerer Teilung zu unterscheiden, spart aber 3–5× Vertices bei kleinen Reglern.
+fn bogen_schritte(radius: f32, ppp: f32, spanne_grad: f32) -> usize {
+    let max_schritt = (8.0 * 0.12 / (radius * ppp.max(1.0)).max(1.0)).sqrt().to_degrees().clamp(3.0, 14.0);
+    ((spanne_grad / max_schritt).ceil() as usize).max(2)
+}
+
 /// Bogen mit runden Enden (wie `stroke-linecap: round`).
 pub fn bogen(p: &Painter, c: Pos2, radius: f32, von: f32, bis: f32, breite: f32, farbe: Color32) {
     let (a0, a1) = if von <= bis { (von, bis) } else { (bis, von) };
-    let n = (((a1 - a0) / 3.0).ceil() as usize).max(2);
-    let punkte: Vec<Pos2> = (0..=n).map(|i| polar(c, radius, a0 + (a1 - a0) * i as f32 / n as f32)).collect();
+    let n = bogen_schritte(radius, p.pixels_per_point(), a1 - a0);
+    let mut punkte = Vec::with_capacity(n + 1);
+    for i in 0..=n {
+        punkte.push(polar(c, radius, a0 + (a1 - a0) * i as f32 / n as f32));
+    }
     p.add(egui::Shape::line(punkte, Stroke::new(breite, farbe)));
     p.circle_filled(polar(c, radius, a0), breite * 0.5, farbe);
     p.circle_filled(polar(c, radius, a1), breite * 0.5, farbe);
+}
+
+/// Dünner Bogen ohne runde Endkappen (z. B. 1-px-Chamfer-Lichtkante auf Encoder-Kappen).
+fn bogen_offen(p: &Painter, c: Pos2, radius: f32, von: f32, bis: f32, breite: f32, farbe: Color32) {
+    let (a0, a1) = if von <= bis { (von, bis) } else { (bis, von) };
+    let n = bogen_schritte(radius, p.pixels_per_point(), a1 - a0);
+    let mut punkte = Vec::with_capacity(n + 1);
+    for i in 0..=n {
+        punkte.push(polar(c, radius, a0 + (a1 - a0) * i as f32 / n as f32));
+    }
+    p.add(egui::Shape::line(punkte, Stroke::new(breite, farbe)));
 }
 
 /// Kappenton für digitale A-Encoder (Typ 1 „Zylinder // Gefräst“).
@@ -514,7 +535,7 @@ pub fn encoder_zeichnen(p: &Painter, mitte: Pos2, v: f32, stil: &ReglerStil, ton
     let r_top = (r - 1.3).max(2.0);
     p.circle_filled(mitte, r_top, top_fill);
     // Scharfe 1-px-Chamfer-Lichtkante nur oben am Zylinder (kein kugeliger Verlauf)
-    bogen(p, mitte, r_top, -62.0, 62.0, theme::linie(ppp), theme::spec_hi());
+    bogen_offen(p, mitte, r_top, -62.0, 62.0, theme::linie(ppp), theme::spec_hi());
 
     // 5. Eingelassener Zeiger-Balken
     let zw = (s * 0.048).clamp(1.8, 2.8);
@@ -560,11 +581,21 @@ pub fn regler(ui: &mut Ui, flaeche: Rect, mitte: Pos2, id: Id, wert: &mut f64, s
 // Pegelanzeigen
 // ---------------------------------------------------------------------------
 
-/// Senkrechte Pegelanzeige mit harten Farbgrenzen (grün/gelb/rot) und Spitzenmarke.
-pub fn pegel_senkrecht(p: &Painter, rect: Rect, anteil: f32, halt: f32) {
-    let ppp = p.pixels_per_point();
+/// Achsenparalleles Rechteck in ein gemeinsames `Mesh` einfügen (pixelidentisch zu `rect_filled(..., 0.0, c)`).
+#[inline]
+fn mesh_rechteck(mesh: &mut egui::Mesh, r: Rect, farbe: Color32) {
+    let i = mesh.vertices.len() as u32;
+    mesh.colored_vertex(r.left_top(), farbe);
+    mesh.colored_vertex(r.right_top(), farbe);
+    mesh.colored_vertex(r.right_bottom(), farbe);
+    mesh.colored_vertex(r.left_bottom(), farbe);
+    mesh.add_triangle(i, i + 1, i + 2);
+    mesh.add_triangle(i, i + 2, i + 3);
+}
+
+fn pegel_senkrecht_in_mesh(mesh: &mut egui::Mesh, ppp: f32, rect: Rect, anteil: f32, halt: f32) {
     let rect = crate::malen::px_rect(rect, ppp);
-    p.rect_filled(rect, 0.0, theme::oled());
+    mesh_rechteck(mesh, rect, theme::oled());
     let h = rect.height();
     let a = anteil.clamp(0.0, 1.0);
     let stufen = [(0.0, 0.74, theme::green()), (0.74, 0.90, theme::yellow()), (0.90, 1.0, theme::red())];
@@ -572,20 +603,32 @@ pub fn pegel_senkrecht(p: &Painter, rect: Rect, anteil: f32, halt: f32) {
         if a > von {
             let oben = rect.bottom() - h * a.min(bis);
             let unten = rect.bottom() - h * von;
-            p.rect_filled(crate::malen::px_rect(Rect::from_x_y_ranges(rect.x_range(), oben..=unten), ppp), 0.0, farbe);
+            mesh_rechteck(mesh, crate::malen::px_rect(Rect::from_x_y_ranges(rect.x_range(), oben..=unten), ppp), farbe);
         }
     }
     if halt > 0.0 {
         let y = rect.bottom() - h * halt.min(1.0);
         let lb = theme::linie(ppp);
         let y = (y * ppp).round() / ppp;
-        p.rect_filled(Rect::from_x_y_ranges(rect.x_range(), y..=(y + lb).min(rect.bottom())), 0.0, PEGEL_SPITZE);
+        mesh_rechteck(mesh, Rect::from_x_y_ranges(rect.x_range(), y..=(y + lb).min(rect.bottom())), PEGEL_SPITZE);
     }
+}
+
+/// Senkrechte Pegelanzeige mit harten Farbgrenzen (grün/gelb/rot) und Spitzenmarke.
+pub fn pegel_senkrecht(p: &Painter, rect: Rect, anteil: f32, halt: f32) {
+    let mut mesh = egui::Mesh::default();
+    mesh.reserve_vertices(20);
+    mesh.reserve_triangles(10);
+    pegel_senkrecht_in_mesh(&mut mesh, p.pixels_per_point(), rect, anteil, halt);
+    p.add(egui::Shape::mesh(mesh));
 }
 
 /// Waagerechte Pegelanzeige (Spurkopf, `.hf .met`).
 pub fn pegel_waagerecht(p: &Painter, rect: Rect, anteil: f32) {
-    p.rect_filled(rect, 0.0, theme::oled());
+    let mut mesh = egui::Mesh::default();
+    mesh.reserve_vertices(16);
+    mesh.reserve_triangles(8);
+    mesh_rechteck(&mut mesh, rect, theme::oled());
     let w = rect.width();
     let a = anteil.clamp(0.0, 1.0);
     let stufen = [(0.0, 0.74, theme::green()), (0.74, 0.90, theme::yellow()), (0.90, 1.0, theme::red())];
@@ -593,19 +636,25 @@ pub fn pegel_waagerecht(p: &Painter, rect: Rect, anteil: f32) {
         if a > von {
             let links = rect.left() + w * von;
             let rechts = rect.left() + w * a.min(bis);
-            p.rect_filled(Rect::from_x_y_ranges(links..=rechts, rect.y_range()), 0.0, farbe);
+            mesh_rechteck(&mut mesh, Rect::from_x_y_ranges(links..=rechts, rect.y_range()), farbe);
         }
     }
+    p.add(egui::Shape::mesh(mesh));
 }
 
-/// Zwei Pegel nebeneinander (je `breite`, Abstand `abstand`), wie `.meter` in F.
+/// Zwei Pegel nebeneinander (je `breite`, Abstand `abstand`), wie `.meter` in F – in einem Mesh gebündelt.
 pub fn pegel_stereo(p: &Painter, rect: Rect, werte: &PegelWerte, breite: f32, abstand: f32) {
+    let ppp = p.pixels_per_point();
+    let mut mesh = egui::Mesh::default();
+    mesh.reserve_vertices(40);
+    mesh.reserve_triangles(20);
     for i in 0..2 {
         let x = rect.left() + i as f32 * (breite + abstand);
         let r = Rect::from_x_y_ranges(x..=x + breite, rect.y_range());
         // rechter Kanal minimal tiefer wie in F (96 %) ergibt sich aus den Daten selbst
-        pegel_senkrecht(p, r, werte.anteil[i], werte.halt[i]);
+        pegel_senkrecht_in_mesh(&mut mesh, ppp, r, werte.anteil[i], werte.halt[i]);
     }
+    p.add(egui::Shape::mesh(mesh));
 }
 
 // ---------------------------------------------------------------------------
@@ -724,9 +773,9 @@ pub fn fader_zone(ui: &mut Ui, zone: Rect, id: Id, db: &mut f64, ausgewaehlt: bo
 
     let p = ui.painter();
     let schrift = theme::schrift(theme::FS_MIKRO);
-    for m in SKALA {
+    const SKALA_TEXTE: [(f64, &str); 6] = [(6.0, "+6"), (0.0, "0"), (-6.0, "−6"), (-12.0, "−12"), (-24.0, "−24"), (-40.0, "−40")];
+    for (m, t) in SKALA_TEXTE {
         let y = innen.bottom() - h * db_zu_weg(m);
-        let t = if m > 0.0 { format!("+{}", m as i32) } else if m < 0.0 { format!("−{}", (-m) as i32) } else { "0".into() };
         p.text(pos2(skala.right(), y), Align2::RIGHT_CENTER, t, schrift.clone(), theme::t_3());
     }
     p.rect_filled(crate::malen::px_rect(bahn, p.pixels_per_point()), theme::ecke_s(), theme::well());

@@ -2328,6 +2328,85 @@ pub fn clip_zeichnen(
     }
 }
 
+#[derive(Clone, Default)]
+struct WellenMeshCache(std::collections::HashMap<u64, std::sync::Arc<Mesh>>);
+
+fn wellen_mesh_schluessel(
+    koerper: Rect,
+    sichtbar: Rect,
+    c: &Clip,
+    a: &osynth_modell::AudioClip,
+    u: &crate::wellenform::Uebersicht,
+    px_pro_schlag: f64,
+    karte: &osynth_modell::Zeitkarte,
+    farbe: Color32,
+    ppp: f32,
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+    struct Fnv(u64);
+    impl Hasher for Fnv {
+        fn finish(&self) -> u64 {
+            self.0
+        }
+        fn write(&mut self, bytes: &[u8]) {
+            for &b in bytes {
+                self.0 ^= b as u64;
+                self.0 = self.0.wrapping_mul(0x0000_0100_0000_01B3);
+            }
+        }
+    }
+    let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+    c.id.hash(&mut h);
+    c.position.to_bits().hash(&mut h);
+    c.laenge.to_bits().hash(&mut h);
+    if let Some(s) = c.loop_werte() {
+        1u8.hash(&mut h);
+        s.laenge.to_bits().hash(&mut h);
+        s.versatz.to_bits().hash(&mut h);
+    } else {
+        0u8.hash(&mut h);
+    }
+    koerper.min.x.to_bits().hash(&mut h);
+    koerper.min.y.to_bits().hash(&mut h);
+    koerper.max.x.to_bits().hash(&mut h);
+    koerper.max.y.to_bits().hash(&mut h);
+    sichtbar.min.x.to_bits().hash(&mut h);
+    sichtbar.max.x.to_bits().hash(&mut h);
+    ppp.to_bits().hash(&mut h);
+    px_pro_schlag.to_bits().hash(&mut h);
+    farbe.to_array().hash(&mut h);
+    u.abtastrate.hash(&mut h);
+    u.frames.hash(&mut h);
+    a.sample.inhalt.hash(&mut h);
+    a.versatz_s.to_bits().hash(&mut h);
+    a.pegel_db.to_bits().hash(&mut h);
+    a.einblenden.to_bits().hash(&mut h);
+    a.ausblenden.to_bits().hash(&mut h);
+    a.einblenden_biegung.to_bits().hash(&mut h);
+    a.ausblenden_biegung.to_bits().hash(&mut h);
+    a.ueber_anfang.to_bits().hash(&mut h);
+    a.ueber_ende.to_bits().hash(&mut h);
+    a.wiederholen.hash(&mut h);
+    a.rueckwaerts.hash(&mut h);
+    a.folgt().map(f64::to_bits).hash(&mut h);
+    a.flex.hash(&mut h);
+    if a.flex {
+        a.flex_marker.len().hash(&mut h);
+        for m in &a.flex_marker {
+            m.quelle_s.to_bits().hash(&mut h);
+            m.ziel_s.to_bits().hash(&mut h);
+        }
+    }
+    if a.folgt().is_none() {
+        for frac in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let s = c.position + c.laenge * frac;
+            karte.dauer(c.position, s).to_bits().hash(&mut h);
+            karte.tempo_bei(s).to_bits().hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn wellenform_zeichnen(
     pa: &Painter,
@@ -2341,6 +2420,15 @@ pub fn wellenform_zeichnen(
     farbe: Color32,
 ) {
     let ppp = pa.pixels_per_point();
+    let cache_id = Id::unique("osynth-arr-wellen-mesh-cache");
+    let key = wellen_mesh_schluessel(koerper, sichtbar, c, a, u, px_pro_schlag, karte, farbe, ppp);
+    if let Some(netz) = pa.ctx().data(|d| d.get_temp::<WellenMeshCache>(cache_id).and_then(|m| m.0.get(&key).cloned())) {
+        if !netz.vertices.is_empty() {
+            pa.add(egui::Shape::Mesh(netz));
+        }
+        return;
+    }
+
     let mitte = koerper.center().y;
     let halb = koerper.height() / 2.0 * 0.94;
     let gain = osynth_modell::db_zu_faktor(a.pegel_db) as f32;
@@ -2359,7 +2447,10 @@ pub fn wellenform_zeichnen(
     let laenge_frames = u.frames as f64;
     let schritt = 1.0 / ppp; // eine Spalte je physischem Pixel
     let flex = a.flex_abbildung(); // OSY-55: die Wellenform folgt den Flex-Markern
+    let est_spalten = ((sichtbar.max.x - sichtbar.min.x).max(0.0) * ppp).ceil() as usize + 1;
     let mut mesh = Mesh::default();
+    mesh.reserve_vertices(est_spalten * 4);
+    mesh.reserve_triangles(est_spalten * 2);
     let mut x = malen::px(sichtbar.min.x, ppp);
     while x < sichtbar.max.x {
         let t0 = (x - koerper.min.x) as f64 / px_pro_schlag;
@@ -2395,13 +2486,34 @@ pub fn wellenform_zeichnen(
         }
         x += schritt;
     }
-    pa.add(egui::Shape::mesh(mesh));
+    let netz = std::sync::Arc::new(mesh);
+    pa.ctx().data_mut(|d| {
+        let cache = d.get_temp_mut_or_default::<WellenMeshCache>(cache_id);
+        if cache.0.len() >= 512 {
+            cache.0.clear();
+        }
+        cache.0.insert(key, netz.clone());
+    });
+    if !netz.vertices.is_empty() {
+        pa.add(egui::Shape::Mesh(netz));
+    }
 }
 
 /// Verstärkung der Blenden an der Clipzeit `t` (Schläge), mit derselben Kurve wie in der
 /// Engine (OSY-88).
 fn blenden_faktor(c: &Clip, a: &osynth_modell::AudioClip, t: f64) -> f32 {
     crate::clipgriffe::blenden_faktor(c, a, t)
+}
+
+#[inline]
+fn note_in_mesh(mesh: &mut Mesh, x: f32, y: f32, w: f32, h: f32, c: Color32) {
+    let i = mesh.vertices.len() as u32;
+    mesh.colored_vertex(pos2(x, y), c);
+    mesh.colored_vertex(pos2(x + w, y), c);
+    mesh.colored_vertex(pos2(x + w, y + h), c);
+    mesh.colored_vertex(pos2(x, y + h), c);
+    mesh.add_triangle(i, i + 1, i + 2);
+    mesh.add_triangle(i, i + 2, i + 3);
 }
 
 pub fn noten_vorschau(pa: &Painter, koerper: Rect, sichtbar: Rect, c: &Clip, noten: &[osynth_modell::Note], px_pro_schlag: f64, farbe: Color32) {
@@ -2413,6 +2525,10 @@ pub fn noten_vorschau(pa: &Painter, koerper: Rect, sichtbar: Rect, c: &Clip, not
     let pad = 3.0;
     let h = koerper.height();
     let nh = (h * 0.13).clamp(3.0, 6.0);
+    let farbe_stumm = farbe.gamma_multiply(0.32);
+    let mut mesh = Mesh::default();
+    mesh.reserve_vertices(noten.len().min(256) * 4);
+    mesh.reserve_triangles(noten.len().min(256) * 2);
     // Loop (OSY-11): Noten jedes Durchgangs, abgeschnitten an der Grenze
     if c.schleife.is_some() {
         let durchgang = c.durchgang();
@@ -2433,28 +2549,29 @@ pub fn noten_vorschau(pa: &Painter, koerper: Rect, sichtbar: Rect, c: &Clip, not
                 let w = (((n.laenge * px_pro_schlag) as f32 - 1.0).max(2.0)).min(xe - x - 1.0).max(1.0);
                 let rel = if umfang > 0.0 { (n.tonhoehe - lo) as f32 / umfang } else { 0.5 };
                 let y = koerper.min.y + pad + (1.0 - rel) * (h - 2.0 * pad - nh);
-                let nf = if n.stumm { farbe.gamma_multiply(0.32) } else { farbe };
-                pa.rect_filled(Rect::from_min_size(pos2(x, y), vec2(w, nh)), CornerRadius::same(0), nf);
+                note_in_mesh(&mut mesh, x, y, w, nh, if n.stumm { farbe_stumm } else { farbe });
             }
         }
-        return;
+    } else {
+        for n in noten {
+            if n.start + n.laenge < 0.0 || n.start > c.laenge {
+                continue;
+            }
+            let x = koerper.min.x + (n.start * px_pro_schlag) as f32;
+            if x > sichtbar.max.x {
+                continue;
+            }
+            let w = ((n.laenge * px_pro_schlag) as f32 - 1.0).max(2.0);
+            if x + w < sichtbar.min.x {
+                continue;
+            }
+            let rel = if umfang > 0.0 { (n.tonhoehe - lo) as f32 / umfang } else { 0.5 };
+            let y = koerper.min.y + pad + (1.0 - rel) * (h - 2.0 * pad - nh);
+            note_in_mesh(&mut mesh, x, y, w, nh, if n.stumm { farbe_stumm } else { farbe });
+        }
     }
-    for n in noten {
-        if n.start + n.laenge < 0.0 || n.start > c.laenge {
-            continue;
-        }
-        let x = koerper.min.x + (n.start * px_pro_schlag) as f32;
-        if x > sichtbar.max.x {
-            continue;
-        }
-        let w = ((n.laenge * px_pro_schlag) as f32 - 1.0).max(2.0);
-        if x + w < sichtbar.min.x {
-            continue;
-        }
-        let rel = if umfang > 0.0 { (n.tonhoehe - lo) as f32 / umfang } else { 0.5 };
-        let y = koerper.min.y + pad + (1.0 - rel) * (h - 2.0 * pad - nh);
-        let nf = if n.stumm { farbe.gamma_multiply(0.32) } else { farbe };
-        pa.rect_filled(Rect::from_min_size(pos2(x, y), vec2(w, nh)), CornerRadius::same(0), nf);
+    if !mesh.vertices.is_empty() {
+        pa.add(egui::Shape::mesh(mesh));
     }
 }
 

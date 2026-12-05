@@ -923,15 +923,20 @@ pub enum RasterFlaeche {
     Editor,
 }
 
-/// Senkrechte Linie von 1 physischen Pixel Breite, ab der Pixelkante bei x.
-fn vstrich_1px(p: &Painter, x: f32, y0: f32, y1: f32, c: Color32) {
-    let ppp = p.pixels_per_point();
-    let x0 = px(x, ppp);
-    p.rect_filled(Rect::from_min_max(pos2(x0, y0), pos2(x0 + 1.0 / ppp, y1)), 0.0, c);
+#[inline]
+fn raster_quad(mesh: &mut Mesh, a: Rect, c: Color32) {
+    let i = mesh.vertices.len() as u32;
+    mesh.colored_vertex(a.left_top(), c);
+    mesh.colored_vertex(a.right_top(), c);
+    mesh.colored_vertex(a.right_bottom(), c);
+    mesh.colored_vertex(a.left_bottom(), c);
+    mesh.add_triangle(i, i + 1, i + 2);
+    mesh.add_triangle(i, i + 2, i + 3);
 }
 
 /// Senkrechtes Raster in `r`: Takt, Schlag und Rasterwert `raster` (siehe
-/// [`rasterlinien`]), dazu die Flächen der Taktstreifen bzw. jedes zweiten Takts.
+/// [`rasterlinien`]), dazu die Flächen der Taktstreifen bzw. jedes zweiten Takts –
+/// vollständig in ein gemeinsames `Mesh` gebündelt (pixelidentisch zu Einzel-Rechtecken).
 pub fn raster(pa: &Painter, r: Rect, achse: &Zeitachse, t: &dyn osynth_modell::Takte, raster: Raster, flaeche: RasterFlaeche) {
     let ppp = pa.pixels_per_point();
     // sichtbare Takte der Reihe nach (stimmt auch nach einem Taktartwechsel, OSY-23)
@@ -944,14 +949,20 @@ pub fn raster(pa: &Painter, r: Rect, achse: &Zeitachse, t: &dyn osynth_modell::T
     }
     let takt = takte.iter().map(|t| t.laenge()).fold(f64::MAX, f64::min).min(64.0);
     let bx = |s: f64| r.min.x + achse.x(s);
+    let linien = rasterlinien(achse, r.width(), t, raster);
+    let mut mesh = Mesh::default();
+    let geschaetzt = takte.len() + linien.len();
+    mesh.reserve_vertices(geschaetzt * 4);
+    mesh.reserve_triangles(geschaetzt * 2);
     let (takt_f, schlag_f, fein_f) = match flaeche {
         // F-Taktstreifen (Entscheidung 13)
         RasterFlaeche::Arrangement => {
             let streifen = (20.0f64).min(takt * achse.px_pro_schlag * 0.35) as f32;
             if streifen >= 2.0 {
+                let sf = theme::taktstreifen();
                 for tk in &takte {
                     let x = bx(tk.anfang);
-                    pa.rect_filled(px_rect(Rect::from_min_max(pos2(x, r.min.y), pos2(x + streifen, r.max.y)), ppp), 0.0, theme::taktstreifen());
+                    raster_quad(&mut mesh, px_rect(Rect::from_min_max(pos2(x, r.min.y), pos2(x + streifen, r.max.y)), ppp), sf);
                 }
             }
             (theme::raster_takt(), theme::raster_schlag(), theme::raster_fein())
@@ -959,23 +970,29 @@ pub fn raster(pa: &Painter, r: Rect, achse: &Zeitachse, t: &dyn osynth_modell::T
         // jeder zweite Takt leicht abgesetzt (FL)
         RasterFlaeche::Editor => {
             if takt * achse.px_pro_schlag >= 12.0 {
+                let bf = theme::roll_taktband();
                 for tk in &takte {
                     if tk.nummer % 2 == 0 {
                         let a = Rect::from_min_max(pos2(bx(tk.anfang), r.min.y), pos2(bx(tk.ende()), r.max.y));
-                        pa.rect_filled(px_rect(a, ppp), 0.0, theme::roll_taktband());
+                        raster_quad(&mut mesh, px_rect(a, ppp), bf);
                     }
                 }
             }
             (theme::roll_takt(), theme::roll_schlag(), theme::roll_fein())
         }
     };
-    for l in rasterlinien(achse, r.width(), t, raster) {
+    let px_b = 1.0 / ppp;
+    for l in linien {
         let c = match l.stufe {
             Stufe::Takt => takt_f,
             Stufe::Schlag => schlag_f,
             Stufe::Fein => fein_f,
         };
-        vstrich_1px(pa, bx(l.schlag), r.min.y, r.max.y, c.gamma_multiply(l.deckung));
+        let x0 = px(bx(l.schlag), ppp);
+        raster_quad(&mut mesh, Rect::from_min_max(pos2(x0, r.min.y), pos2(x0 + px_b, r.max.y)), c.gamma_multiply(l.deckung));
+    }
+    if !mesh.vertices.is_empty() {
+        pa.add(Shape::mesh(mesh));
     }
 }
 

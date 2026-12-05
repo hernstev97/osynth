@@ -27,6 +27,45 @@ fn punkt_lage(a: &Achsen, g: &EqEinstellung, b: &EqBand) -> Pos2 {
     pos2(a.x_von(b.frequenz), a.y_von(db).clamp(a.oben, a.unten))
 }
 
+#[derive(Clone, Default)]
+struct VorschauCache(std::collections::HashMap<u64, std::sync::Arc<Vec<Pos2>>>);
+
+fn vorschau_schluessel(rect: Rect, e: &EqEinstellung) -> u64 {
+    use std::hash::{Hash, Hasher};
+    struct Fnv(u64);
+    impl Hasher for Fnv {
+        fn finish(&self) -> u64 {
+            self.0
+        }
+        fn write(&mut self, bytes: &[u8]) {
+            for &b in bytes {
+                self.0 ^= b as u64;
+                self.0 = self.0.wrapping_mul(0x0000_0100_0000_01B3);
+            }
+        }
+    }
+    let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+    rect.min.x.to_bits().hash(&mut h);
+    rect.min.y.to_bits().hash(&mut h);
+    rect.max.x.to_bits().hash(&mut h);
+    rect.max.y.to_bits().hash(&mut h);
+    e.bereich_db.to_bits().hash(&mut h);
+    e.skalierung.to_bits().hash(&mut h);
+    e.baender.len().hash(&mut h);
+    for b in &e.baender {
+        b.an.hash(&mut h);
+        if b.an {
+            (b.typ as u8).hash(&mut h);
+            b.frequenz.to_bits().hash(&mut h);
+            b.gain_db.to_bits().hash(&mut h);
+            b.q.to_bits().hash(&mut h);
+            b.flanke.hash(&mut h);
+            b.stand.hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
 /// Vorschau der Kurve im Kanalzug des Mixers (OSYNTH A-Linie OLED-Schacht). Nur zeichnen, keine Bedienung.
 pub fn vorschau(p: &egui::Painter, rect: Rect, e: &EqEinstellung, umgangen: bool) {
     let rect = kurve::auf_pixel(rect, p.pixels_per_point());
@@ -35,13 +74,36 @@ pub fn vorschau(p: &egui::Painter, rect: Rect, e: &EqEinstellung, umgangen: bool
     let a = Achsen::neu(rect, 20.0, 20_000.0, e.bereich_db, 4.0, 4.0);
     let p = p.with_clip_rect(rect.intersect(p.clip_rect()));
     kurve::raster(&p, &a, RasterArt::Null);
-    let zusatz: Vec<f64> = e.baender.iter().filter(|b| b.an).map(|b| b.frequenz).collect();
-    let f = kurve::stuetzen(&a, 1.0, &zusatz);
-    let db: Vec<f32> = f.iter().map(|f| soll::gesamt_db(e, *f) as f32).collect();
-    let punkte = kurve::punkte(&a, &f, &db);
+    let cache_id = Id::unique("osynth-eq-vorschau-cache");
+    let key = vorschau_schluessel(rect, e);
+    let punkte = match p.ctx().data(|d| d.get_temp::<VorschauCache>(cache_id).and_then(|c| c.0.get(&key).cloned())) {
+        Some(pts) => pts,
+        None => {
+            let zusatz: Vec<f64> = e.baender.iter().filter(|b| b.an).map(|b| b.frequenz).collect();
+            let f = kurve::stuetzen(&a, 1.0, &zusatz);
+            let db: Vec<f32> = f.iter().map(|f| soll::gesamt_db(e, *f) as f32).collect();
+            let pts = std::sync::Arc::new(kurve::punkte(&a, &f, &db));
+            p.ctx().data_mut(|d| {
+                let c = d.get_temp_mut_or_default::<VorschauCache>(cache_id);
+                if c.0.len() >= 256 {
+                    c.0.clear();
+                }
+                c.0.insert(key, pts.clone());
+            });
+            pts
+        }
+    };
     let farbe = if umgangen { theme::OLED_DIM } else { theme::OLED_TEXT };
     kurve::flaeche(&p, &punkte, a.y_von(0.0), kurve::mit_deckkraft(theme::akzent(), if umgangen { 0.06 } else { 0.16 }));
     kurve::linie(&p, &punkte, 1.3, farbe);
+}
+
+struct KurzKurven {
+    g: EqEinstellung,
+    a: Achsen,
+    dynamik: Vec<i32>,
+    baender: Vec<(u8, bool, Vec<Pos2>)>,
+    summe: Vec<Pos2>,
 }
 
 /// Kurzfassung in der Geräte-Kette (OSY-118): oben das tiefschwarze OLED-Kurvenfeld mit
@@ -72,7 +134,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
     p.rect_filled(rect, theme::ecke_m(), theme::oled());
     kurve::raster(&p, &a, RasterArt::Klein);
 
-    // --- Kurven aus den gezeigten Werten
+    // --- Kurven aus den gezeigten Werten (zwischengespeichert solange Einstellungen, Achsen & Dynamik unverändert sind)
     let g = gezeigt(&ctx, u, e);
     let dyn_jetzt = |b: &EqBand| -> f64 {
         match u.geteilt {
@@ -80,39 +142,60 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
             _ => 0.0,
         }
     };
-    let zusatz: Vec<f64> = g.baender.iter().map(|b| b.frequenz).collect();
-    let fr = kurve::stuetzen(&a, 1.0, &zusatz);
-    let mut summe = vec![0.0f32; fr.len()];
-    let y0 = a.y_von(0.0);
-    let dimm = if u.umgangen { 0.45 } else { 1.0 };
     let mut bewegt = false;
-    let erster = z.gewaehlt.last().copied();
-    for b in &g.baender {
+    let dyn_werte: Vec<f64> = g.baender.iter().map(|b| {
         let dj = dyn_jetzt(b);
         bewegt |= dj.abs() > 0.02;
-        let gain = soll::band_gain(&g, b);
-        let db: Vec<f32> = fr.iter().map(|f| soll::band_db(b, gain, *f) as f32).collect();
-        let farbe = bandfarbe(b.platz);
-        let sel = erster == Some(b.platz);
-        if b.an {
-            if dj == 0.0 {
-                for (s, d) in summe.iter_mut().zip(&db) {
-                    *s += *d;
+        dj
+    }).collect();
+    let dyn_key: Vec<i32> = dyn_werte.iter().map(|d| (d * 20.0).round() as i32).collect();
+    let kid = Id::unique(("osynth-eq-kurz-kurven", u.plugin_id));
+    let kurven: std::sync::Arc<KurzKurven> = match ctx
+        .data(|d| d.get_temp::<std::sync::Arc<KurzKurven>>(kid))
+        .filter(|k| k.a == a && k.dynamik == dyn_key && k.g == g)
+    {
+        Some(k) => k,
+        None => {
+            let zusatz: Vec<f64> = g.baender.iter().map(|b| b.frequenz).collect();
+            let fr = kurve::stuetzen(&a, 1.0, &zusatz);
+            let mut summe = vec![0.0f32; fr.len()];
+            let mut baender = Vec::with_capacity(g.baender.len());
+            for (b, &dj) in g.baender.iter().zip(&dyn_werte) {
+                let gain = soll::band_gain(&g, b);
+                let db: Vec<f32> = fr.iter().map(|f| soll::band_db(b, gain, *f) as f32).collect();
+                if b.an {
+                    if dj == 0.0 {
+                        for (s, d) in summe.iter_mut().zip(&db) {
+                            *s += *d;
+                        }
+                    } else {
+                        for (s, f) in summe.iter_mut().zip(&fr) {
+                            *s += soll::band_db(b, gain + dj, *f) as f32;
+                        }
+                    }
                 }
-            } else {
-                for (s, f) in summe.iter_mut().zip(&fr) {
-                    *s += soll::band_db(b, gain + dj, *f) as f32;
-                }
+                baender.push((b.platz, b.an, kurve::punkte(&a, &fr, &db)));
             }
-            let punkte = kurve::punkte(&a, &fr, &db);
-            kurve::flaeche(&p, &punkte, y0, kurve::mit_deckkraft(farbe, dimm * if sel { 0.26 } else { 0.13 }));
-            kurve::linie_abseits(&p, &punkte, y0, 0.6, 1.0, kurve::mit_deckkraft(farbe, dimm * if sel { 0.95 } else { 0.5 }));
+            let summe_punkte = kurve::punkte(&a, &fr, &summe);
+            let k = std::sync::Arc::new(KurzKurven { g: g.clone(), a, dynamik: dyn_key, baender, summe: summe_punkte });
+            ctx.data_mut(|d| d.insert_temp(kid, k.clone()));
+            k
+        }
+    };
+    let y0 = a.y_von(0.0);
+    let dimm = if u.umgangen { 0.45 } else { 1.0 };
+    let erster = z.gewaehlt.last().copied();
+    for (platz, an, punkte) in &kurven.baender {
+        let farbe = bandfarbe(*platz);
+        let sel = erster == Some(*platz);
+        if *an {
+            kurve::flaeche(&p, punkte, y0, kurve::mit_deckkraft(farbe, dimm * if sel { 0.26 } else { 0.13 }));
+            kurve::linie_abseits(&p, punkte, y0, 0.6, 1.0, kurve::mit_deckkraft(farbe, dimm * if sel { 0.95 } else { 0.5 }));
         } else {
-            kurve::linie_abseits(&p, &kurve::punkte(&a, &fr, &db), y0, 0.6, 1.0, kurve::mit_deckkraft(farbe, 0.22));
+            kurve::linie_abseits(&p, punkte, y0, 0.6, 1.0, kurve::mit_deckkraft(farbe, 0.22));
         }
     }
-    let summe_punkte = kurve::punkte(&a, &fr, &summe);
-    kurve::linie(&p, &summe_punkte, 1.5, if u.umgangen { theme::OLED_DIM } else { theme::OLED_TEXT });
+    kurve::linie(&p, &kurven.summe, 1.5, if u.umgangen { theme::OLED_DIM } else { theme::OLED_TEXT });
 
     // --- Punkte (das gewählte Band zuletzt, damit es oben liegt)
     let radius = 6.5;

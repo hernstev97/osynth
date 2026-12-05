@@ -48,6 +48,8 @@ pub struct KopfDaten<'a> {
     pub aktionen: &'a mut Vec<Aktion>,
     /// wie oft der Schutz in dieser Sitzung ausgelöst hat
     pub schutz_zaehler: u32,
+    /// zwischengespeichertes `sitzung.ungespeichert()` (spart doppelten `Projekt == Projekt`-Vergleich)
+    pub ungespeichert: bool,
 }
 
 /// Tonarten für das Menü (Anzeige, keine Wirkung auf den Klang).
@@ -245,7 +247,7 @@ impl Kopf {
 
         // Versionen und Sichern (schmaler Untertitel bei < 2050 px, damit rechts nichts kollidiert)
         let akt = d.sitzung.aktuelle_version();
-        let ungesichert = d.sitzung.ungespeichert();
+        let ungesichert = d.ungespeichert;
         let (vt, vk) = match &akt {
             Some(v) => (format!("v{}", v.nummer), v.name.clone().unwrap_or_else(|| v.zusammenfassung.clone())),
             None => ("Neu".to_string(), "noch nicht gesichert".to_string()),
@@ -559,8 +561,9 @@ impl Kopf {
             .show(|ui| {
                 ui.set_width(380.0);
                 ui.spacing_mut().item_spacing.y = 0.0;
-                let aenderungen = if s.ungespeichert() { s.aenderungen() } else { Vec::new() };
-                if s.ungespeichert() {
+                let ungesichert = s.ungespeichert();
+                let aenderungen = if ungesichert { s.aenderungen() } else { Vec::new() };
+                if ungesichert {
                     malen::menue_titel(ui, "Ungesichert");
                     let liste = if aenderungen.is_empty() { vec!["Änderungen seit der letzten Version".to_string()] } else { aenderungen };
                     for a in liste.iter().take(8) {
@@ -1160,7 +1163,7 @@ mod tests_ruhig {
                     crate::theme::einrichten(ui.ctx());
                     let mut aktionen = Vec::new();
                     let r = ui.max_rect();
-                    kopf.zeichnen(ui, r, KopfDaten { sitzung: &mut s, status: &st, engine_fehler: None, zuletzt: &[], aktionen: &mut aktionen, schutz_zaehler: 0 });
+                    kopf.zeichnen(ui, r, KopfDaten { ungespeichert: s.ungespeichert(), sitzung: &mut s, status: &st, engine_fehler: None, zuletzt: &[], aktionen: &mut aktionen, schutz_zaehler: 0 });
                 });
                 h.run_steps(3);
                 let mut l: Vec<(String, egui::Rect)> = h
@@ -1199,7 +1202,7 @@ mod tests_ruhig {
                 crate::theme::einrichten(ui.ctx());
                 let mut aktionen = Vec::new();
                 let r = ui.max_rect();
-                kopf.zeichnen(ui, r, KopfDaten { sitzung: &mut s, status: &st, engine_fehler: None, zuletzt: &[], aktionen: &mut aktionen, schutz_zaehler: 0 });
+                kopf.zeichnen(ui, r, KopfDaten { ungespeichert: s.ungespeichert(), sitzung: &mut s, status: &st, engine_fehler: None, zuletzt: &[], aktionen: &mut aktionen, schutz_zaehler: 0 });
             });
             h.run_steps(2);
             let metro = h.query_all_by_label_contains("Metronom").next().expect("Metronom fehlt").rect();
@@ -1228,7 +1231,7 @@ mod tests_ruhig {
                 crate::theme::einrichten(ui.ctx());
                 let mut aktionen = Vec::new();
                 let r = ui.max_rect();
-                kopf.zeichnen(ui, r, KopfDaten { sitzung: &mut s, status: &st, engine_fehler: None, zuletzt: &[], aktionen: &mut aktionen, schutz_zaehler: 0 });
+                kopf.zeichnen(ui, r, KopfDaten { ungespeichert: s.ungespeichert(), sitzung: &mut s, status: &st, engine_fehler: None, zuletzt: &[], aktionen: &mut aktionen, schutz_zaehler: 0 });
             });
             h.run_steps(2);
             let metro = h.query_all_by_label_contains("Metronom").next().unwrap().rect();

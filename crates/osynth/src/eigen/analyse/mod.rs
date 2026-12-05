@@ -825,6 +825,33 @@ fn dotmatrix_texte(e: &AnalyseEinstellung, u: &Umfeld) -> (String, LedFarbe, Str
     (preset, LedFarbe::Weiss, rechts, LedFarbe::Gruen)
 }
 
+/// Bitmaske aller tatsächlich sichtbaren Module für das aktuelle Layout und `max_slots`.
+fn sichtbare_module(e: &AnalyseEinstellung, max_slots: usize) -> u8 {
+    let bit = |m: AnalyseModul| match m {
+        AnalyseModul::Spektrum => zustand::MODUL_SPEKTRUM,
+        AnalyseModul::Goniometer => zustand::MODUL_GONIO,
+        AnalyseModul::Lautheit => zustand::MODUL_LAUTHEIT,
+        AnalyseModul::Spektrogramm => zustand::MODUL_SPEKTRO,
+        AnalyseModul::Oszilloskop => zustand::MODUL_OSZI,
+    };
+    if let Some(s) = e.vollbild_slot {
+        return bit(e.slots[(s as usize).min(3)]);
+    }
+    let anzahl = if max_slots <= 1 || e.layout == AnalyseLayout::Eins {
+        1
+    } else if max_slots == 2 {
+        2
+    } else {
+        match e.layout {
+            AnalyseLayout::Eins => 1,
+            AnalyseLayout::ZweiNebeneinander | AnalyseLayout::ZweiUebereinander => 2,
+            AnalyseLayout::HauptUndZwei => 3,
+            AnalyseLayout::Vierer => 4,
+        }
+    };
+    e.slots[..anzahl.min(4)].iter().fold(0u8, |acc, &m| acc | bit(m))
+}
+
 // ---------------------------------------------------------------------------
 // Kurzfassung direkt im Geräte-Rack (`Schmal` 360 / `Breit` 600 / `Extra-Breit` 880 pt)
 // ---------------------------------------------------------------------------
@@ -836,9 +863,13 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut AnalyseEinstellung, u: &Umfeld) {
         return;
     }
 
+    let breit = rect.width() >= 520.0;
+    let extra_breit = rect.width() >= 760.0;
+    let max_slots = if extra_breit { 4 } else if breit { 2 } else { 1 };
+
     let handle = zustand::holen(&ctx, u.plugin_id);
     let mut z = handle.lock().unwrap_or_else(|e| e.into_inner());
-    let braucht_repaint = z.auffrischen(&ctx, e, u);
+    let braucht_repaint = z.auffrischen(&ctx, e, u, sichtbare_module(e, max_slots));
     if braucht_repaint && !u.umgangen {
         ctx.request_repaint();
     }
@@ -850,8 +881,6 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut AnalyseEinstellung, u: &Umfeld) {
     // 1. Kompakte Inline-Kopfzeile: Abhör-Taster (+ Warn-LED) | Layout | Preset | Reset
     let bar_h = theme::H_S;
     let bar_r = Rect::from_min_size(pos2(rect.left(), rect.top() + top_off), vec2(rect.width(), bar_h));
-    let breit = rect.width() >= 520.0;
-    let extra_breit = rect.width() >= 760.0;
 
     let abhoer_b = if breit { 196.0 } else { 132.0 };
     let abhoer_r = Rect::from_min_size(bar_r.min, vec2(abhoer_b, bar_h));
@@ -883,13 +912,6 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut AnalyseEinstellung, u: &Umfeld) {
 
     // 2. Live-Modul-Raster passend zur Inline-Rack-Breite
     let body = Rect::from_min_max(pos2(rect.left(), bar_r.bottom() + theme::abstand::XS), rect.max);
-    let max_slots = if extra_breit {
-        4
-    } else if breit {
-        2
-    } else {
-        1
-    };
     let kacheln = raster_kacheln(body, e, true, max_slots);
     let kann_vollbild = max_slots > 1 && (e.layout != AnalyseLayout::Eins || e.vollbild_slot.is_some());
     for (slot, k_rect) in kacheln {
@@ -910,7 +932,7 @@ pub fn fenster(ui: &mut Ui, e: &mut AnalyseEinstellung, u: &Umfeld) {
 
     let handle = zustand::holen(&ctx, u.plugin_id);
     let mut z = handle.lock().unwrap_or_else(|e| e.into_inner());
-    let braucht_repaint = z.auffrischen(&ctx, e, u);
+    let braucht_repaint = z.auffrischen(&ctx, e, u, sichtbare_module(e, 4));
     if braucht_repaint && !u.umgangen {
         ctx.request_repaint();
     }

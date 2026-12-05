@@ -5,6 +5,7 @@
 //! Hat es sich geändert und ist keine Maustaste mehr gedrückt, wird der alte Stand zu einem
 //! Schritt. Ein Ziehen über viele Bilder ergibt so genau einen Schritt.
 use osynth_modell::{Inhalt, Projekt};
+use std::collections::VecDeque;
 
 /// Höchstens so viele Schritte zurück.
 pub const MAX_SCHRITTE: usize = 300;
@@ -12,18 +13,26 @@ pub const MAX_SCHRITTE: usize = 300;
 #[derive(Debug)]
 pub struct Verlauf {
     stand: Projekt,
-    zurueck: Vec<Projekt>,
+    /// Monoton steigender Zähler für jede Änderung an `stand` (erlaubt O(1)-Cache für Engine & Titel)
+    stand_gen: u64,
+    zurueck: VecDeque<Projekt>,
     vor: Vec<Projekt>,
 }
 
 impl Verlauf {
     pub fn neu(projekt: &Projekt) -> Self {
-        Verlauf { stand: projekt.clone(), zurueck: Vec::new(), vor: Vec::new() }
+        Verlauf { stand: projekt.clone(), stand_gen: 1, zurueck: VecDeque::new(), vor: Vec::new() }
     }
 
     /// Verlauf verwerfen (neues Projekt geöffnet, Version wiederhergestellt).
     pub fn zuruecksetzen(&mut self, projekt: &Projekt) {
-        *self = Verlauf::neu(projekt);
+        let stand_gen = self.stand_gen.wrapping_add(1);
+        *self = Verlauf { stand: projekt.clone(), stand_gen, zurueck: VecDeque::new(), vor: Vec::new() };
+    }
+
+    /// Generation von `stand`; ändert sich bei jedem Schritt, Rückgängig/Wiederholen, Reset oder Plugin-Zustand.
+    pub fn stand_gen(&self) -> u64 {
+        self.stand_gen
     }
 
     /// Am Ende jedes Bildes aufrufen. `haelt` = gerade wird gezogen oder getippt; dann
@@ -33,9 +42,10 @@ impl Verlauf {
             return false;
         }
         let alt = std::mem::replace(&mut self.stand, projekt.clone());
-        self.zurueck.push(alt);
+        self.stand_gen = self.stand_gen.wrapping_add(1);
+        self.zurueck.push_back(alt);
         if self.zurueck.len() > MAX_SCHRITTE {
-            self.zurueck.remove(0);
+            self.zurueck.pop_front();
         }
         self.vor.clear();
         true
@@ -56,10 +66,15 @@ impl Verlauf {
     /// behält seinen Stand, das Modell soll ihn nicht verlieren), und das regelmäßige Holen
     /// füllt den Verlauf nicht mit leeren Schritten.
     pub fn zustand_uebernehmen(&mut self, plugin_id: &str, inhalt: &Inhalt) {
+        let mut geaendert = false;
         for p in std::iter::once(&mut self.stand).chain(self.zurueck.iter_mut()).chain(self.vor.iter_mut()) {
             for g in p.kanaele_mut().flat_map(|k| k.geraete.iter_mut()).filter(|g| g.id == plugin_id) {
                 g.zustand = Some(inhalt.clone());
+                geaendert = true;
             }
+        }
+        if geaendert {
+            self.stand_gen = self.stand_gen.wrapping_add(1);
         }
     }
 
@@ -75,8 +90,9 @@ impl Verlauf {
     /// selbst zu einem Schritt, damit „Wiederholen“ sie zurückbringt.
     pub fn zurueck(&mut self, projekt: &mut Projekt) -> bool {
         self.bild_ende(projekt, false);
-        let Some(alt) = self.zurueck.pop() else { return false };
+        let Some(alt) = self.zurueck.pop_back() else { return false };
         self.vor.push(std::mem::replace(&mut self.stand, alt));
+        self.stand_gen = self.stand_gen.wrapping_add(1);
         *projekt = self.stand.clone();
         true
     }
@@ -84,7 +100,8 @@ impl Verlauf {
     pub fn vor(&mut self, projekt: &mut Projekt) -> bool {
         self.bild_ende(projekt, false);
         let Some(neu) = self.vor.pop() else { return false };
-        self.zurueck.push(std::mem::replace(&mut self.stand, neu));
+        self.zurueck.push_back(std::mem::replace(&mut self.stand, neu));
+        self.stand_gen = self.stand_gen.wrapping_add(1);
         *projekt = self.stand.clone();
         true
     }

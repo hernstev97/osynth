@@ -1496,12 +1496,18 @@ fn wellenform_zeichnen(
         p.rect_filled(lr, 0.0, theme::sampler_loop_bg());
     }
 
-    // Stereo- oder Mono-Wellenform
+    // Stereo- oder Mono-Wellenform (alle Balken in ein einziges Mesh gebündelt statt bis zu 4.096 LineSegment-Shapes)
     if let Some(u_wf) = uebersicht {
         let spalten = (welle_r.width() as usize).clamp(1, 2048);
         let stereo = u_wf.stereo;
         let kanaele = if stereo { 2 } else { 1 };
         let kh = welle_r.height() / kanaele as f32;
+        let halb_b = theme::linie(ppp) * 0.5;
+        let farbe_aktiv = theme::sampler_welle();
+        let farbe_aus = theme::sampler_welle_aus();
+        let mut mesh = egui::Mesh::default();
+        mesh.reserve_vertices(kanaele * spalten * 4);
+        mesh.reserve_triangles(kanaele * spalten * 2);
         for k in 0..kanaele {
             let cy = welle_r.top() + (k as f32 + 0.5) * kh;
             let amp = (kh * 0.44 * stand.v_zoom).min(kh * 0.48);
@@ -1511,18 +1517,21 @@ fn wellenform_zeichnen(
                 let tb = v0 + ((px + 1) as f64 / spalten as f64) * (v1 - v0);
                 let (lo, hi) = u_wf.min_max_bereich(k, ta, tb);
                 let aktiv_b = tb >= e.start && ta <= e.ende;
-                let farbe = if u.umgangen {
-                    theme::sampler_welle_aus()
-                } else if aktiv_b {
-                    theme::sampler_welle()
-                } else {
-                    theme::sampler_welle_aus()
-                };
+                let farbe = if !u.umgangen && aktiv_b { farbe_aktiv } else { farbe_aus };
                 let x = welle_r.left() + px as f32 + 0.5;
                 let y0 = (cy - hi * amp).clamp(welle_r.top(), welle_r.bottom());
                 let y1 = (cy - lo * amp).clamp(welle_r.top(), welle_r.bottom()).max(y0 + 1.0);
-                p.line_segment([pos2(x, y0), pos2(x, y1)], theme::strich(ppp, farbe));
+                let v = mesh.vertices.len() as u32;
+                mesh.colored_vertex(pos2(x - halb_b, y0), farbe);
+                mesh.colored_vertex(pos2(x + halb_b, y0), farbe);
+                mesh.colored_vertex(pos2(x + halb_b, y1), farbe);
+                mesh.colored_vertex(pos2(x - halb_b, y1), farbe);
+                mesh.add_triangle(v, v + 1, v + 2);
+                mesh.add_triangle(v, v + 2, v + 3);
             }
+        }
+        if !mesh.vertices.is_empty() {
+            p.add(egui::Shape::mesh(mesh));
         }
         if stereo {
             widgets::linie_h(&p, welle_r.left(), welle_r.right(), welle_r.center().y, theme::line());

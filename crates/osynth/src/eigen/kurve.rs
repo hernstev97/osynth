@@ -99,13 +99,49 @@ pub enum RasterArt {
     Null,
 }
 
-/// Raster zeichnen. Alle Linien sind ein physisches Pixel breit und liegen auf dem Pixelraster.
+/// Waagerechte 1-px-Rasterlinie aufs Pixelraster in ein gemeinsames `Mesh` einfügen.
+#[inline]
+pub fn raster_hlinie(mesh: &mut Mesh, ppp: f32, x0: f32, x1: f32, y: f32, farbe: Color32) {
+    let y = widgets::linie_lage(y, ppp);
+    let h = widgets::linienbreite(ppp) * 0.5;
+    let i = mesh.vertices.len() as u32;
+    mesh.colored_vertex(pos2(x0, y - h), farbe);
+    mesh.colored_vertex(pos2(x1, y - h), farbe);
+    mesh.colored_vertex(pos2(x1, y + h), farbe);
+    mesh.colored_vertex(pos2(x0, y + h), farbe);
+    mesh.add_triangle(i, i + 1, i + 2);
+    mesh.add_triangle(i, i + 2, i + 3);
+}
+
+/// Senkrechte 1-px-Rasterlinie aufs Pixelraster in ein gemeinsames `Mesh` einfügen.
+#[inline]
+pub fn raster_vlinie(mesh: &mut Mesh, ppp: f32, x: f32, y0: f32, y1: f32, farbe: Color32) {
+    let x = widgets::linie_lage(x, ppp);
+    let h = widgets::linienbreite(ppp) * 0.5;
+    let i = mesh.vertices.len() as u32;
+    mesh.colored_vertex(pos2(x - h, y0), farbe);
+    mesh.colored_vertex(pos2(x + h, y0), farbe);
+    mesh.colored_vertex(pos2(x + h, y1), farbe);
+    mesh.colored_vertex(pos2(x - h, y1), farbe);
+    mesh.add_triangle(i, i + 1, i + 2);
+    mesh.add_triangle(i, i + 2, i + 3);
+}
+
+/// Raster zeichnen. Alle Linien sind ein physisches Pixel breit, liegen auf dem Pixelraster
+/// und werden in ein einziges `Mesh` gebündelt.
 pub fn raster(p: &Painter, a: &Achsen, art: RasterArt) {
     let r = a.rect;
+    let ppp = p.pixels_per_point();
     if art == RasterArt::Null {
         widgets::linie_h(p, r.left(), r.right(), a.y_von(0.0), raster_farbe());
         return;
     }
+    let mut mesh = Mesh::default();
+    mesh.reserve_vertices(48 * 4);
+    mesh.reserve_triangles(48 * 2);
+    let f_norm = raster_farbe();
+    let f_fein = raster_fein();
+    let f_null = raster_null();
     // Frequenzen: 1, 2, 3 … 9 je Dekade
     let mut dekade = 10f64.powf(a.f_min.log10().floor());
     while dekade < a.f_max {
@@ -118,7 +154,7 @@ pub fn raster(p: &Painter, a: &Achsen, art: RasterArt) {
             if art == RasterArt::Klein && !beschriftet {
                 continue;
             }
-            widgets::linie_v(p, a.x_von(f), r.top(), r.bottom(), if beschriftet { raster_farbe() } else { raster_fein() });
+            raster_vlinie(&mut mesh, ppp, a.x_von(f), r.top(), r.bottom(), if beschriftet { f_norm } else { f_fein });
         }
         dekade *= 10.0;
     }
@@ -127,7 +163,10 @@ pub fn raster(p: &Painter, a: &Achsen, art: RasterArt) {
     let n = (a.bereich_db / schritt).floor() as i32;
     for i in -n..=n {
         let db = i as f64 * schritt;
-        widgets::linie_h(p, r.left(), r.right(), a.y_von(db), if i == 0 { raster_null() } else { raster_farbe() });
+        raster_hlinie(&mut mesh, ppp, r.left(), r.right(), a.y_von(db), if i == 0 { f_null } else { f_norm });
+    }
+    if !mesh.vertices.is_empty() {
+        p.add(Shape::mesh(mesh));
     }
     if art != RasterArt::Voll {
         return;

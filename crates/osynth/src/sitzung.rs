@@ -63,6 +63,9 @@ pub struct Sitzung {
     zeit: crate::projektzeit::Projektzeit,
     /// Hinweise beim Öffnen (z. B. unbekannte Geräte im Bypass-Platzhalter oder W13c-Wiederherstellung)
     hinweise: Vec<String>,
+    /// Zähler für Änderungen an `basis` bzw. `auf_platte` (spart doppelte `Projekt == Projekt`-Vergleiche je Bild)
+    basis_gen: u64,
+    platte_gen: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -258,6 +261,8 @@ impl Sitzung {
             ausstehend,
             verlauf: Mutex::new(None),
             hinweise: Vec::new(),
+            basis_gen: 1,
+            platte_gen: 1,
         }
     }
 
@@ -302,6 +307,22 @@ impl Sitzung {
         self.projekt != self.basis
     }
 
+    pub fn basis_gen(&self) -> u64 {
+        self.basis_gen
+    }
+
+    pub fn platte_gen(&self) -> u64 {
+        self.platte_gen
+    }
+
+    pub fn platte_abweichend(&self) -> bool {
+        self.ausstehend.is_none() && self.projekt != self.auf_platte
+    }
+
+    pub fn autosicherung_rest(&self) -> Duration {
+        AUTOSICHERUNG_ABSTAND.saturating_sub(self.letzte_autosicherung.elapsed())
+    }
+
     pub fn aktuelle_version(&self) -> Option<VersionInfo> {
         self.mit_verlauf(|v| v.first().map(VersionInfoRoh::info))
     }
@@ -335,6 +356,8 @@ impl Sitzung {
         self.ausstehend = None;
         self.speicher.arbeitsstand_schreiben(&self.projekt).map_err(fehler)?;
         self.auf_platte = self.projekt.clone();
+        self.basis_gen = self.basis_gen.wrapping_add(1);
+        self.platte_gen = self.platte_gen.wrapping_add(1);
         Ok(())
     }
 
@@ -342,6 +365,8 @@ impl Sitzung {
         self.zeit_sichern();
         self.basis = self.projekt.clone();
         self.auf_platte = self.projekt.clone();
+        self.basis_gen = self.basis_gen.wrapping_add(1);
+        self.platte_gen = self.platte_gen.wrapping_add(1);
         self.letzte_autosicherung = Instant::now();
         self.verlauf_auffrischen();
     }
@@ -399,6 +424,7 @@ impl Sitzung {
         }
         self.speicher.arbeitsstand_schreiben(&self.projekt).map_err(fehler)?;
         self.auf_platte = self.projekt.clone();
+        self.platte_gen = self.platte_gen.wrapping_add(1);
         Ok(true)
     }
 
@@ -436,6 +462,8 @@ impl Sitzung {
         if let Some(a) = self.ausstehend.take() {
             self.projekt = a.projekt;
             self.auf_platte = self.projekt.clone();
+            self.basis_gen = self.basis_gen.wrapping_add(1);
+            self.platte_gen = self.platte_gen.wrapping_add(1);
         }
     }
 
@@ -444,6 +472,7 @@ impl Sitzung {
         if self.ausstehend.take().is_some() {
             self.speicher.arbeitsstand_schreiben(&self.projekt).map_err(fehler)?;
             self.auf_platte = self.projekt.clone();
+            self.platte_gen = self.platte_gen.wrapping_add(1);
         }
         Ok(())
     }

@@ -659,6 +659,8 @@ struct Geteilt {
     konfig: Konfig,
     /// Einstellung und Stand der Verkabelung; Sperre nach `jack`, vor `innen`
     verkabelung: Mutex<(Verkabelung, treiber::Verkabelt)>,
+    /// Optionaler Rückruf zum Wecken der Oberfläche bei Ereignissen oder Live-Signal im Stillstand
+    wecker: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 impl Geteilt {
@@ -835,6 +837,7 @@ impl Engine {
             jack: Mutex::new(jack),
             leerlauf: Mutex::new(leerlauf),
             verkabelung: Mutex::new((konfig.verkabelung.clone(), treiber::Verkabelt::default())),
+            wecker: Mutex::new(None),
             konfig,
         });
         let pflege = {
@@ -846,6 +849,13 @@ impl Engine {
                 .expect("Thread")
         };
         Engine { g, pflege: Some(pflege), halt, parameter_cache: Mutex::new(Default::default()) }
+    }
+
+    /// Rückruf, den der Pflege-Thread aufruft, sobald im Stillstand ein Ereignis eintrifft,
+    /// sich Transport-/Schutz-/Plugin-Zustand ändert oder Live-Signal anliegt – für echten
+    /// 0-Hz-Idle in der Oberfläche ohne dauerhaftes Polling.
+    pub fn wecker_setzen(&self, wecker: Option<Arc<dyn Fn() + Send + Sync>>) {
+        *self.g.wecker.lock().unwrap() = wecker;
     }
 
     /// Projekt abgleichen. Billig, wenn sich nichts geändert hat.
@@ -976,12 +986,23 @@ fn pflege_schleife(g: &Geteilt, halt: &AtomicBool) {
     let mut pm_qos: Option<std::fs::File> = None;
     let mut letzte_sekunde = std::time::Instant::now();
     let mut letzter_versuch = std::time::Instant::now();
+    let mut weck_stand = steuerung::UiWeckStand::default();
     while !halt.load(Ordering::Relaxed) {
-        let (spielt, verbunden, gebraucht) = {
+        let (spielt, verbunden, gebraucht, wecken) = {
             let mut s = g.innen.lock().unwrap();
             s.pflegen();
-            (s.anzeige.spielt.load(Ordering::Relaxed), s.anzeige.verbunden.load(Ordering::Relaxed), s.eingaenge_gebraucht())
+            (
+                s.anzeige.spielt.load(Ordering::Relaxed),
+                s.anzeige.verbunden.load(Ordering::Relaxed),
+                s.eingaenge_gebraucht(),
+                s.ui_wecken_noetig(&mut weck_stand),
+            )
         };
+        if wecken
+            && let Some(w) = g.wecker.lock().unwrap().clone()
+        {
+            w();
+        }
         let sekunde = letzte_sekunde.elapsed() >= Duration::from_secs(1);
         let eingaenge_neu = g.verkabelung.lock().unwrap().1.gebraucht != gebraucht;
         if sekunde || eingaenge_neu {

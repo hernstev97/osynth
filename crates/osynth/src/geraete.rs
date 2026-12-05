@@ -434,7 +434,11 @@ fn param_infos(ctx: &egui::Context, engine: &Engine, plugin_id: &str) -> Arc<Vec
     if let Some((v, zeit, dringend)) = &alt {
         let alter = jetzt - zeit;
         if alter < if *dringend { 0.1 } else { 0.5 } {
-            ctx.request_repaint_after(std::time::Duration::from_millis(120));
+            // Nur wenn nach einer Makro-Bewegung der Anzeigetext nachziehen muss, kurz wecken;
+            // im Leerlauf kein dauerhaftes 8-Hz-Polling auslösen.
+            if *dringend {
+                ctx.request_repaint_after(std::time::Duration::from_millis(120));
+            }
             return v.clone();
         }
     }
@@ -488,7 +492,122 @@ pub enum OhneNebenEingang {
 
 pub const OHNE_NEBEN_EINGANG: OhneNebenEingang = OhneNebenEingang::Ausblenden;
 
-/// Neben-Eingänge eines Plugins laut Engine: `None` = (noch) nicht geladen.
+#[derive(Clone, Default)]
+struct ScQuellenCache {
+    frame: u64,
+    hash: u64,
+    werte: HashMap<String, Arc<Vec<SidechainWahl>>>,
+}
+
+fn sc_cache_id() -> Id {
+    Id::unique("osynth-sc-quellen-cache")
+}
+
+/// FNV-1a-Hash über alle Routing-Felder, von denen `osynth_engine::sidechain_quellen` abhängt.
+fn sidechain_routing_hash(p: &Projekt) -> u64 {
+    use std::hash::{Hash, Hasher};
+    struct Fnv(u64);
+    impl Hasher for Fnv {
+        fn finish(&self) -> u64 {
+            self.0
+        }
+        fn write(&mut self, bytes: &[u8]) {
+            for &b in bytes {
+                self.0 ^= b as u64;
+                self.0 = self.0.wrapping_mul(0x0000_0100_0000_01B3);
+            }
+        }
+    }
+    fn kanal_h(h: &mut Fnv, k: &Kanal) {
+        match &k.ausgang {
+            osynth_modell::Ausgang::Master => 0u8.hash(h),
+            osynth_modell::Ausgang::Bus(id) => {
+                1u8.hash(h);
+                id.hash(h);
+            }
+        }
+        k.sends.len().hash(h);
+        for sd in &k.sends {
+            sd.ziel.hash(h);
+        }
+        k.geraete.len().hash(h);
+        for g in &k.geraete {
+            g.id.hash(h);
+            g.instrument.hash(h);
+            g.sidechain.len().hash(h);
+            for q in &g.sidechain {
+                q.kanal.hash(h);
+            }
+        }
+    }
+    let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+    p.spuren.len().hash(&mut h);
+    for s in &p.spuren {
+        s.id.hash(&mut h);
+        s.name.hash(&mut h);
+        s.eltern_id.hash(&mut h);
+        s.ordner.as_ref().map(|o| o.art as u8).hash(&mut h);
+        s.eingefroren.as_ref().map(|e| e.mit_effekten).hash(&mut h);
+        kanal_h(&mut h, &s.kanal);
+        if let Some(kit) = &s.drumkit {
+            kit.klaenge.len().hash(&mut h);
+            for kl in &kit.klaenge {
+                kl.id.hash(&mut h);
+                kl.name.hash(&mut h);
+                kanal_h(&mut h, &kl.kanal);
+            }
+        }
+        s.neben_ausgaenge.len().hash(&mut h);
+        for na in &s.neben_ausgaenge {
+            na.id.hash(&mut h);
+            na.name.hash(&mut h);
+            kanal_h(&mut h, &na.kanal);
+        }
+    }
+    p.busse.len().hash(&mut h);
+    for b in &p.busse {
+        b.id.hash(&mut h);
+        b.name.hash(&mut h);
+        kanal_h(&mut h, &b.kanal);
+    }
+    kanal_h(&mut h, &p.master);
+    h.finish()
+}
+
+/// Gepufferte `osynth_engine::sidechain_quellen`: berechnet den Graph-DFS nur neu, wenn sich das
+/// Projekt-Routing tatsächlich geändert hat (sonst O(1)-`Arc::clone` je Gerät/Fenster).
+pub(crate) fn sidechain_quellen_gepuffert(ctx: &egui::Context, projekt: &Projekt, plugin_id: &str) -> Arc<Vec<SidechainWahl>> {
+    let frame = ctx.cumulative_frame_nr();
+    let id = sc_cache_id();
+    let hash = ctx.data_mut(|d| {
+        let c = d.get_temp_mut_or_default::<ScQuellenCache>(id);
+        if c.frame != frame {
+            let neu = sidechain_routing_hash(projekt);
+            if neu != c.hash {
+                c.werte.clear();
+                c.hash = neu;
+            }
+            c.frame = frame;
+        }
+        c.hash
+    });
+    if let Some(v) = ctx.data(|d| d.get_temp::<ScQuellenCache>(id).and_then(|c| (c.hash == hash).then(|| c.werte.get(plugin_id).cloned()).flatten())) {
+        return v;
+    }
+    let neu = Arc::new(osynth_engine::sidechain_quellen(projekt, plugin_id));
+    ctx.data_mut(|d| {
+        let c = d.get_temp_mut_or_default::<ScQuellenCache>(id);
+        if c.hash == hash {
+            if c.werte.len() > 256 {
+                c.werte.clear();
+            }
+            c.werte.insert(plugin_id.to_string(), neu.clone());
+        }
+    });
+    neu
+}
+
+/// Sidechain-Quellen eines Plugins (siehe `sidechain_feld`).
 pub fn neben_eingaenge<'a>(status: &'a Status, plugin_id: &str) -> Option<&'a [u32]> {
     status.neben_eingaenge.iter().find(|(id, _)| id == plugin_id).map(|(_, v)| v.as_slice())
 }
@@ -770,9 +889,14 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
     let eingang_wahl = eingang.as_ref().map(|(_, art, e, g)| (*art, e.clone(), g.clone()));
     let eingang = eingang.map(|(t, ..)| t);
     let mut neuer_eingang: Option<osynth_modell::Eingang> = None;
-    // Sidechain-Quellen je Gerät (mit Sperrgrund), bevor der Kanal veränderlich geliehen wird
-    let sc_wahl: HashMap<String, Vec<SidechainWahl>> = mixer::kanal(projekt, &k)
-        .map(|kn| kn.geraete.iter().map(|g| (g.id.clone(), osynth_engine::sidechain_quellen(projekt, &g.id))).collect())
+    // Sidechain-Quellen je Gerät (gepuffert über Routing-Hash, bevor der Kanal veränderlich geliehen wird)
+    let sc_wahl: HashMap<String, Arc<Vec<SidechainWahl>>> = mixer::kanal(projekt, &k)
+        .map(|kn| {
+            kn.geraete
+                .iter()
+                .map(|g| (g.id.clone(), sidechain_quellen_gepuffert(ui.ctx(), projekt, &g.id)))
+                .collect()
+        })
         .unwrap_or_default();
     let spur_eingefroren = match &k {
         KanalId::Spur(id) => projekt.spur(id).and_then(|s| s.eingefroren.as_ref().map(|e| e.mit_effekten)),
@@ -815,6 +939,7 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
         let mut rects = Vec::with_capacity(kanal.geraete.len());
         let mut aktion: Option<GeraetAktion> = None;
         let scroll_ziel: Option<String> = ui.ctx().data_mut(|d| d.remove_temp(scroll_zu_id()));
+        let sicht = ui.clip_rect().expand(32.0);
         for i in 0..kanal.geraete.len() {
             let b = geraet_breite(&kanal.geraete[i], inhalt.height(), sidechain_feld(&kanal.geraete[i], status).0);
             let r = Rect::from_min_size(pos2(x, inhalt.top()), vec2(b, inhalt.height()));
@@ -822,9 +947,14 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
             if scroll_ziel.as_deref() == Some(kanal.geraete[i].id.as_str()) {
                 ui.scroll_to_rect(r, Some(egui::Align::Center));
             }
-            let wahl = sc_wahl.get(&kanal.geraete[i].id).map(Vec::as_slice).unwrap_or(&[]);
+            let wird_gezogen = ziehen.map(|z| z.von) == Some(i);
+            if !wird_gezogen && (r.max.x < sicht.min.x || r.min.x > sicht.max.x) {
+                x += b + theme::abstand::S;
+                continue;
+            }
+            let wahl: &[SidechainWahl] = sc_wahl.get(&kanal.geraete[i].id).map(|v| v.as_slice()).unwrap_or(&[]);
             let eingefroren = spur_eingefroren.is_some_and(|mit_fx| mit_fx || kanal.geraete[i].instrument);
-            if let Some(a) = geraet(ui, r, i, &mut kanal.geraete[i], status, engine, wahl, ziehen.map(|z| z.von) == Some(i), mit_instrumenten, eingefroren)
+            if let Some(a) = geraet(ui, r, i, &mut kanal.geraete[i], status, engine, wahl, wird_gezogen, mit_instrumenten, eingefroren)
                 && !eingefroren
             {
                 aktion = Some(a);

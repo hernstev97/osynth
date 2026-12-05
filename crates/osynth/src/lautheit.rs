@@ -75,6 +75,8 @@ struct Verlauf {
     werte: VecDeque<f32>,
     /// alle Kurzzeitwerte seit Start (für die LRA), höchstens 1 h
     alle: Vec<f32>,
+    /// zwischengespeicherte LRA (wird nur bei neuem Wert oder Reset neu berechnet, nicht 60×/s)
+    lra_cache: Option<f32>,
     letzte: f64,
 }
 
@@ -124,7 +126,7 @@ fn feld(ui: &Ui, rect: Rect, titel: &str) -> (egui::Painter, Rect) {
 pub fn lautheit(ui: &mut Ui, rect: Rect, status: &Status, engine: &Engine) {
     let vid = Id::unique("osynth-c2-lautheit-verlauf");
     let jetzt = ui.input(|i| i.time);
-    let v = ui.ctx().data_mut(|d| {
+    let (kurve_werte, lra_cache) = ui.ctx().data_mut(|d| {
         let v = d.get_temp_mut_or_default::<Verlauf>(vid);
         if status.spielt && jetzt - v.letzte >= VERLAUF_TAKT_S {
             v.letzte = jetzt;
@@ -134,9 +136,13 @@ pub fn lautheit(ui: &mut Ui, rect: Rect, status: &Status, engine: &Engine) {
             }
             if v.alle.len() < 14_400 {
                 v.alle.push(status.lufs_kurz);
+                if status.lra <= 0.0 {
+                    v.lra_cache = lra(&v.alle);
+                }
             }
         }
-        v.clone()
+        // Nur die max. 120 Punkte (480 B) für die Kurve kopieren, nie `v.alle` (bis 57 KB)
+        (v.werte.clone(), v.lra_cache)
     });
     if status.spielt {
         ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(VERLAUF_TAKT_S));
@@ -166,7 +172,11 @@ pub fn lautheit(ui: &mut Ui, rect: Rect, status: &Status, engine: &Engine) {
     p.text(pos2(gross.right() + theme::abstand::S, einheit_y), einheit_anker, "LUFS integriert", theme::schrift(theme::FS_TEXT), theme::t_3());
     if klick.clicked() {
         engine.befehl(Befehl::LautheitZuruecksetzen);
-        ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<Verlauf>(vid).alle.clear());
+        ui.ctx().data_mut(|d| {
+            let v = d.get_temp_mut_or_default::<Verlauf>(vid);
+            v.alle.clear();
+            v.lra_cache = None;
+        });
     }
     y += wert_h + theme::abstand::L;
 
@@ -186,11 +196,10 @@ pub fn lautheit(ui: &mut Ui, rect: Rect, status: &Status, engine: &Engine) {
             x += 5.0;
         }
     }
-    if v.werte.len() >= 2 {
+    if kurve_werte.len() >= 2 {
         let schritt = kurve.width() / (VERLAUF_PUNKTE - 1) as f32;
-        let start = kurve.right() - schritt * (v.werte.len() - 1) as f32;
-        let punkte: Vec<egui::Pos2> = v
-            .werte
+        let start = kurve.right() - schritt * (kurve_werte.len() - 1) as f32;
+        let punkte: Vec<egui::Pos2> = kurve_werte
             .iter()
             .enumerate()
             .map(|(i, l)| pos2(start + i as f32 * schritt, if l.is_finite() { y_von(*l) } else { kurve.bottom() }))
@@ -205,7 +214,7 @@ pub fn lautheit(ui: &mut Ui, rect: Rect, status: &Status, engine: &Engine) {
     let tp = if status.true_peak_db.is_finite() && status.true_peak_db > -144.0 { widgets::db_zahl(status.true_peak_db as f64) } else { "−∞".into() };
     kv(&p, zeile(y), "True Peak", &format!("{tp} dBTP"));
     y += theme::H_XS + theme::abstand::M;
-    let lra_wert = if status.lra > 0.0 { Some(status.lra) } else { lra(&v.alle) };
+    let lra_wert = if status.lra > 0.0 { Some(status.lra) } else { lra_cache };
     let lra_text = lra_wert.map(|l| format!("{} LU", theme::zahl(l as f64, 1))).unwrap_or_else(|| "—".into());
     kv(&p, zeile(y), "Dynamik (LRA)", &lra_text);
 }

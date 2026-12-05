@@ -64,15 +64,34 @@ pub fn zeichnen(ui: &mut Ui, rect: Rect, id: Id, e: &AnalyseEinstellung, z: &Ana
     let resp = ui.interact(feld, id.with("spektro-feld"), Sense::hover());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "Spektrogramm Anzeige"));
 
-    // 1. Heatmap-Textur zeichnen (genau 1 GPU-Quad!)
+    // 1. Heatmap-Textur aus dem GPU-Ringpuffer zeichnen (1–2 Quads ohne 112-KB-Vollupload je Hop)
     if let Some(tex) = &z.spektro_tex {
         let tint = if u.umgangen {
             theme::deckend(theme::WEISS, 0.35)
         } else {
             theme::WEISS
         };
-        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        p.image(tex.id(), feld, uv, tint);
+        let w = super::zustand::SPEKTRO_SPALTEN;
+        let kopf = z.spektro_kopf % w;
+        if kopf == 0 {
+            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            p.image(tex.id(), feld, uv, tint);
+        } else {
+            let wf = w as f32;
+            let alt_spalten = w - kopf;
+            let split_x = feld.left() + feld.width() * (alt_spalten as f32 / wf);
+            // Texel-Mitten an den Außenkanten verhindern Überbluten zwischen ältester und neuester Spalte
+            let u_alt_start = ((kopf as f32 + 0.5) / wf).min(1.0);
+            let u_neu_ende = ((kopf as f32 - 0.5) / wf).max(0.0);
+            let links_r = Rect::from_min_max(feld.min, pos2(split_x, feld.bottom()));
+            let rechts_r = Rect::from_min_max(pos2(split_x, feld.top()), feld.max);
+            if links_r.width() > 0.0 {
+                p.image(tex.id(), links_r, Rect::from_min_max(pos2(u_alt_start, 0.0), pos2(1.0, 1.0)), tint);
+            }
+            if rechts_r.width() > 0.0 {
+                p.image(tex.id(), rechts_r, Rect::from_min_max(pos2(0.0, 0.0), pos2(u_neu_ende, 1.0)), tint);
+            }
+        }
     }
 
     // 2. Dezente logarithmische Frequenzlinien & Beschriftung links
@@ -90,24 +109,31 @@ pub fn zeichnen(ui: &mut Ui, rect: Rect, id: Id, e: &AnalyseEinstellung, z: &Ana
         }
     }
 
-    // 3. Farbskala-Legende rechts (Boden … Decke)
+    // 3. Farbskala-Legende rechts (Boden … Decke, gebündelt in einem Mesh)
     if skala_r >= 12.0 {
         let leg = Rect::from_min_max(
             pos2(feld.right() + theme::abstand::XS, feld.top()),
             pos2(rect.right() - theme::abstand::XS, feld.bottom()),
         );
         let segs = 24usize;
+        let mut mesh = egui::Mesh::default();
+        mesh.reserve_vertices(segs * 4);
+        mesh.reserve_triangles(segs * 2);
         for i in 0..segs {
             let t0 = i as f32 / segs as f32;
             let t1 = (i + 1) as f32 / segs as f32;
             let y1 = leg.bottom() - t0 * leg.height();
             let y0 = leg.bottom() - t1 * leg.height();
-            p.rect_filled(
-                Rect::from_min_max(pos2(leg.left(), y0), pos2(leg.right(), y1)),
-                0.0,
-                theme::analyse_spektrogramm_farbe((t0 + t1) * 0.5),
-            );
+            let c = theme::analyse_spektrogramm_farbe((t0 + t1) * 0.5);
+            let v = mesh.vertices.len() as u32;
+            mesh.colored_vertex(pos2(leg.left(), y0), c);
+            mesh.colored_vertex(pos2(leg.right(), y0), c);
+            mesh.colored_vertex(pos2(leg.right(), y1), c);
+            mesh.colored_vertex(pos2(leg.left(), y1), c);
+            mesh.add_triangle(v, v + 1, v + 2);
+            mesh.add_triangle(v, v + 2, v + 3);
         }
+        p.add(egui::Shape::mesh(mesh));
         p.rect_stroke(leg, theme::ecke_s(), theme::strich(ppp, theme::oled_bezel()), StrokeKind::Inside);
     }
 

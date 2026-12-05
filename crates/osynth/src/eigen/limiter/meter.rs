@@ -77,9 +77,33 @@ fn segmente(p: &Painter, spalte: Rect, ppp: f32, rund: f32, farbe: impl Fn(f32) 
         return;
     }
     let n = ((spalte.height() + 0.01) / schritt).floor().min(2048.0) as usize;
-    for i in 0..n {
-        let y = spalte.top() + i as f32 * schritt;
-        p.rect_filled(Rect::from_min_max(pos2(spalte.left(), y), pos2(spalte.right(), y + hoehe)), rund, farbe(y + hoehe * 0.5));
+    if n == 0 {
+        return;
+    }
+    if rund == 0.0 {
+        let mut mesh = egui::Mesh::default();
+        mesh.reserve_vertices(n * 4);
+        mesh.reserve_triangles(n * 2);
+        let x0 = spalte.left();
+        let x1 = spalte.right();
+        for i in 0..n {
+            let y0 = spalte.top() + i as f32 * schritt;
+            let y1 = y0 + hoehe;
+            let c = farbe(y0 + hoehe * 0.5);
+            let v = mesh.vertices.len() as u32;
+            mesh.colored_vertex(pos2(x0, y0), c);
+            mesh.colored_vertex(pos2(x1, y0), c);
+            mesh.colored_vertex(pos2(x1, y1), c);
+            mesh.colored_vertex(pos2(x0, y1), c);
+            mesh.add_triangle(v, v + 1, v + 2);
+            mesh.add_triangle(v, v + 2, v + 3);
+        }
+        p.add(Shape::mesh(mesh));
+    } else {
+        for i in 0..n {
+            let y = spalte.top() + i as f32 * schritt;
+            p.rect_filled(Rect::from_min_max(pos2(spalte.left(), y), pos2(spalte.right(), y + hoehe)), rund, farbe(y + hoehe * 0.5));
+        }
     }
 }
 

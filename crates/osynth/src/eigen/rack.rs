@@ -18,7 +18,6 @@ use eframe::egui::{
     self, Align2, Color32, FontId, Id, Mesh, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2,
 };
 use osynth_modell::KompTyp;
-use std::sync::Arc;
 
 const fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
@@ -561,43 +560,57 @@ fn zufall01(x: u64) -> f32 {
     (zufall(x) >> 40) as f32 / (1u64 << 24) as f32
 }
 
-/// Gebürsteter Schimmer: je Pixelzeile ein feiner Streifen, dessen Helligkeit entlang der Zeile
-/// langsam wechselt.
-fn buersten_netz(rect: Rect, ppp: f32, staerke: f32) -> Mesh {
-    let zeilen = (rect.height() * ppp).round().max(1.0) as usize;
-    let stuetzen = 5usize;
-    let mut mesh = Mesh::default();
-    mesh.reserve_vertices(zeilen * (stuetzen + 1) * 2);
+/// Gebürsteter Schimmer als einmalig gebackene GPU-Textur (`256 × zeilen` RGBA):
+/// exakt dieselbe 6-Stützstellen-Interpolation pro Zeile wie früher das Dreiecksnetz, aber
+/// 4 Vertices / 2 Dreiecke statt 3.600–7.200 Vertices je Frontplatte und mehrfacher Cache
+/// ohne gegenseitiges Verdrängen mehrerer offener Rack-Fenster.
+fn buersten_textur(ctx: &egui::Context, zeilen: usize, staerke: f32) -> egui::TextureHandle {
+    const BREITE: usize = 256;
+    const STUETZEN: usize = 5;
+    let mut pixels = vec![Color32::TRANSPARENT; BREITE * zeilen];
+    let mut u_pos = [0.0f32; STUETZEN + 1];
+    let mut farben = [[0.0f32; 4]; STUETZEN + 1];
     for j in 0..zeilen {
-        let y0 = rect.top() + j as f32 / ppp;
-        let y1 = (y0 + 1.0 / ppp).min(rect.bottom());
-        // Grundhelligkeit der Zeile plus langsamer Wechsel entlang der Zeile
         let grund = zufall01(j as u64 * 7919) - 0.5;
-        let basis = mesh.vertices.len() as u32;
-        for k in 0..=stuetzen {
-            let versatz = if k == 0 || k == stuetzen { 0.0 } else { zufall01(j as u64 * 31 + k as u64) - 0.5 };
-            let x = rect.left() + rect.width() * ((k as f32 + versatz * 0.8) / stuetzen as f32);
+        for k in 0..=STUETZEN {
+            let versatz = if k == 0 || k == STUETZEN { 0.0 } else { zufall01(j as u64 * 31 + k as u64) - 0.5 };
+            u_pos[k] = (k as f32 + versatz * 0.8) / STUETZEN as f32;
             let h = (grund * 0.7 + (zufall01(j as u64 * 131 + k as u64 * 17) - 0.5) * 0.6) * staerke;
-            let farbe = if h >= 0.0 { weiss(h * 0.055) } else { schwarz(-h * 0.085) };
-            mesh.colored_vertex(pos2(x, y0), farbe);
-            mesh.colored_vertex(pos2(x, y1), farbe);
+            let c = if h >= 0.0 { weiss(h * 0.055) } else { schwarz(-h * 0.085) };
+            let [r, g, b, a] = c.to_array();
+            farben[k] = [r as f32, g as f32, b as f32, a as f32];
         }
-        for k in 0..stuetzen as u32 {
-            let i = basis + 2 * k;
-            mesh.add_triangle(i, i + 2, i + 1);
-            mesh.add_triangle(i + 1, i + 2, i + 3);
+        let dst = &mut pixels[j * BREITE..(j + 1) * BREITE];
+        let mut seg = 0usize;
+        for (x, px) in dst.iter_mut().enumerate() {
+            let u = (x as f32 + 0.5) / BREITE as f32;
+            while seg + 1 < STUETZEN && u > u_pos[seg + 1] {
+                seg += 1;
+            }
+            let du = (u_pos[seg + 1] - u_pos[seg]).max(1e-6);
+            let t = ((u - u_pos[seg]) / du).clamp(0.0, 1.0);
+            let a = farben[seg];
+            let b = farben[seg + 1];
+            *px = Color32::from_rgba_premultiplied(
+                (a[0] + (b[0] - a[0]) * t).round() as u8,
+                (a[1] + (b[1] - a[1]) * t).round() as u8,
+                (a[2] + (b[2] - a[2]) * t).round() as u8,
+                (a[3] + (b[3] - a[3]) * t).round() as u8,
+            );
         }
     }
-    mesh
+    let img = egui::ColorImage::new([BREITE, zeilen], pixels);
+    let opts = egui::TextureOptions {
+        magnification: egui::TextureFilter::Linear,
+        minification: egui::TextureFilter::Linear,
+        wrap_mode: egui::TextureWrapMode::ClampToEdge,
+        mipmap_mode: None,
+    };
+    ctx.load_texture(format!("osynth-rack-buerste-{zeilen}-{:08x}", staerke.to_bits()), img, opts)
 }
 
-#[derive(Clone)]
-struct BuerstenSpeicher {
-    rect: Rect,
-    ppp: f32,
-    staerke: f32,
-    netz: Arc<Mesh>,
-}
+#[derive(Clone, Default)]
+struct BuerstenCache(std::collections::HashMap<(usize, u32), egui::TextureHandle>);
 
 /// Farbige 1:1-Hardware-Frontplatte über den statischen GPU-Texturatlas (`analog_rack`),
 /// komplett ohne CPU-Bürstennetz und mit 4 verchromten Eckschrauben.
@@ -620,18 +633,25 @@ pub fn frontplatte(p: &Painter, pal: &Palette, rect: Rect, s: f32) {
     });
     if pal.buerste > 0.0 {
         let innen = rect.shrink(radius * 0.4);
-        let id = Id::unique("osynth-rack-buerste");
+        let zeilen = (innen.height() * ppp).round().clamp(1.0, 2048.0) as usize;
+        let schluessel = (zeilen, pal.buerste.to_bits());
+        let id = Id::unique("osynth-rack-buerste-tex");
         let ctx = p.ctx();
-        let alt = ctx.data(|d| d.get_temp::<BuerstenSpeicher>(id)).filter(|b| b.rect == innen && b.ppp == ppp && b.staerke == pal.buerste);
-        let netz = match alt {
-            Some(b) => b.netz,
+        let tex = match ctx.data(|d| d.get_temp::<BuerstenCache>(id).and_then(|c| c.0.get(&schluessel).cloned())) {
+            Some(t) => t,
             None => {
-                let netz = Arc::new(buersten_netz(innen, ppp, pal.buerste));
-                ctx.data_mut(|d| d.insert_temp(id, BuerstenSpeicher { rect: innen, ppp, staerke: pal.buerste, netz: netz.clone() }));
-                netz
+                let t = buersten_textur(ctx, zeilen, pal.buerste);
+                ctx.data_mut(|d| {
+                    let c = d.get_temp_mut_or_default::<BuerstenCache>(id);
+                    if c.0.len() >= 32 {
+                        c.0.clear();
+                    }
+                    c.0.insert(schluessel, t.clone());
+                });
+                t
             }
         };
-        p.add(Shape::Mesh(netz));
+        p.image(tex.id(), innen, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     }
     // Fase: oben und links hell, unten und rechts dunkel
     let lb = widgets::linienbreite(ppp);

@@ -245,27 +245,29 @@ impl Inspektor {
             return kopf_r.bottom();
         }
 
-        // Zustand der gewählten Clips lesen
+        // Zustand der gewählten Clips in einem Durchgang lesen (O(N) statt O(|Auswahl| × |Clips|))
         let mut alle_stumm = true;
         let mut alle_loop = true;
         let mut hat_audio = false;
         let mut alle_rev = true;
         let mut audio_ht: Option<f64> = None;
         let mut anzahl = 0usize;
-        for id in &auswahl.clips {
-            if let Some(c) = b::clip(projekt, id) {
-                anzahl += 1;
-                alle_stumm &= c.stumm;
-                alle_loop &= b::clip_geloopt(c);
-                if let ClipInhalt::Audio(a) = &c.inhalt {
-                    hat_audio = true;
-                    alle_rev &= a.rueckwaerts;
-                    audio_ht = match audio_ht {
-                        None => Some(a.halbtoene),
-                        Some(v) if (v - a.halbtoene).abs() < 0.01 => Some(v),
-                        Some(_) => Some(f64::NAN),
-                    };
-                }
+        let gewaehlt: std::collections::HashSet<&str> = auswahl.clips.iter().map(String::as_str).collect();
+        for c in projekt.spuren.iter().flat_map(|s| s.clips.iter()) {
+            if !gewaehlt.contains(c.id.as_str()) {
+                continue;
+            }
+            anzahl += 1;
+            alle_stumm &= c.stumm;
+            alle_loop &= b::clip_geloopt(c);
+            if let ClipInhalt::Audio(a) = &c.inhalt {
+                hat_audio = true;
+                alle_rev &= a.rueckwaerts;
+                audio_ht = match audio_ht {
+                    None => Some(a.halbtoene),
+                    Some(v) if (v - a.halbtoene).abs() < 0.01 => Some(v),
+                    Some(_) => Some(f64::NAN),
+                };
             }
         }
         if anzahl == 0 {

@@ -383,17 +383,17 @@ fn lauf_id(plugin_id: &str) -> Id {
 pub fn lauf(ctx: &egui::Context, u: &Umfeld) -> Lauf {
     let bild = ctx.cumulative_frame_nr();
     let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 0.1);
-    let (l, bewegt, rechnet) = ctx.data_mut(|d| {
+    let (l, bewegt) = ctx.data_mut(|d| {
         let l = d.get_temp_mut_or_default::<Lauf>(lauf_id(u.plugin_id));
         if l.bild == bild {
-            return (l.clone(), false, false);
+            return (l.clone(), false);
         }
         l.bild = bild;
         let mut bewegt = false;
         // Rohwerte aus der Engine; ohne Engine ruht alles
         let mut ein = [-144.0f32; 2];
         let mut aus = [-144.0f32; 2];
-        let (mut minderung, mut detektor, mut limiter, mut rechnet) = (0.0f32, -200.0f32, false, false);
+        let (mut minderung, mut detektor, mut limiter) = (0.0f32, -200.0f32, false);
         l.sidechain_da = false;
         if let Some(g) = u.geteilt {
             let az = &g.anzeige;
@@ -404,7 +404,7 @@ pub fn lauf(ctx: &egui::Context, u: &Umfeld) -> Lauf {
             } else {
                 l.still_s = (l.still_s + dt).min(10.0);
             }
-            rechnet = l.still_s < STILL_S;
+            let rechnet = l.still_s < STILL_S;
             for k in 0..2 {
                 ein[k] = widgets::lin_zu_db(az.ein_spitze[k].tauschen(0.0));
                 aus[k] = widgets::lin_zu_db(az.aus_spitze[k].tauschen(0.0));
@@ -459,13 +459,10 @@ pub fn lauf(ctx: &egui::Context, u: &Umfeld) -> Lauf {
             l.verlauf_rest = 0.0;
             l.verlauf_max = 0.0;
         }
-        (l.clone(), bewegt, rechnet)
+        (l.clone(), bewegt)
     });
     if bewegt {
         ctx.request_repaint();
-    } else if rechnet {
-        // nichts bewegt sich, aber die Engine rechnet: gelegentlich nachsehen, ob Signal kommt
-        ctx.request_repaint_after(std::time::Duration::from_millis(50));
     }
     l
 }

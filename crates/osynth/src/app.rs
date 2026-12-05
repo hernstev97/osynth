@@ -175,6 +175,16 @@ pub struct App {
     werkzeug_lauf: crate::arrangement::werkzeuge::Lauf,
     /// Automation (OSY-21): Anzeigewerte der Regler, Aufzeichnung (Touch, Latch, Write)
     automation: crate::automation::Zustand,
+    /// Engine-Wecker auf den echten `egui::Context` gebunden (echter 0-Hz-Idle)
+    wecker_gebunden: bool,
+    /// Letzte `Verlauf::stand_gen`, die unverändert an die Engine geschickt wurde
+    engine_gesendet_gen: Option<u64>,
+    /// Cache für `sitzung.ungespeichert()` je `(basis_gen, stand_gen)`
+    ungespeichert_gen: Option<(u64, u64)>,
+    ungespeichert_wert: bool,
+    /// Cache für `sitzung.platte_abweichend()` je `(platte_gen, stand_gen)`
+    platte_gen_cache: Option<(u64, u64)>,
+    platte_abweichend_wert: bool,
 }
 
 /// Unterordner im Projekt, in den die Engine aufnimmt.
@@ -513,6 +523,12 @@ impl App {
             kuerzel_overlay: Default::default(),
             werkzeug_lauf: Default::default(),
             automation: Default::default(),
+            wecker_gebunden: false,
+            engine_gesendet_gen: None,
+            ungespeichert_gen: None,
+            ungespeichert_wert: false,
+            platte_gen_cache: None,
+            platte_abweichend_wert: false,
         };
         let mut app = app;
         // af-60: gemerkte Werkzeuge (Linksklick, Strg+Klick) aus den Programmeinstellungen
@@ -984,6 +1000,9 @@ impl App {
         self.insert_entfernen_wartet.clear();
         self.inspektor.projekt_zuruecksetzen();
         crate::mixer::insert_zustand_zuruecksetzen(ctx);
+        self.engine_gesendet_gen = None;
+        self.ungespeichert_gen = None;
+        self.platte_gen_cache = None;
         self.demo = false;
         // Engine behält ihre Verbindung, nur die Sample-Quelle wechselt
         match &self.engine {
@@ -1005,6 +1024,8 @@ impl App {
             Ok(e) => {
                 // alte (stumme) Engine erst freigeben, wenn die neue läuft
                 self.engine = Some(e);
+                self.wecker_gebunden = false;
+                self.engine_gesendet_gen = None;
                 self.engine_einstellen();
                 self.engine_fehler = None;
                 self.melden("Audio verbunden", false);
@@ -1013,6 +1034,8 @@ impl App {
                 self.engine_fehler = Some(e.clone());
                 if self.engine.is_none() {
                     self.engine = Some(Engine::ohne_audio_bis_jack(self.konfig.clone(), self.sitzung.sample_quelle()));
+                    self.wecker_gebunden = false;
+                    self.engine_gesendet_gen = None;
                 }
                 self.melden(format!("Audio-Engine startet nicht, weiter ohne Ton: {e}"), true);
             }
@@ -2593,7 +2616,7 @@ impl App {
     }
 
     fn fenstertitel(&mut self, ctx: &egui::Context) {
-        let t = format!("{}{} – OSYNTH", self.sitzung.projekt.titel, if self.sitzung.ungespeichert() { " •" } else { "" });
+        let t = format!("{}{} – OSYNTH", self.sitzung.projekt.titel, if self.ungespeichert_wert { " •" } else { "" });
         if t != self.titel {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(t.clone()));
             self.titel = t;
@@ -2633,6 +2656,13 @@ impl App {
     pub fn zeichnen(&mut self, ui: &mut egui::Ui, eframe_cpu: Option<f32>) {
         let t0 = Instant::now();
         let ctx = ui.ctx().clone();
+        if !self.wecker_gebunden
+            && let Some(e) = &self.engine
+        {
+            let c = ctx.clone();
+            e.wecker_setzen(Some(std::sync::Arc::new(move || c.request_repaint())));
+            self.wecker_gebunden = true;
+        }
         let mut aktionen = Vec::new();
         // Projektzeit (OSY-107): Eingabe im Hauptfenster, bevor Dialoge und Kürzel sie verbrauchen
         let eingabe = ctx.input(|i| !i.events.is_empty() || i.pointer.any_down());
@@ -2714,6 +2744,9 @@ impl App {
             }
         }
 
+        if self.ungespeichert_gen != Some((self.sitzung.basis_gen(), self.verlauf.stand_gen())) {
+            self.ungespeichert_wert = self.sitzung.ungespeichert();
+        }
         let zuletzt = self.zuletzt.clone();
         self.kopf.zeichnen(
             ui,
@@ -2725,6 +2758,7 @@ impl App {
                 zuletzt: &zuletzt,
                 aktionen: &mut aktionen,
                 schutz_zaehler: self.schutz_zaehler,
+                ungespeichert: self.ungespeichert_wert,
             },
         );
         // OSY-27: die Liste „Drummer“ markiert den Stil des Clips, der im Editor offen ist
@@ -2842,20 +2876,58 @@ impl App {
         if let Some(ziele) = self.automation.bild_ende(&ctx, &mut self.sitzung.projekt, &self.status) {
             self.befehl(Befehl::AutomationHalten { ziele });
         }
-        // Engine abgleichen, Undo festhalten
-        if let Some(e) = &self.engine {
-            e.projekt(&self.sitzung.projekt);
-        }
         // solange die Automation schreibt, bleibt es ein Rückgängig-Schritt
         // af-02: eine Sitzung im Aufklappfeld „Quantisieren“ ist ein Schritt
         let haelt = ctx.input(|i| i.pointer.any_down()) || ctx.text_edit_focused() || self.automation.schreibt() || crate::eigen::haelt(&ctx) || self.roll.quant_feld_offen(&ctx);
         self.verlauf.bild_ende(&self.sitzung.projekt, haelt);
+        let stand_gen = self.verlauf.stand_gen();
+        // Engine abgleichen: ohne Änderung im Modell (`!haelt` und unveränderte `stand_gen`)
+        // sparen wir den tiefen Projekt-Vergleich und das Mutex-Lock je Bild.
+        if let Some(e) = &self.engine
+            && (haelt || self.engine_gesendet_gen != Some(stand_gen))
+        {
+            e.projekt(&self.sitzung.projekt);
+            self.engine_gesendet_gen = if haelt { None } else { Some(stand_gen) };
+        }
+        let basis_key = (self.sitzung.basis_gen(), stand_gen);
+        if haelt || self.ungespeichert_gen != Some(basis_key) {
+            self.ungespeichert_wert = self.sitzung.ungespeichert();
+            self.ungespeichert_gen = if haelt { None } else { Some(basis_key) };
+        }
+        let platte_key = (self.sitzung.platte_gen(), stand_gen);
+        if haelt || self.platte_gen_cache != Some(platte_key) {
+            self.platte_abweichend_wert = self.sitzung.platte_abweichend();
+            self.platte_gen_cache = if haelt { None } else { Some(platte_key) };
+        }
         self.fenstertitel(&ctx);
 
-        if self.status.spielt {
+        // Strenger 0-Hz-Idle: nur neu zeichnen oder Timer setzen, wenn tatsächlich Bewegung,
+        // ausstehende Arbeit oder ungesicherter Arbeitsstand vorliegt. Ereignisse und Live-Signal
+        // im Stillstand wecken die Oberfläche über `Engine::wecker_setzen`.
+        let wartet = self.sichern_wartet.is_some()
+            || self.duplizieren_wartet.is_some()
+            || self.loeschen_wartet.is_some()
+            || self.wechsel_wartet.is_some()
+            || self.wechsel_stoppt.is_some()
+            || self.beenden.is_some()
+            || self.beenden_stoppt.is_some()
+            || self.autosichern_wartet.is_some()
+            || self.export_wartet.is_some()
+            || self.preset_wartet.is_some()
+            || !self.insert_kopie_wartet.is_empty()
+            || !self.insert_entfernen_wartet.is_empty()
+            || self.wiederherstellen_wartet.is_some()
+            || self.status.aufnahme_offen;
+        if self.status.spielt || self.status.nimmt_auf || self.status.vorhoeren.is_some() {
             ctx.request_repaint();
-        } else {
-            ctx.request_repaint_after(Duration::from_millis(200));
+        } else if wartet {
+            ctx.request_repaint_after(Duration::from_millis(50));
+        } else if self.status.plugins.iter().any(|(_, z)| matches!(z, PluginZustand::Laedt | PluginZustand::Neustart)) {
+            ctx.request_repaint_after(Duration::from_millis(120));
+        } else if self.einst_offen.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        } else if !self.demo && self.platte_abweichend_wert {
+            ctx.request_repaint_after(self.sitzung.autosicherung_rest().max(Duration::from_secs(1)));
         }
         if let Some((seit, bilder, summe)) = &mut self.messen {
             *bilder += 1;

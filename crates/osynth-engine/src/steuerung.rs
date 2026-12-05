@@ -23,6 +23,64 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+/// Zustand, den der Pflege-Thread mit der letzten Runde vergleicht, um die Oberfläche bei
+/// Änderungen im Stillstand gezielt zu wecken (echter 0-Hz-Idle ohne 5-Hz-Polling).
+#[derive(Default, PartialEq)]
+pub(crate) struct UiWeckStand {
+    spielt: bool,
+    nimmt_auf: bool,
+    verbunden: bool,
+    schutz: bool,
+    vorhoeren: bool,
+    aufnahme_offen: bool,
+    plugins_laedt: usize,
+    ereignisse_len: usize,
+}
+
+impl Steuerung {
+    /// Prüft im Pflege-Thread, ob sich für die Oberfläche etwas geändert hat (neue Ereignisse,
+    /// Transport-/Schutz-/Plugin-Zustand oder Live-Signal im Stillstand).
+    pub(crate) fn ui_wecken_noetig(&self, alt: &mut UiWeckStand) -> bool {
+        let spielt = self.anzeige.spielt.load(Ordering::Relaxed);
+        let nimmt_auf = self.anzeige.nimmt_auf.load(Ordering::Relaxed);
+        let verbunden = self.anzeige.verbunden.load(Ordering::Relaxed);
+        let schutz = self.anzeige.schutz.load(Ordering::Acquire) || !matches!(self.schutz, Schutz::Bereit);
+        let vorhoeren = self.vorhoerer.aktuell(&self.anzeige).is_some();
+        let aufnahme_offen = nimmt_auf
+            || self.takes_offen > 0
+            || self.midi_take.is_some()
+            || self.sampler_takes_offen > 0
+            || self.sampler_rec.as_ref().is_some_and(|r| r.aufnahme);
+        let plugins_laedt = self
+            .plugins
+            .iter()
+            .filter(|(id, e)| {
+                matches!(e.zustand, Ladezustand::Laedt)
+                    || matches!(self.host.zustand(id), Some(InstanzZustand::Laedt | InstanzZustand::Neustart))
+            })
+            .count();
+        let ereignisse_len = self.ereignisse.len();
+        let neu = UiWeckStand {
+            spielt,
+            nimmt_auf,
+            verbunden,
+            schutz,
+            vorhoeren,
+            aufnahme_offen,
+            plugins_laedt,
+            ereignisse_len,
+        };
+        let geaendert = neu != *alt;
+        *alt = neu;
+        if geaendert || ereignisse_len > 0 {
+            return true;
+        }
+        // Live-Eingang / MIDI-Keyboard / Hallfahne im Stillstand oberhalb −72 dBFS:
+        // weckt die UI, die über `status()` die Spitzenwerte abholt und danach bei Stille wieder ruht.
+        !spielt && self.kanal_steuer.values().any(|k| k.spitze_max() > 2.5e-4)
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct SteuerOptionen {
     pub kern: KernOptionen,

@@ -136,6 +136,12 @@ impl KanalSteuerung {
         }
     }
 
+    /// Maximaler Spitzenpegel seit dem letzten `abholen` (lesend, ohne Zurücksetzen).
+    #[inline]
+    pub fn spitze_max(&self) -> f32 {
+        self.spitze[0].lesen().max(self.spitze[1].lesen())
+    }
+
     /// Audio-Thread: Pegel eines Blocks einrechnen.
     #[inline]
     pub fn messen(&self, l: &[f32], r: &[f32]) {

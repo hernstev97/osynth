@@ -381,6 +381,7 @@ fn stress_projekt_erzeugen(ordner: &Path, spuren_n: usize, clips_je_spur: usize)
     lim.true_peak = true;
     p.master.eigenes_geraet_hinzufuegen(EigenArt::Limiter).eigen = Some(EigenGeraet::Limiter(lim));
     p.master.eigenes_geraet_hinzufuegen(EigenArt::Analyse);
+    p.muster_clips_abgleichen();
 
     s.speichern(Some("Stress-Baseline"))?;
     Ok(s)
@@ -397,12 +398,35 @@ fn szene_messen(name: &str, hh: &mut Harness<App>, warmup: usize, frames: usize)
     let mut tris_sum = 0usize;
     let mut tex_bytes_sum = 0usize;
 
+    let detail = std::env::var_os("OSYNTH_UI_DETAIL").is_some();
+    let (mut k_mesh, mut k_rect, mut k_circ, mut k_line, mut k_path, mut k_text, mut k_other) = (0usize, 0, 0, 0, 0, 0, 0);
     for _ in 0..frames {
         let t0 = Instant::now();
         hh.step();
         let t1 = Instant::now();
         let out = hh.output();
         shapes_sum += out.shapes.len();
+        if detail {
+            fn count_shape(s: &egui::Shape, km: &mut usize, kr: &mut usize, kc: &mut usize, kl: &mut usize, kp: &mut usize, kt: &mut usize, ko: &mut usize) {
+                match s {
+                    egui::Shape::Mesh(_) => *km += 1,
+                    egui::Shape::Rect(_) => *kr += 1,
+                    egui::Shape::Circle(_) => *kc += 1,
+                    egui::Shape::LineSegment { .. } => *kl += 1,
+                    egui::Shape::Path(_) => *kp += 1,
+                    egui::Shape::Text(_) => *kt += 1,
+                    egui::Shape::Vec(v) => {
+                        for x in v {
+                            count_shape(x, km, kr, kc, kl, kp, kt, ko);
+                        }
+                    }
+                    _ => *ko += 1,
+                }
+            }
+            for cs in &out.shapes {
+                count_shape(&cs.shape, &mut k_mesh, &mut k_rect, &mut k_circ, &mut k_line, &mut k_path, &mut k_text, &mut k_other);
+            }
+        }
         for (_, deltas) in &out.textures_delta.set {
             for img in deltas {
                 tex_bytes_sum += img.image.width() * img.image.height() * 4;
@@ -442,6 +466,18 @@ fn szene_messen(name: &str, hh: &mut Harness<App>, warmup: usize, frames: usize)
         tris_sum / frames,
         (tex_bytes_sum as f64 / frames as f64) / 1024.0,
     );
+    if detail {
+        println!(
+            "  detail: mesh={} rect={} circ={} line={} path={} text={} other={}",
+            k_mesh / frames,
+            k_rect / frames,
+            k_circ / frames,
+            k_line / frames,
+            k_path / frames,
+            k_text / frames,
+            k_other / frames
+        );
+    }
 }
 
 fn main() {
@@ -486,6 +522,21 @@ fn main() {
         hh.step();
     }
 
+    // 0. Stiller Startzustand (echter 0-Hz-Idle vor Wiedergabe)
+    for _ in 0..5 {
+        hh.step();
+    }
+    let delay_start = hh
+        .output()
+        .viewport_output
+        .get(&ViewportId::ROOT)
+        .map(|v| v.repaint_delay)
+        .unwrap_or(Duration::MAX);
+    println!(
+        "{:<24} repaint_delay={:?} (0-Hz-Ziel: >= 60s / MAX)",
+        "idle_0hz_startup", delay_start
+    );
+
     // 1. Arrangement + Mixer 60x12 (Abspielen)
     hh.state_mut().einstellen(|p, aus, r| {
         if let Some(s) = p.spuren.first() {
@@ -520,15 +571,26 @@ fn main() {
     }
     szene_messen("dsp_windows_open_play", &mut hh, 15, 60);
 
-    // Fenster wieder schließen, Wiedergabe stoppen und 0-Hz-Idle prüfen
+    // Fenster wieder schließen, Wiedergabe stoppen und warten, bis Hall-/Delay-Fahnen der
+    // Echtzeit-Engine abgeklungen und Pegel-Spitzenhalter (HALT_S + Abfall) abgefallen sind.
     for id in &fenster_ids {
         eigen::schliessen(&hh.ctx, id);
     }
     if let Some(e) = hh.state().engine() {
         e.befehl(Befehl::Stop);
     }
-    for _ in 0..150 {
+    std::thread::sleep(Duration::from_secs(3));
+    for _ in 0..320 {
         hh.step();
+        let delay = hh
+            .output()
+            .viewport_output
+            .get(&ViewportId::ROOT)
+            .map(|v| v.repaint_delay)
+            .unwrap_or(Duration::MAX);
+        if delay >= Duration::from_secs(60) {
+            break;
+        }
     }
     let delay_idle = hh
         .output()
@@ -540,6 +602,9 @@ fn main() {
         "{:<24} repaint_delay={:?} (0-Hz-Ziel: >= 60s / MAX)",
         "idle_0hz_default", delay_idle
     );
+    if delay_idle < Duration::from_secs(60) {
+        println!("  idle_0hz_default causes={:?}", hh.ctx.repaint_causes());
+    }
 
     // Kompressor-Fenster offen im Leerlauf (0-Hz-Test)
     if let Some(kid) = hh.state().projekt().spuren[0]
@@ -550,7 +615,7 @@ fn main() {
         .map(|g| g.id.clone())
     {
         eigen::oeffnen(&hh.ctx, &kid);
-        for _ in 0..150 {
+        for _ in 0..30 {
             hh.step();
         }
         let delay_komp = hh
@@ -563,6 +628,9 @@ fn main() {
             "{:<24} repaint_delay={:?} (0-Hz-Ziel: >= 60s / MAX)",
             "idle_0hz_kompressor", delay_komp
         );
+        if delay_komp < Duration::from_secs(60) {
+            println!("  idle_0hz_kompressor causes={:?}", hh.ctx.repaint_causes());
+        }
         eigen::schliessen(&hh.ctx, &kid);
     }
 
