@@ -1364,7 +1364,8 @@ impl Kern {
                 }
             }
             let n_jobs = g.parallel_jobs.len();
-            if n_jobs >= 2 && self.pool.verfuegbar() {
+            let geraete_summe: usize = g.parallel_jobs.iter().map(|&i| g.kanaele[i].geraete.len()).sum();
+            if n_jobs >= 4 && geraete_summe >= 8 && self.pool.verfuegbar() {
                 let basis = KanalZeiger(g.kanaele.as_mut_ptr());
                 let jobs = g.parallel_jobs.as_slice();
                 let abgriffe = g.abgriffe.as_slice();
@@ -1445,10 +1446,11 @@ impl Kern {
                 }
                 g.parallel_jobs.push(i);
             }
-            // 3. Eigene Geräte dieser Stufe rechnen (bei >= 2 parallel im Pool, zeitgleich zu den
-            //    laufenden fremden Plugin-Prozessen!).
+            // 3. Eigene Geräte dieser Stufe rechnen (erst ab >= 8 Kanälen parallel im Pool; kleinere
+            //    Stufen laufen komplett überlappt während der Audio-Thread ohnehin auf die fremden
+            //    Plugins wartet – null Futex-Wecken und null RT-Konkurrenz zu VST3/CLAP-Workern).
             let n_jobs = g.parallel_jobs.len();
-            if n_jobs >= 2 && self.pool.verfuegbar() {
+            if n_jobs >= 8 && self.pool.verfuegbar() {
                 let basis = KanalZeiger(g.kanaele.as_mut_ptr());
                 let jobs = g.parallel_jobs.as_slice();
                 let abgriffe = g.abgriffe.as_slice();
