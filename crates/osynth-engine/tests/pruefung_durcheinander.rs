@@ -252,6 +252,17 @@ fn ohne_anhebung(art: EigenArt, id: u32, n: f64) -> f64 {
             _ => n,
         },
         EigenArt::Analyse => n,
+        EigenArt::Opto2a => match id {
+            osynth_modell::opto2a_param::GAIN_DB => 0.25 + n * 0.35,
+            osynth_modell::opto2a_param::AUSGANG_DB => n * 0.5,
+            _ => n,
+        },
+        EigenArt::PassivEq1a => match id {
+            osynth_modell::passiv_eq1a_param::LOW_BOOST => n * 0.6,
+            osynth_modell::passiv_eq1a_param::HIGH_BOOST => n * 0.6,
+            osynth_modell::passiv_eq1a_param::AUSGANG_DB => n * 0.5,
+            _ => n,
+        },
     }
 }
 

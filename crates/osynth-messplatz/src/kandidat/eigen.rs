@@ -195,8 +195,10 @@ pub fn art_lesen(spec: &str) -> Result<EigenArt, String> {
         Some("flanger") => Ok(EigenArt::Flanger),
         Some("phaser") => Ok(EigenArt::Phaser),
         Some("analyse") => Ok(EigenArt::Analyse),
+        Some("opto-2a") | Some("opto2a") => Ok(EigenArt::Opto2a),
+        Some("passiv-eq") | Some("passiv-eq-1a") | Some("passiv-eq1a") => Ok(EigenArt::PassivEq1a),
         _ => Err(format!(
-            "„{spec}“: eigene Geräte sind „eigen:kanal-eq“, „eigen:kompressor“, „eigen:werkzeug“, „eigen:limiter“, „eigen:multiband“, „eigen:sampler“, „eigen:clipper“, „eigen:transient“, „eigen:auf-ab“, „eigen:l-faux“, „eigen:raumhall“, „eigen:echo“, „eigen:chorus“, „eigen:flanger“, „eigen:phaser“ und „eigen:analyse“"
+            "„{spec}“: eigene Geräte sind „eigen:kanal-eq“, „eigen:kompressor“, „eigen:werkzeug“, „eigen:limiter“, „eigen:multiband“, „eigen:sampler“, „eigen:clipper“, „eigen:transient“, „eigen:auf-ab“, „eigen:l-faux“, „eigen:raumhall“, „eigen:echo“, „eigen:chorus“, „eigen:flanger“, „eigen:phaser“, „eigen:analyse“, „eigen:opto-2a“ und „eigen:passiv-eq“"
         )),
     }
 }

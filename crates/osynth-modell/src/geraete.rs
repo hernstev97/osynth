@@ -78,6 +78,19 @@ pub use crate::analyse::{
     OszilloskopTeilung, SpektrogrammQuelle, SpektrumAbfall, SpektrumFft, SpektrumGlaettung,
     SpektrumKanal, SpektrumNeigung, analyse_param, analyse_werks_preset,
 };
+/// OSYNTH Opto-2A (OSY-231): Röhren-Opto-Leveler mit T4B-Gedächtnis-Zelle & R37-Emphasis
+pub use crate::opto2a::{
+    OPTO2A_KENNUNG, OPTO2A_NAME, OPTO2A_WERKS_GRUPPEN, OPTO2A_WERKS_PRESETS, Opto2aEinstellung,
+    Opto2aModus, Opto2aStereoModus, Opto2aVuModus, Opto2aWerksPresetInfo, opto2a_param,
+    opto2a_werks_preset,
+};
+/// OSYNTH Passiv-EQ 1A (OSY-232): Passiver LC/RC-Programm-EQ mit Röhren-/Übertrager-Aufholstufe
+pub use crate::passiv_eq1a::{
+    PASSIV_EQ1A_KENNUNG, PASSIV_EQ1A_NAME, PASSIV_EQ1A_WERKS_GRUPPEN, PASSIV_EQ1A_WERKS_PRESETS,
+    PassivAttenFreq, PassivEq1aEinstellung, PassivEq1aWerksPresetInfo, PassivHighFreq,
+    PassivKanalModus, PassivLowFreq, PassivRoehreModus, passiv_eq1a_param,
+    passiv_eq1a_werks_preset,
+};
 /// `Plugin::hersteller` der eigenen Geräte
 pub const EIGEN_HERSTELLER: &str = "OSYNTH";
 
@@ -121,6 +134,10 @@ pub enum EigenGeraet {
     Phaser(Box<PhaserEinstellung>),
     /// OSYNTH Analyse (OSY-111)
     Analyse(Box<AnalyseEinstellung>),
+    /// OSYNTH Opto-2A (OSY-231)
+    Opto2a(Box<Opto2aEinstellung>),
+    /// OSYNTH Passiv-EQ 1A (OSY-232)
+    PassivEq1a(Box<PassivEq1aEinstellung>),
     /// Vorwärtskompatibler Bypass-Platzhalter (verlustfrei)
     Unbekannt(Box<UnbekanntesEigenGeraet>),
 }
@@ -148,6 +165,10 @@ enum EigenGeraetBekannt {
     Phaser(Box<PhaserEinstellung>),
     #[serde(alias = "osynth_analyse")]
     Analyse(Box<AnalyseEinstellung>),
+    #[serde(alias = "opto_2a")]
+    Opto2a(Box<Opto2aEinstellung>),
+    #[serde(alias = "passiv_eq")]
+    PassivEq1a(Box<PassivEq1aEinstellung>),
 }
 
 #[derive(Serialize)]
@@ -169,6 +190,8 @@ enum EigenGeraetRef<'a> {
     Flanger(&'a FlangerEinstellung),
     Phaser(&'a PhaserEinstellung),
     Analyse(&'a AnalyseEinstellung),
+    Opto2a(&'a Opto2aEinstellung),
+    PassivEq1a(&'a PassivEq1aEinstellung),
 }
 
 impl Serialize for EigenGeraet {
@@ -190,6 +213,8 @@ impl Serialize for EigenGeraet {
             EigenGeraet::Flanger(v) => EigenGeraetRef::Flanger(v).serialize(serializer),
             EigenGeraet::Phaser(v) => EigenGeraetRef::Phaser(v).serialize(serializer),
             EigenGeraet::Analyse(v) => EigenGeraetRef::Analyse(v).serialize(serializer),
+            EigenGeraet::Opto2a(v) => EigenGeraetRef::Opto2a(v).serialize(serializer),
+            EigenGeraet::PassivEq1a(v) => EigenGeraetRef::PassivEq1a(v).serialize(serializer),
             EigenGeraet::Unbekannt(u) => u.roh.serialize(serializer),
         }
     }
@@ -226,6 +251,8 @@ impl<'de> Deserialize<'de> for EigenGeraet {
             Ok(EigenGeraetBekannt::Flanger(v)) => Ok(EigenGeraet::Flanger(v)),
             Ok(EigenGeraetBekannt::Phaser(v)) => Ok(EigenGeraet::Phaser(v)),
             Ok(EigenGeraetBekannt::Analyse(v)) => Ok(EigenGeraet::Analyse(v)),
+            Ok(EigenGeraetBekannt::Opto2a(v)) => Ok(EigenGeraet::Opto2a(v)),
+            Ok(EigenGeraetBekannt::PassivEq1a(v)) => Ok(EigenGeraet::PassivEq1a(v)),
             Err(err) => Ok(EigenGeraet::Unbekannt(Box::new(UnbekanntesEigenGeraet {
                 art,
                 roh: val,
@@ -264,10 +291,14 @@ pub enum EigenArt {
     Phaser,
     /// Analyse: Modulares Metering- & Visualisierungs-Plugin (OSY-111)
     Analyse,
+    /// Opto-2A: Röhren-Opto-Leveler mit T4B-Gedächtnis-Zelle & R37-Emphasis (OSY-231)
+    Opto2a,
+    /// Passiv-EQ 1A: Passiver LC/RC-Programm-EQ mit Röhren-/Übertrager-Stufe (OSY-232)
+    PassivEq1a,
 }
 
 impl EigenArt {
-    pub const ALLE: [EigenArt; 16] = [
+    pub const ALLE: [EigenArt; 18] = [
         EigenArt::KanalEq,
         EigenArt::Kompressor,
         EigenArt::Werkzeug,
@@ -284,6 +315,8 @@ impl EigenArt {
         EigenArt::Flanger,
         EigenArt::Phaser,
         EigenArt::Analyse,
+        EigenArt::Opto2a,
+        EigenArt::PassivEq1a,
     ];
 
     /// Ist dieses eigene Gerät ein Instrument (nimmt MIDI an, sitzt vorn auf einer MIDI-Spur)?
@@ -314,6 +347,8 @@ impl EigenArt {
             EigenArt::Flanger => FLANGER_KENNUNG,
             EigenArt::Phaser => PHASER_KENNUNG,
             EigenArt::Analyse => ANALYSE_KENNUNG,
+            EigenArt::Opto2a => OPTO2A_KENNUNG,
+            EigenArt::PassivEq1a => PASSIV_EQ1A_KENNUNG,
         }
     }
 
@@ -343,6 +378,8 @@ impl EigenArt {
             EigenArt::Flanger => FLANGER_NAME,
             EigenArt::Phaser => PHASER_NAME,
             EigenArt::Analyse => ANALYSE_NAME,
+            EigenArt::Opto2a => OPTO2A_NAME,
+            EigenArt::PassivEq1a => PASSIV_EQ1A_NAME,
         }
     }
 
@@ -365,6 +402,8 @@ impl EigenArt {
             EigenArt::Flanger => EigenGeraet::Flanger(Box::new(FlangerEinstellung::default())),
             EigenArt::Phaser => EigenGeraet::Phaser(Box::new(PhaserEinstellung::default())),
             EigenArt::Analyse => EigenGeraet::Analyse(Box::new(AnalyseEinstellung::default())),
+            EigenArt::Opto2a => EigenGeraet::Opto2a(Box::new(Opto2aEinstellung::default())),
+            EigenArt::PassivEq1a => EigenGeraet::PassivEq1a(Box::new(PassivEq1aEinstellung::default())),
         }
     }
 
@@ -387,6 +426,8 @@ impl EigenArt {
             EigenArt::Flanger => flanger_param::ANZAHL,
             EigenArt::Phaser => phaser_param::ANZAHL,
             EigenArt::Analyse => analyse_param::ANZAHL,
+            EigenArt::Opto2a => opto2a_param::ANZAHL,
+            EigenArt::PassivEq1a => passiv_eq1a_param::ANZAHL,
         }
     }
 }
@@ -411,6 +452,8 @@ impl EigenGeraet {
             EigenGeraet::Flanger(_) => Some(EigenArt::Flanger),
             EigenGeraet::Phaser(_) => Some(EigenArt::Phaser),
             EigenGeraet::Analyse(_) => Some(EigenArt::Analyse),
+            EigenGeraet::Opto2a(_) => Some(EigenArt::Opto2a),
+            EigenGeraet::PassivEq1a(_) => Some(EigenArt::PassivEq1a),
             EigenGeraet::Unbekannt(_) => None,
         }
     }
@@ -447,6 +490,8 @@ impl EigenGeraet {
             EigenGeraet::Flanger(f) => f.wert(id),
             EigenGeraet::Phaser(p) => p.wert(id),
             EigenGeraet::Analyse(a) => a.wert(id),
+            EigenGeraet::Opto2a(o) => o.wert(id),
+            EigenGeraet::PassivEq1a(p) => p.wert(id),
             EigenGeraet::Unbekannt(_) => None,
         }
     }
@@ -475,6 +520,8 @@ impl EigenGeraet {
             EigenGeraet::Flanger(f) => f.setzen(id, w),
             EigenGeraet::Phaser(p) => p.setzen(id, w),
             EigenGeraet::Analyse(a) => a.setzen(id, w),
+            EigenGeraet::Opto2a(o) => o.setzen(id, w),
+            EigenGeraet::PassivEq1a(p) => p.setzen(id, w),
             EigenGeraet::Unbekannt(_) => return false,
         }
         true
@@ -523,7 +570,9 @@ impl EigenGeraet {
                 | EigenGeraet::Chorus(_)
                 | EigenGeraet::Flanger(_)
                 | EigenGeraet::Phaser(_)
-                | EigenGeraet::Analyse(_) => true,
+                | EigenGeraet::Analyse(_)
+                | EigenGeraet::Opto2a(_)
+                | EigenGeraet::PassivEq1a(_) => true,
                 EigenGeraet::Unbekannt(_) => false,
             })
             .filter_map(|id| Some(ParamBeschreibung { id, name: param_name(art, id)?, bereich: param_bereich(art, id)? }))
@@ -725,6 +774,8 @@ pub fn param_bereich(art: EigenArt, id: u32) -> Option<ParamBereich> {
         EigenArt::Flanger => flanger_param::bereich(id),
         EigenArt::Phaser => phaser_param::bereich(id),
         EigenArt::Analyse => analyse_param::bereich(id),
+        EigenArt::Opto2a => opto2a_param::bereich(id),
+        EigenArt::PassivEq1a => passiv_eq1a_param::bereich(id),
     }
 }
 
@@ -763,6 +814,8 @@ pub fn param_name(art: EigenArt, id: u32) -> Option<String> {
         EigenArt::Flanger => flanger_param::name(id).map(str::to_string),
         EigenArt::Phaser => phaser_param::name(id).map(str::to_string),
         EigenArt::Analyse => analyse_param::name(id).map(str::to_string),
+        EigenArt::Opto2a => opto2a_param::name(id).map(str::to_string),
+        EigenArt::PassivEq1a => passiv_eq1a_param::name(id).map(str::to_string),
     }
 }
 

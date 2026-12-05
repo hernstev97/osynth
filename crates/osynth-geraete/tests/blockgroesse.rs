@@ -220,3 +220,46 @@ fn analyse_haengt_nicht_an_der_blockgroesse() {
         assert_eq!(d, 0.0, "Analyse ({abhoeren:?}): Abweichung zwischen Blockgrößen {d}");
     }
 }
+
+#[test]
+fn opto2a_und_passiv_eq1a_haengen_nicht_an_der_blockgroesse() {
+    for modus in Opto2aModus::ALLE {
+        for stereo in Opto2aStereoModus::ALLE {
+            let g = EigenGeraet::Opto2a(Box::new(Opto2aEinstellung {
+                peak_reduction: 62.0,
+                gain_db: 4.5,
+                modus,
+                r37_emphasis: 0.65,
+                sc_hpf_hz: 90.0,
+                stereo_modus: stereo,
+                mix: 0.75,
+                waerme: 0.70,
+                ..Default::default()
+            }));
+            for sc in [false, true] {
+                let d = abweichung(&g, 16_000, &[1, 7, 64, 256, 480, 4096], sc);
+                assert!(d < 1e-6, "Opto-2A {modus:?}/{stereo:?} (SC {sc}): Abweichung {d}");
+            }
+        }
+    }
+    for roehre in PassivRoehreModus::ALLE {
+        for kanal in PassivKanalModus::ALLE {
+            let g = EigenGeraet::PassivEq1a(Box::new(PassivEq1aEinstellung {
+                low_freq: PassivLowFreq::Hz60,
+                low_boost: 6.0,
+                low_atten: 5.0,
+                high_freq: PassivHighFreq::Khz12,
+                high_boost: 4.5,
+                bandwidth: 0.35,
+                atten_freq: PassivAttenFreq::Khz10,
+                high_atten: 2.5,
+                roehre,
+                kanal,
+                mix: 0.85,
+                ..Default::default()
+            }));
+            let d = abweichung(&g, 16_000, &[1, 7, 64, 256, 480, 4096], false);
+            assert!(d < 1e-6, "Passiv-EQ 1A {roehre:?}/{kanal:?}: Abweichung {d}");
+        }
+    }
+}

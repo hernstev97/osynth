@@ -949,3 +949,65 @@ fn analyse_in_engine_bitgenau_stereo_abhoeren_und_zero_alloc() {
         assert!((ls[i] + rs[i]).abs() < 1e-5, "Side-Abhören bei {i}: L={} R={}", ls[i], rs[i]);
     }
 }
+
+/// OSY-231 Opto-2A und OSY-232 Passiv-EQ 1A in der Engine: Kette mit Automation, Sidechain,
+/// Zero-Alloc (`assert_no_alloc`), Live-Telemetrie und Export-Parität (256 vs. 1024).
+#[test]
+fn opto2a_und_passiv_eq1a_in_engine_zero_alloc_und_export_paritaet() {
+    let d = ordner("eigen-analog-rack");
+    let mut p = Projekt::neu("Analog-Rack-Engine", 124.0);
+    let ton = ton_spur(&mut p, &d, "Vocal", 1.5);
+    let sc = ton_spur(&mut p, &d, "Key", 1.5);
+    let sc_id = p.spuren[sc].id.clone();
+
+    let eq_id = p.spuren[ton].kanal.eigenes_geraet_hinzufuegen(EigenArt::PassivEq1a).id.clone();
+    let op_id = p.spuren[ton].kanal.eigenes_geraet_hinzufuegen(EigenArt::Opto2a).id.clone();
+    setzen(&mut p, &eq_id, passiv_eq1a_param::LOW_FREQ, PassivLowFreq::Hz60 as u8 as f64);
+    setzen(&mut p, &eq_id, passiv_eq1a_param::LOW_BOOST, 6.0);
+    setzen(&mut p, &eq_id, passiv_eq1a_param::LOW_ATTEN, 5.0);
+    setzen(&mut p, &eq_id, passiv_eq1a_param::HIGH_FREQ, PassivHighFreq::Khz12 as u8 as f64);
+    setzen(&mut p, &eq_id, passiv_eq1a_param::HIGH_BOOST, 3.5);
+    setzen(&mut p, &eq_id, passiv_eq1a_param::ROEHRE, PassivRoehreModus::Warm as u8 as f64);
+
+    setzen(&mut p, &op_id, opto2a_param::PEAK_REDUCTION, 58.0);
+    setzen(&mut p, &op_id, opto2a_param::GAIN_DB, 4.0);
+    setzen(&mut p, &op_id, opto2a_param::R37_EMPHASIS, 0.55);
+    plugin_mut(&mut p, &op_id).sidechain = vec![SidechainQuelle { kanal: sc_id, abgriff: Abgriff::VorFader }];
+
+    // Automation auf Passiv-EQ High Boost & Opto-2A Peak Reduction
+    p.spuren[ton]
+        .kanal
+        .automation
+        .kurve_oder_neu(&AutomationsZiel::Parameter { plugin: eq_id.clone(), param: passiv_eq1a_param::HIGH_BOOST })
+        .punkte = vec![Punkt::neu(0.0, 0.2), Punkt::neu(2.0, 0.7)];
+    p.spuren[ton]
+        .kanal
+        .automation
+        .kurve_oder_neu(&AutomationsZiel::Parameter { plugin: op_id.clone(), param: opto2a_param::PEAK_REDUCTION })
+        .punkte = vec![Punkt::neu(0.0, 0.35), Punkt::neu(2.0, 0.75)];
+
+    let mut ps = pruefstand(&d);
+    starten(&mut ps, &p);
+    let mut l = vec![0.0f32; 24_576];
+    let mut r = vec![0.0f32; 24_576];
+    let vor = violation_count();
+    for a in (0..24_576).step_by(256) {
+        assert_no_alloc(|| ps.block(&mut l[a..a + 256], &mut r[a..a + 256]));
+    }
+    assert_eq!(violation_count(), vor, "Opto-2A + Passiv-EQ 1A im Audio-Thread darf nicht allokieren");
+    assert!(l.iter().chain(&r).all(|v| v.is_finite()));
+    assert!(l[2000..].iter().any(|v| v.abs() > 0.05), "Analog-Rack-Kette liefert kein Signal");
+
+    // Telemetrie aktiv
+    let g_op = ps.geraet(&op_id).expect("Geteilt für Opto-2A");
+    assert!(g_op.anzeige.opto2a.gr_max_db.lesen() > 1.0, "Opto-2A GR-Anzeige nicht befüllt");
+    let g_eq = ps.geraet(&eq_id).expect("Geteilt für Passiv-EQ 1A");
+    assert!(g_eq.anzeige.passiv_eq1a.aus_spitze.lesen() > 0.05, "Passiv-EQ Spitze nicht befüllt");
+
+    // Export-Parität (256 vs. 1024)
+    let mut ps_ex = pruefstand(&d);
+    starten(&mut ps_ex, &p);
+    let [l_ex, _] = ps_ex.rendern(24_576, 1024);
+    let max_diff = l.iter().zip(&l_ex).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+    assert!(max_diff < 1e-4, "Export-Parität (256 vs 1024) weicht ab: {max_diff}");
+}
