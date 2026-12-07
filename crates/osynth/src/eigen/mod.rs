@@ -69,6 +69,7 @@ pub mod kurve;
 pub mod lfo;
 pub mod limiter;
 // Limiter (OSY-60) und Multiband-Dynamik (OSY-61) im Aussehen ihrer Vorbilder
+pub mod modular;
 pub mod multiband;
 // OSY-139: OSYNTH Phaser
 pub mod phaser;
@@ -324,6 +325,7 @@ fn grundgroesse(art: EigenArt) -> egui::Vec2 {
         EigenArt::Flanger => flanger::GRUNDGROESSE,
         EigenArt::Phaser => phaser::GRUNDGROESSE,
         EigenArt::Analyse => analyse::GRUNDGROESSE,
+        EigenArt::Modular => modular::GRUNDGROESSE,
     };
     g + vec2(0.0, KOPF_H)
 }
@@ -346,6 +348,7 @@ fn mindestgroesse(art: EigenArt) -> egui::Vec2 {
         EigenArt::Flanger => flanger::MINDESTGROESSE + vec2(0.0, KOPF_H),
         EigenArt::Phaser => phaser::MINDESTGROESSE + vec2(0.0, KOPF_H),
         EigenArt::Analyse => analyse::MINDESTGROESSE + vec2(0.0, KOPF_H),
+        EigenArt::Modular => modular::MINDESTGROESSE + vec2(0.0, KOPF_H),
     }
 }
 
@@ -821,6 +824,7 @@ pub fn inhalt(ui: &mut Ui, d: &mut Inhalt) -> bool {
         Some(EigenGeraet::Flanger(fl)) => flanger::fenster(&mut kind, fl, &u),
         Some(EigenGeraet::Phaser(ph)) => phaser::fenster(&mut kind, ph, &u),
         Some(EigenGeraet::Analyse(an)) => analyse::fenster(&mut kind, an, &u),
+        Some(EigenGeraet::Modular(mo)) => modular::fenster(&mut kind, mo, &u),
         Some(EigenGeraet::Unbekannt(_)) | None => {}
     }
     zu
@@ -907,6 +911,7 @@ pub fn hat_detailfenster(art: EigenArt) -> bool {
             | EigenArt::Flanger
             | EigenArt::Phaser
             | EigenArt::Analyse
+            | EigenArt::Modular
     )
 }
 
@@ -935,6 +940,7 @@ pub fn kurz_breite(pl: &Plugin) -> Option<f32> {
         EigenArt::Flanger => flanger::KURZ_BREITE,
         EigenArt::Phaser => phaser::KURZ_BREITE,
         EigenArt::Analyse => osynth_modell::AnalyseRackBreite::default().breite_pt(),
+        EigenArt::Modular => modular::KURZ_BREITE,
     })
 }
 
@@ -963,6 +969,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, pl: &mut Plugin, engine: &Engine) {
         Some(EigenGeraet::Flanger(f)) => flanger::kurz(ui, rect, f, &u),
         Some(EigenGeraet::Phaser(p)) => phaser::kurz(ui, rect, p, &u),
         Some(EigenGeraet::Analyse(a)) => analyse::kurz(ui, rect, a, &u),
+        Some(EigenGeraet::Modular(m)) => modular::kurz(ui, rect, m, &u),
         Some(EigenGeraet::Unbekannt(unb)) => {
             let p = ui.painter_at(rect);
             let kasten = rect.shrink(6.0);
@@ -1105,12 +1112,15 @@ mod tests {
                 "Chorus",
                 "Flanger",
                 "Phaser",
-                "Analyse"
+                "Analyse",
+                "OSYNTH Modular"
             ]
         );
         assert!(l.iter().all(|i| i.format == PluginFormat::Eigen && i.hersteller == "OSYNTH" && i.pfad.is_empty()));
-        assert!(l[..5].iter().chain(&l[6..]).all(|i| !i.instrument));
+        assert!(l[..5].iter().chain(&l[6..16]).all(|i| !i.instrument));
         assert!(l[5].instrument);
+        assert!(l[16].instrument);
+        assert_eq!(l[16].plugin_id, osynth_modell::MODULAR_KENNUNG);
         assert_eq!(l[6].plugin_id, osynth_modell::CLIPPER_KENNUNG);
         assert_eq!(l[7].plugin_id, osynth_modell::TRANSIENT_KENNUNG);
         assert_eq!(l[8].plugin_id, osynth_modell::AUFAB_KENNUNG);

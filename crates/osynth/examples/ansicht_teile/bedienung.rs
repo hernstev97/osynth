@@ -325,6 +325,14 @@ fn geraet_bild(aus: &Path, datei: &str, art: EigenArt) {
                 }
                 dsp_fuettern(pl.eigen.as_ref().unwrap(), 180)
             }
+            EigenArt::Modular => {
+                if let Some(EigenGeraet::Modular(mo)) = &mut pl.eigen
+                    && let Some(p) = osynth_modell::modular_werks_preset("Ambient Drone")
+                {
+                    **mo = p;
+                }
+                dsp_fuettern(pl.eigen.as_ref().unwrap(), 40)
+            }
         };
         let pid = pl.id.clone();
         let sid = s.id.clone();

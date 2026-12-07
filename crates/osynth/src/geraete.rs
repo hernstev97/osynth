@@ -1425,6 +1425,18 @@ fn rack_klammer_info(pl: &Plugin) -> RackKlammerInfo {
                     fuss_rechts: an.rack_breite.name().to_uppercase(),
                 }
             }
+            Eg::Modular(mo) => RackKlammerInfo {
+                linie: "A",
+                badge_zusatz: "EURORACK",
+                ist_analog: false,
+                fuss_links: if pl.umgangen {
+                    "UMGANGEN".into()
+                } else {
+                    format!("A-LINIE · {} STIMMEN", mo.stimmen.name().to_uppercase())
+                },
+                fuss_anteil: None,
+                fuss_rechts: format!("{} MOD · {} KAB", mo.module.len(), mo.kabel.len()),
+            },
             Eg::Unbekannt(u) => RackKlammerInfo {
                 linie: "NEU",
                 badge_zusatz: "UMGEHUNG",

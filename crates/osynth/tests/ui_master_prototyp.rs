@@ -12,12 +12,12 @@ use egui_kittest::kittest::Queryable;
 use osynth::analog_rack;
 use osynth::app::{App, Start};
 use osynth::dotmatrix::{self, LedFarbe};
-use osynth::eigen::{Umfeld, analyse, aufab, chorus, clipper, delay, eq, flanger, kompressor, lfo, limiter, phaser, reverb, transient, werkzeug};
+use osynth::eigen::{Umfeld, analyse, aufab, chorus, clipper, delay, eq, flanger, kompressor, lfo, limiter, modular, phaser, reverb, transient, werkzeug};
 use osynth::theme::{self, OberflaechenThema};
 use osynth::zustand::UntenReiter;
 use osynth_modell::{
     AnalyseEinstellung, AufAbEinstellung, ChorusEinstellung, ClipEinstellung, DelayEinstellung, EigenGeraet, EqEinstellung,
-    FlangerEinstellung, KompEinstellung, KompTyp, LfoEinstellung, LimiterEinstellung, PhaserEinstellung,
+    FlangerEinstellung, KompEinstellung, KompTyp, LfoEinstellung, LimiterEinstellung, ModularEinstellung, PhaserEinstellung,
     ReverbEinstellung, ReverbModus, TransientEinstellung, WerkzeugEinstellung,
 };
 use std::time::Instant;
@@ -66,6 +66,7 @@ fn null_hz_idle_repaints_fuer_alle_neuen_module_in_beiden_themes() {
         fla: FlangerEinstellung,
         pha: PhaserEinstellung,
         ana: AnalyseEinstellung,
+        modu: ModularEinstellung,
     }
     let mut z = AlleModule {
         eq: EqEinstellung::default(),
@@ -83,6 +84,7 @@ fn null_hz_idle_repaints_fuer_alle_neuen_module_in_beiden_themes() {
         fla: FlangerEinstellung::default(),
         pha: PhaserEinstellung::default(),
         ana: AnalyseEinstellung::default(),
+        modu: ModularEinstellung::default(),
     };
 
     for thema in [OberflaechenThema::NachtAlu, OberflaechenThema::AluHell] {
@@ -121,6 +123,7 @@ fn null_hz_idle_repaints_fuer_alle_neuen_module_in_beiden_themes() {
                     phaser::kurz(ui, Rect::from_min_size(pos2(1210.0, 1020.0), vec2(phaser::KURZ_BREITE, 236.0)), &mut st.pha, &u("ph1"));
                     let an_b = analyse::kurz_breite(&st.ana);
                     analyse::kurz(ui, Rect::from_min_size(pos2(1810.0, 1020.0), vec2(an_b, 236.0)), &mut st.ana, &u("an1"));
+                    modular::kurz(ui, Rect::from_min_size(pos2(1810.0, 770.0), vec2(modular::KURZ_BREITE, 236.0)), &mut st.modu, &u("mo1"));
                 },
                 AlleModule {
                     eq: z.eq.clone(),
@@ -138,6 +141,7 @@ fn null_hz_idle_repaints_fuer_alle_neuen_module_in_beiden_themes() {
                     fla: z.fla.clone(),
                     pha: z.pha.clone(),
                     ana: z.ana.clone(),
+                    modu: z.modu.clone(),
                 },
             );
         h.run_steps(6);

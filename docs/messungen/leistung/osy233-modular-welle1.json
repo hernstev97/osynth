@@ -1,0 +1,125 @@
+{
+  "abtastrate": 48000,
+  "anzeige_wechsel_je_sekunde": 4.498674601388673,
+  "auslastung_max_prozent": 65.68582916259766,
+  "auslastung_mittel_prozent": 19.094669342041016,
+  "block_max_ms": 7.006487846374512,
+  "bloecke": 938,
+  "bloecke_ueber_100_prozent": 0,
+  "eigene": [
+    {
+      "cpu_mittel_prozent": 5.100450608128432,
+      "name": "Serum 2 · OSYNTH Modular"
+    },
+    {
+      "cpu_mittel_prozent": 4.884185241342939,
+      "name": "Modular 2 · OSYNTH Modular"
+    },
+    {
+      "cpu_mittel_prozent": 4.429999093931073,
+      "name": "Modular 3 · OSYNTH Modular"
+    },
+    {
+      "cpu_mittel_prozent": 3.9451530326590305,
+      "name": "Modular 4 · OSYNTH Modular"
+    }
+  ],
+  "eigene_geraete": 4,
+  "frist_anteil": 0.85,
+  "leistungsprofil": "nicht angefordert",
+  "plugin_bloecke_verpasst": 0,
+  "plugin_prozesse": 0,
+  "plugins": [],
+  "plugins_vorab_anstossen": true,
+  "projekt": "Selbsttest",
+  "puffer": 512,
+  "seitenfehler_audio_threads": {
+    "engine_gross": 0,
+    "engine_klein": 1,
+    "plugins_gross": 0,
+    "plugins_klein": 0
+  },
+  "sekunden": 10.002946198,
+  "sperrgrenze_speicher": "8 MB",
+  "spielt": true,
+  "spuren": 5,
+  "takt_max_ms": 0.04903800040483475,
+  "takt_spaet": 0,
+  "threads_prozent_eines_kerns": [
+    {
+      "name": "data-loop.0",
+      "prozent": 19.19434496592501
+    },
+    {
+      "name": "osynth-pflege",
+      "prozent": 1.5995287471604174
+    },
+    {
+      "name": "osynth",
+      "prozent": 0.8997349202777348
+    }
+  ],
+  "verteilung": [
+    {
+      "bis_prozent": 1.0,
+      "bloecke": 515
+    },
+    {
+      "bis_prozent": 2.0,
+      "bloecke": 61
+    },
+    {
+      "bis_prozent": 3.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 5.0,
+      "bloecke": 1
+    },
+    {
+      "bis_prozent": 7.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 10.0,
+      "bloecke": 1
+    },
+    {
+      "bis_prozent": 15.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 20.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 30.0,
+      "bloecke": 6
+    },
+    {
+      "bis_prozent": 40.0,
+      "bloecke": 6
+    },
+    {
+      "bis_prozent": 50.0,
+      "bloecke": 226
+    },
+    {
+      "bis_prozent": 60.0,
+      "bloecke": 120
+    },
+    {
+      "bis_prozent": 80.0,
+      "bloecke": 2
+    },
+    {
+      "bis_prozent": 100.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": null,
+      "bloecke": 0
+    }
+  ],
+  "xruns": 0
+}

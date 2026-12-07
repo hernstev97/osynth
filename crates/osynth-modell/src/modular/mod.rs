@@ -467,7 +467,7 @@ impl ModulArt {
             ModulArt::DualVca => 13,
             ModulArt::Adsr => 12,
             ModulArt::Lfo => 13,
-            ModulArt::NoiseShSlew => 12,
+            ModulArt::NoiseShSlew => 14,
             ModulArt::Mixer4 => 12,
             ModulArt::MiniScope => 17,
             ModulArt::StereoOutput => 12,
