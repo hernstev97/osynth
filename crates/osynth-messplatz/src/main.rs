@@ -80,6 +80,7 @@ Kandidaten:
   eigen:kanal-eq    eigen:kompressor    eigen:limiter    eigen:werkzeug    eigen:multiband
   eigen:sampler     eigen:clipper       eigen:transient  eigen:auf-ab      eigen:raumhall
   eigen:echo        eigen:chorus        eigen:flanger    eigen:phaser      eigen:l-faux
+  eigen:analyse     eigen:modular
   referenz:<json>
 ";
 
