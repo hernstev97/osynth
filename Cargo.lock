@@ -3824,6 +3824,7 @@ dependencies = [
  "osynth-ipc",
  "osynth-modell",
  "osynth-plugin-host",
+ "png 0.17.16",
  "rustfft",
  "serde",
  "serde_json",

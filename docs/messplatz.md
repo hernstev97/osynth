@@ -191,3 +191,24 @@ target/release/osynth-messplatz pruefreihe --aus target/messplatz/pruefreihe \
 
 Nach jeder Änderung an Auswertung, Testsignalen oder Plugin-Host laufen lassen. Der Rückgabecode
 ist 0 nur, wenn alles besteht.
+
+## Multimodale PNG-Plots, EDC/RT60, MR-STFT & Abnahme-Gate
+
+Für die objektive Vorab-Prüfung eigener DSP-Geräte (inkl. maschinenlesbarer Gates und direkt inspizierbarer PNG-Plots ohne externe Systemabhängigkeiten) stehen zusätzlich bereit (Details in [crates/osynth-messplatz/README.md](../crates/osynth-messplatz/README.md)):
+
+```
+# Zentrales Sammel-Gate über 44,1 / 48 / 96 kHz und Blockgrößen 64 / 256 / 512
+# (Zero NaN/Inf/Denormals, DC < −80 dBFS, HF-Aliasing 5–15 kHz, Zipper-Noise, Latenz-Konsistenz)
+target/release/osynth-messplatz abnahme eigen:clipper --aus target/messplatz/abnahme-clipper
+
+# ISO-3382 Energy Decay Curve & RT60 (T20/T30 breitbandig + Oktavbänder, edc.png + spektrogramm.png)
+target/release/osynth-messplatz edc eigen:raumhall --laenge 4 --aus target/messplatz/edc-raumhall
+
+# 2D-Spektrogramm-PNG direkt aus einer WAV-Datei (Magma-Skala, log oder linear)
+target/release/osynth-messplatz spektrogramm antwort.wav --aus spektrum.png --skala linear
+
+# WAV-Referenz-Matching mit sample-genauer Latenz-Ausrichtung & MR-STFT (64..2048)
+target/release/osynth-messplatz vergleichen-wav referenz.wav kandidat.wav --aus target/messplatz/mrstft
+```
+
+Zusätzlich unterstützt `--quelle rosa` deterministisches Rosa Rauschen (−3 dB/Oktave), und `vergleichen` ergänzt bei Oberton-Messungen automatisch die kompakte `H2..H5`-Tabelle (inkl. `H2/H3`-Verhältnis) sowie bei vorhandenen `antwort.wav`-Dateien den Multi-Resolution STFT Loss.

@@ -297,7 +297,11 @@ fn abnahme_md(b: &AbnahmeBericht) -> String {
 /// Führt alle Abnahme-Gates aus und schreibt JSON, Markdown und PNGs nach `opt.aus`.
 pub fn laufen(opt: &AbnahmeOptionen) -> Result<AbnahmeBericht, String> {
     let angabe = opt.kandidat.clone();
-    laufen_mit_fabrik(opt, move |fs, block| messreihe::kandidat_oeffnen(&angabe, fs, block))
+    laufen_mit_fabrik(opt, move |fs, block| {
+        let mut k = messreihe::kandidat_oeffnen(&angabe, fs, block)?;
+        messreihe::einstellen(k.as_mut(), &angabe.grundeinstellung)?;
+        Ok(k)
+    })
 }
 
 /// Wie [`laufen`], mit eigener Kandidaten-Fabrik (z. B. für synthetische Fehlertests).
@@ -398,62 +402,57 @@ where
         let ref_block = *opt.bloecke.last().unwrap_or(&512);
         let mut k = oeffnen(fs, ref_block)?;
 
-        // DC-Offset am kohärenten 997-Hz-Sinus (−3 dBFS) und am mittelwertfreien Rosa Rauschen (−6 dBFS)
-        let dc_plan = messung::plan_ton_frei(fs, &[997.0], &[-3.0], 16_384, 16_384.0 / fs as f64);
-        let dc_auf = messung::aufnehmen(k.as_mut(), "dc_sinus", dc_plan.clone(), None)?;
-        let crate::aufnahme::Plan::Ton { fenster, segmente } = &dc_plan else { unreachable!() };
-        let t_l = harmonische::ton(&dc_auf.antwort.l, *fenster, &segmente[0], fs as f64, dc_auf.fall.latenz_gemeldet as usize);
-        let t_r = harmonische::ton(&dc_auf.antwort.r, *fenster, &segmente[0], fs as f64, dc_auf.fall.latenz_gemeldet as usize);
-        let sinus_dc = t_l.dc_dbfs.max(t_r.dc_dbfs);
+        // DC-Offset über Polaritäts-Inversion (+x und −x jeweils ab frischem `neu_starten()`):
+        // * Jedes lineare System (auch Hall mit langer Fahne) und jede symmetrische Dynamik- oder
+        //   Clipping-Stufe erfüllt y(−x) = −y(+x) → (mean(y+) + mean(y−)) / 2 = 0.
+        // * Jede asymmetrische Nichtlinearität (a·x²) oder konstanter DC-Versatz (+c) ohne DC-Blocker
+        //   bleibt im Mittel (y+ + y−) / 2 in voller Höhe erhalten.
+        let dc_polaritaets_paar = |k: &mut dyn Kandidat, ein_pos: &Stereo, aktiv_start: usize, aktiv_n: usize| -> Result<f64, String> {
+            k.neu_starten()?;
+            let aus_pos = k.rechnen(ein_pos)?;
+            let ein_neg = Stereo { l: ein_pos.l.iter().map(|v| -*v).collect(), r: ein_pos.r.iter().map(|v| -*v).collect() };
+            k.neu_starten()?;
+            let aus_neg = k.rechnen(&ein_neg)?;
+            let kanal_dc = |a: &[f32], b: &[f32]| -> f64 {
+                let ende = (aktiv_start + aktiv_n).min(a.len()).min(b.len());
+                if ende <= aktiv_start {
+                    return DB_BODEN;
+                }
+                let mut summe = 0.0f64;
+                for i in aktiv_start..ende {
+                    let va = if a[i].is_finite() { a[i] as f64 } else { 0.0 };
+                    let vb = if b[i].is_finite() { b[i] as f64 } else { 0.0 };
+                    summe += 0.5 * (va + vb);
+                }
+                let mittel = (summe / (ende - aktiv_start) as f64).abs();
+                if mittel > 0.0 { db(mittel) } else { DB_BODEN }
+            };
+            Ok(kanal_dc(&aus_pos.l, &aus_neg.l).max(kanal_dc(&aus_pos.r, &aus_neg.r)))
+        };
 
         k.neu_starten()?;
         let lat = k.latenz() as usize;
-        // Antisymmetrisches Rosa Rauschen `[+r, −r]` mit sanfter Ein-/Ausblendung und Nachlauf:
-        // * Für jedes lineare System gilt exakt Σ y = H(0)·Σ x = 0.
-        // * Für jede punktsymmetrische Nichtlinearität f(−x) = −f(x) (Clipper, symmetrisches tanh)
-        //   heben sich die beiden Hälften statistisch exakt auf (kein falsch-positiver DC durch
-        //   endliche Stichproben-Schiefe!).
-        // * Jede asymmetrische Stufe (z. B. x + a·x² ohne DC-Blocker) behält ihren vollen echten DC-Offset.
-        let halb_n = (fs as usize / 4).max(8_192);
-        let blende = (fs as usize / 100).min(halb_n / 8);
-        let nachlauf = (fs as usize / 4).max(4096) + lat;
-        let aktiv_n = 2 * halb_n;
-        let fenstern_antisym = |roh: Vec<f32>| -> Vec<f32> {
-            let mut h: Vec<f64> = roh.into_iter().map(|s| s as f64).collect();
-            for i in 0..blende {
-                let w = 0.5 * (1.0 - (PI * i as f64 / blende as f64).cos());
-                h[i] *= w;
-                let j = h.len() - 1 - i;
-                h[j] *= w;
-            }
-            let mittel = h.iter().sum::<f64>() / h.len() as f64;
-            for s in &mut h {
-                *s -= mittel;
-            }
-            let mut out = Vec::with_capacity(aktiv_n + nachlauf);
-            out.extend(h.iter().map(|&s| s as f32));
-            out.extend(h.iter().map(|&s| (-s) as f32));
-            out.resize(aktiv_n + nachlauf, 0.0);
-            out
-        };
-        let rosa_roh = signal::rosa_rauschen_stereo(fs, halb_n, -6.0, 29);
-        let rosa_dc_ein = Stereo { l: fenstern_antisym(rosa_roh.l), r: fenstern_antisym(rosa_roh.r) };
-        let rosa_dc_aus = k.rechnen(&rosa_dc_ein)?;
-        let dc_ueber_aktiv = |s: &[f32]| -> f64 {
-            let summe: f64 = s.iter().map(|v| if v.is_finite() { *v as f64 } else { 0.0 }).sum();
-            let mittel = (summe / aktiv_n as f64).abs();
-            if mittel > 0.0 { db(mittel) } else { DB_BODEN }
-        };
-        let rosa_dc = dc_ueber_aktiv(&rosa_dc_aus.l).max(dc_ueber_aktiv(&rosa_dc_aus.r));
+        let dc_plan = messung::plan_ton_frei(fs, &[997.0], &[-3.0], 16_384, 16_384.0 / fs as f64);
+        let crate::aufnahme::Plan::Ton { fenster: dc_m, segmente: dc_segs } = &dc_plan else { unreachable!() };
+        let sinus_ein = signal::erzeugen_stereo(&dc_plan, fs, lat as u32);
+        let sinus_start = dc_segs[0].start + dc_segs[0].einschwingen + lat;
+        let sinus_dc = dc_polaritaets_paar(k.as_mut(), &sinus_ein, sinus_start, *dc_m)?;
+
+        let rosa_n = (fs as usize / 2).max(16_384);
+        let rosa_vor = (fs as usize / 8).max(2048);
+        let rosa_roh = signal::rosa_rauschen_stereo(fs, rosa_vor + rosa_n + lat, -6.0, 29);
+        let rosa_dc = dc_polaritaets_paar(k.as_mut(), &rosa_roh, rosa_vor + lat, rosa_n)?;
         dc_punkte.push(DcPunkt { abtastrate: fs, sinus_dc_dbfs: sinus_dc, rosa_dc_dbfs: rosa_dc, max_dc_dbfs: sinus_dc.max(rosa_dc) });
 
-        // HF-Aliasing / THD+N bei 5 kHz, 10 kHz, 15 kHz (−6 dBFS)
+        // HF-Aliasing / THD+N bei 5 kHz, 10 kHz, 15 kHz (−6 dBFS):
+        // Jeder Ton wird frisch nach `neu_starten()` gemessen, damit Nachhall- oder Delay-Fahnen
+        // des vorherigen Tons niemals in den nächsten Ton übersprechen.
         let hf_freqs: Vec<f64> = [5000.0, 10_000.0, 15_000.0].into_iter().filter(|&f| f < 0.45 * fs as f64).collect();
-        let hf_plan = messung::plan_ton_frei(fs, &hf_freqs, &[-6.0], 16_384, 16_384.0 / fs as f64);
-        let hf_auf = messung::aufnehmen(k.as_mut(), "hf_alias", hf_plan.clone(), None)?;
-        let crate::aufnahme::Plan::Ton { fenster: hf_m, segmente: hf_segs } = &hf_plan else { unreachable!() };
-        for seg in hf_segs {
-            let ton = harmonische::ton(&hf_auf.antwort.l, *hf_m, seg, fs as f64, hf_auf.fall.latenz_gemeldet as usize);
+        for f_hz in hf_freqs {
+            let hf_plan = messung::plan_ton_frei(fs, &[f_hz], &[-6.0], 16_384, 16_384.0 / fs as f64);
+            let hf_auf = messung::aufnehmen(k.as_mut(), "hf_alias", hf_plan.clone(), None)?;
+            let crate::aufnahme::Plan::Ton { fenster: hf_m, segmente: hf_segs } = &hf_plan else { unreachable!() };
+            let ton = harmonische::ton(&hf_auf.antwort.l, *hf_m, &hf_segs[0], fs as f64, hf_auf.fall.latenz_gemeldet as usize);
             hf_punkte.push(HfTonPunkt {
                 abtastrate: fs,
                 frequenz_hz: ton.frequenz_hz,
@@ -503,7 +502,7 @@ where
         }
 
         if let Some((ref z, ref stereo)) = schlimmste_spur {
-            let spek_opt = spektrogramm::SpektrogrammOptionen { fft_groesse: 1024, sprung: 128, ..spektrogramm::SpektrogrammOptionen::logarithmisch() };
+            let spek_opt = spektrogramm::SpektrogrammOptionen { fft_groesse: 2048, sprung: 256, ..spektrogramm::SpektrogrammOptionen::logarithmisch() };
             let spek = spektrogramm::berechnen(&stereo.l, haupt_fs, &spek_opt);
             let untertitel = format!(
                 "Param '{}' ({:.2}->{:.2}) | Block={} | Grenz-Spitze={:.1} dBFS | Ueberh={:+.1} dB",
