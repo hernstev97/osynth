@@ -288,7 +288,7 @@ fn farina_spektrogramm_und_mrstft_monotonie_zusammen() {
     let mut vorher = 0.0f64;
     for pegel in [0.01f32, 0.05, 0.25] {
         let gemischt: Vec<f32> = basis.iter().zip(&stoer).map(|(a, b)| a + pegel * b).collect();
-        let mr = mrstft::berechnen(&basis, &gemischt);
+        let mr = mrstft::berechnen(&basis, &gemischt).unwrap();
         assert!(mr.verlust_gesamt > vorher);
         vorher = mr.verlust_gesamt;
     }
@@ -358,4 +358,68 @@ fn edc_aus_impulsantwort_direkt_pruefen() {
     let bytes = png::edc_png(&e, "Synthetisch 0.8s").unwrap();
     assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
     assert!((e.breit.t20_s.unwrap() - rt60).abs() < 0.05);
+}
+
+#[test]
+fn review_regressionen_abnahme_guards_stereo_und_kanal_eq() {
+    // 1. Eingabe-Guards: rate=0, block=0, edc_laenge<=0 werden sauber abgewiesen
+    let basis = || {
+        AbnahmeOptionen::standard(
+            KandidatAngabe { spec: "eigen:werkzeug".into(), zustand: None, grundeinstellung: Vec::new(), halten: false },
+            tmp_dir("abnahme_guard"),
+        )
+    };
+    let mut o1 = basis();
+    o1.raten = vec![0];
+    assert!(abnahme::laufen(&o1).is_err());
+    let mut o2 = basis();
+    o2.bloecke = vec![0];
+    assert!(abnahme::laufen(&o2).is_err());
+    let mut o3 = basis();
+    o3.edc_laenge_s = 0.0;
+    assert!(abnahme::laufen(&o3).is_err());
+
+    // 2. Defekter rechter Kanal (Aliasing nur rechts) wird vom abnahme-Gate gefangen
+    let dir_r = tmp_dir("abnahme_rechts_alias");
+    let mut opt_r = AbnahmeOptionen::standard(
+        KandidatAngabe { spec: "test:rechts_clip".into(), zustand: None, grundeinstellung: Vec::new(), halten: false },
+        dir_r.clone(),
+    );
+    opt_r.raten = vec![48_000];
+    opt_r.bloecke = vec![128];
+    opt_r.edc_laenge_s = 0.3;
+    let b_r = abnahme::laufen_mit_fabrik(&opt_r, |fs, block| {
+        Ok(Box::new(FnKandidat::neu(
+            fs,
+            block,
+            0,
+            Box::new(|| {
+                |_l: &mut [f32], r: &mut [f32]| {
+                    for sr in r.iter_mut() {
+                        *sr = sr.clamp(-0.15, 0.15);
+                    }
+                }
+            }),
+        )))
+    })
+    .unwrap();
+    assert!(!b_r.bestanden, "Hartes Clipping nur auf Kanal R muss das HF-Aliasing-Gate reißen");
+    assert!(!b_r.gates.iter().find(|g| g.id == "aliasing_thdn").unwrap().bestanden);
+    let md_r = std::fs::read_to_string(dir_r.join("abnahme.md")).unwrap();
+    assert!(md_r.contains("Phase (1 kHz)"), "Phase-Spalte muss in abnahme.md stehen");
+
+    // 3. OSYNTH Kanal-EQ und Limiter bestehen abnahme inkl. ihrer stetigen Zipper-Parameter
+    for spec in ["eigen:kanal-eq", "eigen:limiter"] {
+        let dir = tmp_dir(&format!("abnahme_{}", abnahme::slug(spec)));
+        let mut opt = AbnahmeOptionen::standard(
+            KandidatAngabe { spec: spec.into(), zustand: None, grundeinstellung: Vec::new(), halten: false },
+            dir.clone(),
+        );
+        opt.raten = vec![48_000];
+        opt.bloecke = vec![64, 512];
+        opt.edc_laenge_s = 0.4;
+        let b = abnahme::laufen(&opt).unwrap();
+        assert!(b.bestanden, "{spec} muss abnahme bestehen: {:?}", abnahme::fehler_zusammenfassung(&b));
+        assert!(!b.zipper.is_empty(), "{spec} muss stetige Parameter im Zipper-Check prüfen");
+    }
 }

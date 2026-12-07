@@ -537,7 +537,10 @@ pub(crate) fn fall(fall: &Fall, e: &Ergebnis, bilder: &[Datei], bezug: Option<(&
         if kurven.is_empty() {
             s.push_str("## Bilder\n\n");
         }
-        s.push_str("![Energy Decay Curve (PNG)](edc.png)\n\n![Impulsantwort-Spektrogramm (PNG)](spektrogramm.png)\n\n");
+        s.push_str("![Energy Decay Curve (PNG)](edc.png)\n\n");
+        if fall.ausgang.is_none() {
+            s.push_str("![Impulsantwort-Spektrogramm (PNG)](spektrogramm.png)\n\n");
+        }
     }
 
     if let Some((v, hinweise)) = bezug {

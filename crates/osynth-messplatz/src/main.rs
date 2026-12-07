@@ -47,7 +47,7 @@ Aufruf:
       Zentrales Sammel-Gate: prüft Stabilität (NaN/Inf/Denormals, Stille), DC-Offset (< −80 dBFS),
       HF-Aliasing/THD+N (5–15 kHz) + Sweep-Spektrogramm, Zipper-Noise + Spektrogramm sowie
       Latenz-/Phasen-Konsistenz. Exit-Code 0 bei bestandenem Gate, 1 bei Verstößen.
-      Optionen: --dc-grenze -80  --alias-grenze -40  [--thdn-grenze dB]  --zipper-grenze -60
+      Optionen: --dc-grenze -80  --alias-grenze -40  [--thdn-grenze dB]  --zipper-grenze -70
                 --latenz-toleranz 4  --sweep-param <id|name>  --edc-laenge 2.5
 
   osynth-messplatz spektrogramm <datei.wav> --aus <bild.png> [--skala log|linear] [--fft 2048] [--sprung 512]
@@ -349,7 +349,7 @@ fn cmd_spektrogramm(a: &Args) -> Result<(), String> {
     opt.sprung = a.zahl("--sprung", opt.fft_groesse / 4)?;
     let spek = osynth_messplatz::analyse::spektrogramm::berechnen(&stereo.l, fs, &opt);
     let titel = a.wert("--titel").map(str::to_string).unwrap_or_else(|| format!("Spektrogramm · {quelle}"));
-    let untertitel = format!("fs={fs} Hz | FFT={} | Sprung={}", opt.fft_groesse, opt.sprung);
+    let untertitel = format!("fs={fs} Hz | FFT={} | Sprung={}", spek.fft_groesse, spek.sprung);
     let bytes = ausgabe::png::spektrogramm_png(&spek, &titel, &untertitel, &opt)?;
     if let Some(eltern) = aus.parent()
         && !eltern.as_os_str().is_empty()

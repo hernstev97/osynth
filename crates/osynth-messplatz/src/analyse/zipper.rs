@@ -1,15 +1,15 @@
 //! Automatisierte Parameterfahrten („Knob-Sweeps“) und Zipper-Noise-Erkennung.
 //!
 //! Fährt einen Parameter des Kandidaten Block für Block stetig über seinen Bereich, während ein
-//! sauberer Dauerton anliegt, und trennt echte Blockgrenzen-Klicks (Zipper-Noise) von glatten
-//! regulären Obertönen nichtlinearer Geräte:
-//! 1. **Hochpass-Residuum** (4.-Ordnung-Butterworth oberhalb von min(4 kHz, 0,25·fs)) während der
-//!    Rampe im Vergleich zum eingeschwungenen Zustand.
-//! 2. **Phasen-gebündelte 3. Differenz** (`d3[n] = (y[n] − 3y[n−1] + 3y[n−2] − y[n−3]) / 8`),
-//!    gruppiert nach `n mod Blockgröße`: Glatte Signale und stetige Sättigungs-Obertöne verteilen
-//!    sich gleichmäßig auf alle Block-Phasen (~0 dB Überhöhung), während ungeglättete
-//!    Parametersprünge periodisch an einer festen Block-Phase einschlagen (unabhängig von der
-//!    Latenz des Geräts).
+//! zur Abtastrate und zu Zweierpotenz-Blockgrößen teilerfremder Dauerton (`237,7 Hz`) anliegt,
+//! und trennt echte Blockgrenzen-Klicks (Zipper-Noise) von glatten Obertönen nichtlinearer Geräte:
+//! 1. **Hochpass-Residuum** (4.-Ordnung-Butterworth oberhalb von `min(3 kHz, 0,20·fs)`) während
+//!    der Rampe im Vergleich zum Maximum der eingeschwungenen Basislinien vor **und** nach der
+//!    Rampe (erkennt auch tiefpass- oder oversampling-gefilterte Parametersprünge).
+//! 2. **Phasen-gebündelte 3. Differenz** (`d3[n] = (y[n] − 3y[n−1] + 3y[n−2] − y[n−3]) / 2`,
+//!    stufen-kalibriert: Einheitssprung = 0 dBFS), gruppiert nach `n mod Blockgröße` (latenz-invariant).
+//! 3. **Getrennte Auswertung beider Kanäle (L und R):** Ein Fehler auf Kanal R wird niemals
+//!    durch Kanal L maskiert.
 use crate::aufnahme::Stereo;
 use crate::kandidat::Kandidat;
 use crate::{DB_BODEN, db};
@@ -24,13 +24,13 @@ pub struct KnobSweepPlan {
     pub von_normiert: f64,
     /// Endwert der Rampe (normiert 0…1)
     pub bis_normiert: f64,
-    /// Frequenz des Trägertons in Hz (Vorgabe 250 Hz)
+    /// Frequenz des Trägertons in Hz (Vorgabe 237,7 Hz – teilerfremd zu 44,1/48/96 kHz und 2^k-Blöcken)
     pub ton_hz: f64,
     /// Pegel des Trägertons in dBFS (Vorgabe −12 dBFS)
     pub pegel_dbfs: f64,
     /// Eingeschwungener Vorlauf vor der Rampe in Sekunden
     pub vorlauf_s: f64,
-    /// Dauer der kontinuierlichen Rampe in Sekunden
+    /// Dauer der kontinuierlichen Rampe in Sekunden (Vorgabe 0,25 s für deutliche Stufenauflösung)
     pub rampe_s: f64,
     /// Eingeschwungener Nachlauf nach der Rampe in Sekunden
     pub nachlauf_s: f64,
@@ -43,16 +43,40 @@ impl KnobSweepPlan {
             param_name: param_name.into(),
             von_normiert: von_normiert.clamp(0.0, 1.0),
             bis_normiert: bis_normiert.clamp(0.0, 1.0),
-            ton_hz: 250.0,
+            ton_hz: 237.7,
             pegel_dbfs: -12.0,
             vorlauf_s: 0.15,
-            rampe_s: 0.75,
+            rampe_s: 0.25,
             nachlauf_s: 0.15,
         }
     }
 }
 
-/// Auswertung einer Parameterfahrt hinsichtlich Zipper-Noise.
+/// Messwerte eines einzelnen Audiokanals (L oder R) während der Parameterfahrt.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ZipperKanal {
+    pub hochpass_rest_rms_dbfs: f64,
+    pub hochpass_rest_spitze_dbfs: f64,
+    /// Maximum aus eingeschwungenem Vorlauf und eingeschwungenem Nachlauf (dBFS)
+    pub hochpass_basis_rms_dbfs: f64,
+    /// Überhöhung des Hochpass-Residuums während der Rampe über die eingeschwungene Basislinie (dB)
+    pub hochpass_ueberhoehung_db: f64,
+    pub block_grenz_rms_dbfs: f64,
+    pub block_innen_rms_dbfs: f64,
+    pub block_grenz_spitze_dbfs: f64,
+    pub block_grenz_ueberhoehung_db: f64,
+}
+
+impl ZipperKanal {
+    /// Prüft diesen Kanal unabhängig gegen beide Kriterien (3.-Differenz-Blockgrenze und Hochpass-Residuum).
+    pub fn bestanden(&self, grenze_dbfs: f64, ueberhoehung_grenze_db: f64) -> bool {
+        let d3_verstoss = self.block_grenz_spitze_dbfs > grenze_dbfs && self.block_grenz_ueberhoehung_db > ueberhoehung_grenze_db;
+        let hp_verstoss = self.hochpass_rest_spitze_dbfs > grenze_dbfs && self.hochpass_ueberhoehung_db > ueberhoehung_grenze_db;
+        !(d3_verstoss || hp_verstoss)
+    }
+}
+
+/// Auswertung einer Parameterfahrt hinsichtlich Zipper-Noise (beide Kanäle getrennt geprüft).
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ZipperErgebnis {
     pub param_id: u32,
@@ -61,33 +85,46 @@ pub struct ZipperErgebnis {
     pub bis_normiert: f64,
     pub abtastrate: u32,
     pub blockgroesse: usize,
-    /// RMS des Hochpass-Residuums während der Parameter-Rampe (dBFS)
+    /// Schlechtester Wert über L/R: RMS des Hochpass-Residuums während der Rampe (dBFS)
     pub hochpass_rest_rms_dbfs: f64,
-    /// Spitze des Hochpass-Residuums während der Parameter-Rampe (dBFS)
+    /// Schlechtester Wert über L/R: Spitze des Hochpass-Residuums während der Rampe (dBFS)
     pub hochpass_rest_spitze_dbfs: f64,
-    /// RMS des Hochpass-Residuums im eingeschwungenen Zustand (Basislinie, dBFS)
+    /// Maximum der eingeschwungenen Basislinien (Vor- und Nachlauf, dBFS)
     pub hochpass_basis_rms_dbfs: f64,
-    /// Größter Phasen-RMS der 3. Differenz (spürt blockperiodische Sprünge unabhängig von Latenz auf)
+    /// Schlechteste Hochpass-Überhöhung über der eingeschwungenen Basislinie (dB)
+    pub hochpass_ueberhoehung_db: f64,
+    /// Größter Phasen-RMS der 3. Differenz über L/R (dBFS)
     pub block_grenz_rms_dbfs: f64,
-    /// Median-Phasen-RMS der 3. Differenz (Hintergrund innerhalb der Blöcke)
+    /// Median-Phasen-RMS der 3. Differenz (Hintergrund innerhalb der Blöcke, dBFS)
     pub block_innen_rms_dbfs: f64,
-    /// Spitze der 3. Differenz auf der lautesten Block-Phase (dBFS)
+    /// Größte Spitze der 3. Differenz auf der lautesten Block-Phase über L/R (dBFS)
     pub block_grenz_spitze_dbfs: f64,
-    /// Überhöhung der lautesten Block-Phase gegenüber dem Block-Inneren (`block_grenz_rms − block_innen_rms`, dB)
+    /// Größte Blockphasen-Überhöhung über L/R (dB)
     pub block_grenz_ueberhoehung_db: f64,
+    /// Einzelwerte links und rechts (verhindern Kanal-Maskierung)
+    pub links: ZipperKanal,
+    pub rechts: ZipperKanal,
     /// Anzahl nicht-endlicher Samples während der Fahrt
     pub nan_oder_inf: usize,
 }
 
 impl ZipperErgebnis {
-    /// Ob Zipper-Noise die Grenze überschreitet: sowohl absoluter Klick-Pegel über `grenze_dbfs`
-    /// als auch klare Blockgrenzen-Überhöhung (> `ueberhoehung_grenze_db`, Vorgabe 6 dB), oder NaN/Inf.
+    /// Besteht nur, wenn keine `NaN`/`Inf` auftreten **und** sowohl Kanal L als auch Kanal R
+    /// sowohl die Blockgrenzen- als auch die Hochpass-Residuum-Prüfung bestehen.
     pub fn bestanden(&self, grenze_dbfs: f64, ueberhoehung_grenze_db: f64) -> bool {
-        if self.nan_oder_inf > 0 {
-            return false;
-        }
-        let klick_ueber_grenze = self.block_grenz_spitze_dbfs > grenze_dbfs && self.block_grenz_ueberhoehung_db > ueberhoehung_grenze_db;
-        !klick_ueber_grenze
+        self.nan_oder_inf == 0
+            && self.links.bestanden(grenze_dbfs, ueberhoehung_grenze_db)
+            && self.rechts.bestanden(grenze_dbfs, ueberhoehung_grenze_db)
+    }
+
+    /// Höchster gemessener Klick-Pegel (Maximum aus Blockgrenz-Spitze und Hochpass-Spitze über L/R).
+    pub fn klick_spitze_dbfs(&self) -> f64 {
+        self.block_grenz_spitze_dbfs.max(self.hochpass_rest_spitze_dbfs)
+    }
+
+    /// Höchste gemessene Überhöhung (Maximum aus Blockphasen- und Hochpass-Überhöhung über L/R).
+    pub fn max_ueberhoehung_db(&self) -> f64 {
+        self.block_grenz_ueberhoehung_db.max(self.hochpass_ueberhoehung_db)
     }
 }
 
@@ -129,43 +166,44 @@ pub fn messen(kandidat: &mut dyn Kandidat, plan: &KnobSweepPlan) -> Result<(Zipp
         return Err("Zipper-Messung: Abtastrate 0".into());
     }
 
-    // Startwert setzen und sauber neu starten (eingerasteter Anfangszustand)
     kandidat.parameter_setzen(plan.param_id, plan.von_normiert)?;
     kandidat.neu_starten()?;
     let latenz = kandidat.latenz() as usize;
 
-    let bloecke_fuer = |s: f64| ((s * fs as f64 / block as f64).round() as usize).max(2);
+    let bloecke_fuer = |s: f64| ((s * fs as f64 / block as f64).round() as usize).max(4);
     let vor_bloecke = bloecke_fuer(plan.vorlauf_s);
-    let ramp_bloecke = bloecke_fuer(plan.rampe_s).max(8);
+    let ramp_bloecke = bloecke_fuer(plan.rampe_s).max(16);
     let nach_bloecke = bloecke_fuer(plan.nachlauf_s) + latenz.div_ceil(block);
     let gesamt_bloecke = vor_bloecke + ramp_bloecke + nach_bloecke;
     let gesamt_samples = gesamt_bloecke * block;
 
     let amp = 10f64.powf(plan.pegel_dbfs / 20.0);
-    let blende = (fs as usize / 200).max(16).min(vor_bloecke * block / 2);
+    let blende = (fs as usize / 200).max(16).min(vor_bloecke * block / 3);
 
     let mut aus_l = Vec::with_capacity(gesamt_samples);
     let mut aus_r = Vec::with_capacity(gesamt_samples);
     let mut ein_block_l = vec![0.0f32; block];
 
     for blk in 0..gesamt_bloecke {
-        // Während der Rampe vor jedem Block den Parameter stetig weiterdrehen
         if blk >= vor_bloecke && blk < vor_bloecke + ramp_bloecke {
             let t = (blk - vor_bloecke + 1) as f64 / ramp_bloecke as f64;
             let wert = (plan.von_normiert + (plan.bis_normiert - plan.von_normiert) * t).clamp(0.0, 1.0);
             kandidat.parameter_setzen(plan.param_id, wert)?;
         }
         let start = blk * block;
-        for i in 0..block {
+        for (i, platz) in ein_block_l.iter_mut().enumerate().take(block) {
             let n = start + i;
             let mut s = amp * (2.0 * PI * plan.ton_hz * n as f64 / fs as f64).sin();
             if n < blende {
                 s *= 0.5 * (1.0 - (PI * n as f64 / blende as f64).cos());
             }
-            ein_block_l[i] = s as f32;
+            *platz = s as f32;
         }
         let ein = Stereo { l: ein_block_l.clone(), r: ein_block_l.clone() };
         let teil = kandidat.rechnen(&ein)?;
+        if teil.l.len() != block || teil.r.len() != block {
+            return Err(format!("Zipper-Messung: Antwortblock hat {}/{} Samples statt {block}", teil.l.len(), teil.r.len()));
+        }
         aus_l.extend_from_slice(&teil.l);
         aus_r.extend_from_slice(&teil.r);
     }
@@ -179,11 +217,8 @@ pub fn messen(kandidat: &mut dyn Kandidat, plan: &KnobSweepPlan) -> Result<(Zipp
 /// Wertet ein bereits aufgenommenes Knob-Sweep-Signal (L/R) auf Zipper-Noise aus.
 pub fn auswerten(l: &[f32], r: &[f32], abtastrate: u32, blockgroesse: usize, plan: &KnobSweepPlan, rampe_start: usize, rampe_ende: usize) -> ZipperErgebnis {
     let nan_oder_inf = l.iter().chain(r.iter()).filter(|v| !v.is_finite()).count();
-    let e_l = auswerten_kanal(l, abtastrate, blockgroesse, rampe_start, rampe_ende);
-    let e_r = auswerten_kanal(r, abtastrate, blockgroesse, rampe_start, rampe_ende);
-    // Schlechteren Kanal (höheres Zipper-Risiko) melden
-    let besser_r = e_r.block_grenz_spitze_dbfs > e_l.block_grenz_spitze_dbfs;
-    let w = if besser_r { e_r } else { e_l };
+    let links = auswerten_kanal(l, abtastrate, blockgroesse, rampe_start, rampe_ende);
+    let rechts = auswerten_kanal(r, abtastrate, blockgroesse, rampe_start, rampe_ende);
     ZipperErgebnis {
         param_id: plan.param_id,
         param_name: plan.param_name.clone(),
@@ -191,33 +226,26 @@ pub fn auswerten(l: &[f32], r: &[f32], abtastrate: u32, blockgroesse: usize, pla
         bis_normiert: plan.bis_normiert,
         abtastrate,
         blockgroesse,
-        hochpass_rest_rms_dbfs: w.hochpass_rest_rms_dbfs,
-        hochpass_rest_spitze_dbfs: w.hochpass_rest_spitze_dbfs,
-        hochpass_basis_rms_dbfs: w.hochpass_basis_rms_dbfs,
-        block_grenz_rms_dbfs: w.block_grenz_rms_dbfs,
-        block_innen_rms_dbfs: w.block_innen_rms_dbfs,
-        block_grenz_spitze_dbfs: w.block_grenz_spitze_dbfs,
-        block_grenz_ueberhoehung_db: w.block_grenz_ueberhoehung_db,
+        hochpass_rest_rms_dbfs: links.hochpass_rest_rms_dbfs.max(rechts.hochpass_rest_rms_dbfs),
+        hochpass_rest_spitze_dbfs: links.hochpass_rest_spitze_dbfs.max(rechts.hochpass_rest_spitze_dbfs),
+        hochpass_basis_rms_dbfs: links.hochpass_basis_rms_dbfs.max(rechts.hochpass_basis_rms_dbfs),
+        hochpass_ueberhoehung_db: links.hochpass_ueberhoehung_db.max(rechts.hochpass_ueberhoehung_db),
+        block_grenz_rms_dbfs: links.block_grenz_rms_dbfs.max(rechts.block_grenz_rms_dbfs),
+        block_innen_rms_dbfs: links.block_innen_rms_dbfs.max(rechts.block_innen_rms_dbfs),
+        block_grenz_spitze_dbfs: links.block_grenz_spitze_dbfs.max(rechts.block_grenz_spitze_dbfs),
+        block_grenz_ueberhoehung_db: links.block_grenz_ueberhoehung_db.max(rechts.block_grenz_ueberhoehung_db),
+        links,
+        rechts,
         nan_oder_inf,
     }
 }
 
-struct KanalZipper {
-    hochpass_rest_rms_dbfs: f64,
-    hochpass_rest_spitze_dbfs: f64,
-    hochpass_basis_rms_dbfs: f64,
-    block_grenz_rms_dbfs: f64,
-    block_innen_rms_dbfs: f64,
-    block_grenz_spitze_dbfs: f64,
-    block_grenz_ueberhoehung_db: f64,
-}
-
-fn auswerten_kanal(y: &[f32], abtastrate: u32, blockgroesse: usize, rampe_start: usize, rampe_ende: usize) -> KanalZipper {
+fn auswerten_kanal(y: &[f32], abtastrate: u32, blockgroesse: usize, rampe_start: usize, rampe_ende: usize) -> ZipperKanal {
     let n = y.len();
     let b = blockgroesse.max(4);
     let fs = abtastrate.max(1) as f64;
-    let fc = (4000.0f64).min(0.25 * fs);
-    // 4.-Ordnung-Butterworth-Hochpass (zwei Biquads in Serie)
+    // 3 kHz (bzw. 0,2·fs) fängt auch tiefpass- oder oversampling-gefilterte Parametersprünge (3–8 kHz)
+    let fc = (3000.0f64).min(0.20 * fs);
     let mut hp1 = Biquad::hochpass(fs, fc, 0.541_196_100_146_197);
     let mut hp2 = Biquad::hochpass(fs, fc, 1.306_562_964_876_376_6);
 
@@ -227,15 +255,22 @@ fn auswerten_kanal(y: &[f32], abtastrate: u32, blockgroesse: usize, rampe_start:
         hp[i] = hp2.prozess(hp1.prozess(s));
     }
 
-    // Eingeschwungene Basislinie: zweites Drittel des Vorlaufs (nach Filter-Einschwingen)
-    let basis_von = (rampe_start / 2).min(n);
-    let basis_bis = rampe_start.saturating_sub(b).max(basis_von).min(n);
-    let basis_rms = if basis_bis > basis_von {
-        let q: f64 = hp[basis_von..basis_bis].iter().map(|v| v * v).sum();
-        (q / (basis_bis - basis_von) as f64).sqrt()
-    } else {
-        0.0
+    let rms_bereich = |von: usize, bis: usize| -> f64 {
+        let a = von.min(n);
+        let e = bis.min(n);
+        if e <= a {
+            return 0.0;
+        }
+        let q: f64 = hp[a..e].iter().map(|v| v * v).sum();
+        (q / (e - a) as f64).sqrt()
     };
+
+    // Eingeschwungene Basislinie = Maximum aus Vorlauf (bei `von_normiert`) und Nachlauf (bei `bis_normiert`)
+    // Dadurch erzeugen stetig steigende reguläre Sättigungs-Obertöne niemals Fehlalarme.
+    let basis_vor = rms_bereich(rampe_start / 2, rampe_start.saturating_sub(b));
+    let nach_start = (rampe_ende + (n.saturating_sub(rampe_ende)) / 3).max(rampe_ende + 2 * b);
+    let basis_nach = rms_bereich(nach_start, n.saturating_sub(b));
+    let basis_rms = basis_vor.max(basis_nach);
 
     // Rampe ohne den allerersten und allerletzten Block (Übergang in/aus Rampe)
     let r_von = (rampe_start + b).min(n);
@@ -246,6 +281,16 @@ fn auswerten_kanal(y: &[f32], abtastrate: u32, blockgroesse: usize, rampe_start:
         hp_max = hp_max.max(v.abs());
     }
     let hp_rms = if r_bis > r_von { (hp_q / (r_bis - r_von) as f64).sqrt() } else { 0.0 };
+    let hp_rms_db = if hp_rms > 0.0 { db(hp_rms) } else { DB_BODEN };
+    let hp_max_db = if hp_max > 0.0 { db(hp_max) } else { DB_BODEN };
+    let hp_basis_db = if basis_rms > 0.0 { db(basis_rms) } else { DB_BODEN };
+    let hp_ueberh = if hp_rms > 0.0 && basis_rms > 0.0 {
+        (hp_rms_db - hp_basis_db).max(0.0)
+    } else if hp_rms > 0.0 {
+        60.0
+    } else {
+        0.0
+    };
 
     // Phasen-gebündelte 3. Differenz d3[i] = (y[i] - 3y[i-1] + 3y[i-2] - y[i-3]) / 2
     // (exakte Stufen-Kalibrierung: eine Einheitssprung-Stufe 0→1 ergibt Spitze 1,0 = 0 dBFS)
@@ -288,10 +333,11 @@ fn auswerten_kanal(y: &[f32], abtastrate: u32, blockgroesse: usize, rampe_start:
         0.0
     };
 
-    KanalZipper {
-        hochpass_rest_rms_dbfs: if hp_rms > 0.0 { db(hp_rms) } else { DB_BODEN },
-        hochpass_rest_spitze_dbfs: if hp_max > 0.0 { db(hp_max) } else { DB_BODEN },
-        hochpass_basis_rms_dbfs: if basis_rms > 0.0 { db(basis_rms) } else { DB_BODEN },
+    ZipperKanal {
+        hochpass_rest_rms_dbfs: hp_rms_db,
+        hochpass_rest_spitze_dbfs: hp_max_db,
+        hochpass_basis_rms_dbfs: hp_basis_db,
+        hochpass_ueberhoehung_db: hp_ueberh,
         block_grenz_rms_dbfs: grenz_rms_db,
         block_innen_rms_dbfs: innen_rms_db,
         block_grenz_spitze_dbfs: grenz_spitze_db,
@@ -305,14 +351,35 @@ mod tests {
     use crate::aufnahme::KandidatInfo;
     use crate::kandidat::Parameter;
 
-    /// Prüf-Kandidat mit wahlweise geglätteter oder ungeglätteter Verstärkung.
+    /// Prüf-Kandidat mit wahlweise geglätteter/ungeglätteter Verstärkung, optionalem Tiefpass
+    /// dahinter (prüft Tiefpass-/Oversampling-Blindheit) und wahlweiser Nur-Rechts-Stufe.
     struct GainKandidat {
         fs: u32,
         block: usize,
-        geglattet: bool,
+        geglattet_l: bool,
+        geglattet_r: bool,
+        tiefpass_hz: Option<f64>,
         ziel: f64,
-        aktuell: f64,
+        aktuell_l: f64,
+        aktuell_r: f64,
+        lp_l: [f64; 4],
+        lp_r: [f64; 4],
         zeiten: Vec<u64>,
+    }
+
+    impl GainKandidat {
+        fn neu(fs: u32, block: usize, geglattet_l: bool, geglattet_r: bool, tiefpass_hz: Option<f64>) -> Self {
+            Self { fs, block, geglattet_l, geglattet_r, tiefpass_hz, ziel: 0.1, aktuell_l: 0.1, aktuell_r: 0.1, lp_l: [0.0; 4], lp_r: [0.0; 4], zeiten: Vec::new() }
+        }
+    }
+
+    fn einpol_kaskade(x: f64, z: &mut [f64; 4], alpha: f64) -> f64 {
+        let mut v = x;
+        for s in z.iter_mut() {
+            *s += alpha * (v - *s);
+            v = *s;
+        }
+        v
     }
 
     impl Kandidat for GainKandidat {
@@ -329,22 +396,39 @@ mod tests {
             0
         }
         fn neu_starten(&mut self) -> Result<(), String> {
-            self.aktuell = self.ziel;
+            self.aktuell_l = self.ziel;
+            self.aktuell_r = self.ziel;
+            self.lp_l = [0.0; 4];
+            self.lp_r = [0.0; 4];
             Ok(())
         }
         fn rechnen(&mut self, ein: &Stereo) -> Result<Stereo, String> {
             let mut aus = ein.clone();
-            let schritt = if self.geglattet { (self.ziel - self.aktuell) / ein.len().max(1) as f64 } else { 0.0 };
-            if !self.geglattet {
-                self.aktuell = self.ziel;
+            let n = ein.len().max(1) as f64;
+            let sl = if self.geglattet_l { (self.ziel - self.aktuell_l) / n } else { 0.0 };
+            let sr = if self.geglattet_r { (self.ziel - self.aktuell_r) / n } else { 0.0 };
+            if !self.geglattet_l {
+                self.aktuell_l = self.ziel;
             }
+            if !self.geglattet_r {
+                self.aktuell_r = self.ziel;
+            }
+            let alpha = self.tiefpass_hz.map(|fc| 1.0 - (-2.0 * PI * fc / self.fs as f64).exp());
             for (l, r) in aus.l.iter_mut().zip(&mut aus.r) {
-                if self.geglattet {
-                    self.aktuell += schritt;
+                if self.geglattet_l {
+                    self.aktuell_l += sl;
                 }
-                let g = self.aktuell as f32;
-                *l *= g;
-                *r *= g;
+                if self.geglattet_r {
+                    self.aktuell_r += sr;
+                }
+                let mut yl = (*l as f64) * self.aktuell_l;
+                let mut yr = (*r as f64) * self.aktuell_r;
+                if let Some(a) = alpha {
+                    yl = einpol_kaskade(yl, &mut self.lp_l, a);
+                    yr = einpol_kaskade(yr, &mut self.lp_r, a);
+                }
+                *l = yl as f32;
+                *r = yr as f32;
             }
             Ok(aus)
         }
@@ -376,23 +460,44 @@ mod tests {
     fn erkennt_zipper_noise_und_laesst_geglattete_rampe_passieren() {
         let plan = KnobSweepPlan::standard(0, "Gain", 0.1, 1.0);
 
-        let mut sauber = GainKandidat { fs: 48_000, block: 128, geglattet: true, ziel: 0.1, aktuell: 0.1, zeiten: Vec::new() };
+        let mut sauber = GainKandidat::neu(48_000, 128, true, true, None);
         let (erg_sauber, _) = messen(&mut sauber, &plan).unwrap();
         assert!(
             erg_sauber.bestanden(-70.0, 10.0),
-            "Geglättete Rampe muss bestehen: spitze={:.1} dBFS, ueberhoehung={:.1} dB",
+            "Geglättete Rampe muss bestehen: d3={:.1}/{:+.1} dB, hp={:.1}/{:+.1} dB",
             erg_sauber.block_grenz_spitze_dbfs,
-            erg_sauber.block_grenz_ueberhoehung_db
+            erg_sauber.block_grenz_ueberhoehung_db,
+            erg_sauber.hochpass_rest_spitze_dbfs,
+            erg_sauber.hochpass_ueberhoehung_db
         );
 
-        let mut stufig = GainKandidat { fs: 48_000, block: 128, geglattet: false, ziel: 0.1, aktuell: 0.1, zeiten: Vec::new() };
+        let mut stufig = GainKandidat::neu(48_000, 128, false, false, None);
         let (erg_stufig, _) = messen(&mut stufig, &plan).unwrap();
+        assert!(!erg_stufig.bestanden(-70.0, 10.0), "Ungeglättete Stufen müssen durchfallen: {erg_stufig:?}");
+        assert!(erg_stufig.block_grenz_ueberhoehung_db > 15.0);
+    }
+
+    #[test]
+    fn erkennt_zipper_noise_auch_hinter_tiefpass_und_auf_kanal_rechts_allein() {
+        let plan = KnobSweepPlan::standard(0, "Gain", 0.1, 1.0);
+
+        // Ungeglättete Gain-Stufe hinter 6-kHz-Tiefpass (4-stufig): Hochpass-Residuum muss anschlagen!
+        let mut hinter_lp = GainKandidat::neu(48_000, 128, false, false, Some(6000.0));
+        let (erg_lp, _) = messen(&mut hinter_lp, &plan).unwrap();
         assert!(
-            !erg_stufig.bestanden(-70.0, 10.0),
-            "Ungeglättete Stufen müssen durchfallen: spitze={:.1} dBFS, ueberhoehung={:.1} dB",
-            erg_stufig.block_grenz_spitze_dbfs,
-            erg_stufig.block_grenz_ueberhoehung_db
+            !erg_lp.bestanden(-70.0, 10.0),
+            "Zipper hinter Tiefpass muss durchfallen: d3={:.1}/{:+.1}, hp={:.1}/{:+.1}",
+            erg_lp.block_grenz_spitze_dbfs,
+            erg_lp.block_grenz_ueberhoehung_db,
+            erg_lp.hochpass_rest_spitze_dbfs,
+            erg_lp.hochpass_ueberhoehung_db
         );
-        assert!(erg_stufig.block_grenz_ueberhoehung_db > 15.0, "Überhöhung {:.1} dB", erg_stufig.block_grenz_ueberhoehung_db);
+
+        // Nur Kanal R stufig, Kanal L sauber (keine Kanal-Maskierung!)
+        let mut nur_r = GainKandidat::neu(48_000, 128, true, false, None);
+        let (erg_r, _) = messen(&mut nur_r, &plan).unwrap();
+        assert!(erg_r.links.bestanden(-70.0, 10.0));
+        assert!(!erg_r.rechts.bestanden(-70.0, 10.0));
+        assert!(!erg_r.bestanden(-70.0, 10.0));
     }
 }

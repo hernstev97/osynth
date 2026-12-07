@@ -284,7 +284,7 @@ pub fn vergleich_schreiben_mit_mrstft(ordner: &Path, a: &Messdatei, b: &Messdate
 }
 
 /// Vergleich zweier Fall-Ordner: liest `daten.json` und, falls in beiden Ordnern `antwort.wav`
-/// vorhanden ist, berechnet zusätzlich den sample-genau latenzausgerichteten MR-STFT-Loss.
+/// vorhanden ist, berechnet zusätzlich den sample-genau latenzausgerichteten Stereo-MR-STFT-Loss.
 pub fn vergleich_ordner_schreiben(ordner_a: &Path, ordner_b: &Path, aus: &Path) -> Result<Vergleich, String> {
     let da = messdatei_lesen(ordner_a)?;
     let db = messdatei_lesen(ordner_b)?;
@@ -292,7 +292,7 @@ pub fn vergleich_ordner_schreiben(ordner_a: &Path, ordner_b: &Path, aus: &Path) 
         let sa = wav::lesen(&ordner_a.join("antwort.wav"), da.fall.abtastrate)?;
         let sb = wav::lesen(&ordner_b.join("antwort.wav"), db.fall.abtastrate)?;
         let versatz_latenz = db.fall.latenz_gemeldet as i64 - da.fall.latenz_gemeldet as i64;
-        Some(crate::analyse::mrstft::berechnen_mit_versatz(&sa.l, &sb.l, versatz_latenz))
+        crate::analyse::mrstft::berechnen_stereo_mit_versatz(&sa, &sb, versatz_latenz).ok()
     } else {
         None
     };
@@ -300,8 +300,9 @@ pub fn vergleich_ordner_schreiben(ordner_a: &Path, ordner_b: &Path, aus: &Path) 
 }
 
 /// Direkter Referenz-Vergleich zweier WAV-Dateien (z. B. eigenes Gerät vs. Referenz-Plugin-Render):
-/// richtet beide sample-genau per Kreuzkorrelation aus, berechnet MR-STFT (64..2048) und schreibt
-/// `mrstft.json`, `vergleich.md` sowie `referenz_spektrogramm.png` und `kandidat_spektrogramm.png`.
+/// richtet beide sample-genau per Stereo-Kreuzkorrelation aus, berechnet Stereo-MR-STFT (64..2048)
+/// und schreibt `mrstft.json`, `vergleich.md` sowie `referenz_spektrogramm.png` und
+/// `kandidat_spektrogramm.png`.
 pub fn vergleich_wav_schreiben(wav_ref: &Path, wav_test: &Path, aus: &Path, explizit_versatz: Option<i64>, max_versatz: usize) -> Result<crate::ergebnis::MrStftErgebnis, String> {
     let (sa, fs_a, _) = crate::signal::wav_lesen(wav_ref)?;
     let (sb, fs_b, _) = crate::signal::wav_lesen(wav_test)?;
@@ -309,8 +310,8 @@ pub fn vergleich_wav_schreiben(wav_ref: &Path, wav_test: &Path, aus: &Path, expl
         return Err(format!("WAV-Vergleich: verschiedene Abtastraten ({fs_a} Hz und {fs_b} Hz)"));
     }
     let mr = match explizit_versatz {
-        Some(v) => crate::analyse::mrstft::berechnen_mit_versatz(&sa.l, &sb.l, v),
-        None => crate::analyse::mrstft::berechnen_ausgerichtet(&sa.l, &sb.l, max_versatz),
+        Some(v) => crate::analyse::mrstft::berechnen_stereo_mit_versatz(&sa, &sb, v)?,
+        None => crate::analyse::mrstft::berechnen_stereo_ausgerichtet(&sa, &sb, max_versatz)?,
     };
     let text = json_text(&mr, "mrstft.json")?;
     std::fs::create_dir_all(aus).map_err(|e| format!("{}: {e}", aus.display()))?;

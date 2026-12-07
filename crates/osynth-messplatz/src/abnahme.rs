@@ -1,11 +1,11 @@
 //! Zentrales Sammel-Gate `osynth-messplatz abnahme <geraet>`:
 //! prüft ein eigenes OSYNTH-Gerät oder externes Plugin über mehrere Abtastraten (44,1 / 48 / 96 kHz)
 //! und Blockgrößen (64 / 256 / 512) gegen harte, maschinenlesbare Assertions:
-//! 1. **Stabilität:** Zero `NaN` / `Inf` / Denormals (inkl. Stille-Test, Impuls-Abklingen, Rosa Rauschen, 0-dBFS-Burst)
-//! 2. **DC-Offset:** `< −80 dBFS` (bei mittelwertfreiem Sinus und Rosa Rauschen)
-//! 3. **Aliasing / THD+N:** Hochfrequenz-Sinus (`5–15 kHz`) + Sweep-Spektrogramm-PNG
-//! 4. **Zipper-Noise:** Automatisierte Parameterfahrt über Hauptparameter + Spektrogramm-PNG
-//! 5. **Latenz-/Phasen-Konsistenz:** gemeldete Latenz vs. gemessene Impuls-Spitze über alle Raten & Blockgrößen
+//! 1. **Stabilität:** Zero `NaN` / `Inf` / Denormals (inkl. Stille-Test, Impuls-Abklingen, Rosa Rauschen, 0-dBFS-Burst und langer EDC-Antwort)
+//! 2. **DC-Offset:** `< −80 dBFS` (Polaritäts-Inversion nach 1,0 s Einschwingen auf 997-Hz-Sinus und Rosa Rauschen)
+//! 3. **Aliasing / THD+N:** Hochfrequenz-Sinus (`5–15 kHz`, beide Kanäle L/R) + Sweep-Spektrogramm-PNG
+//! 4. **Zipper-Noise:** Automatisierte Parameterfahrt über Hauptparameter (L & R getrennt geprüft) + Spektrogramm-PNG
+//! 5. **Latenz-/Phasen-Konsistenz:** gemeldete Latenz vs. gemessene Impuls-Spitze (L & R) über alle Raten & Blockgrößen
 //!
 //! Schreibt `abnahme.json`, `abnahme.md`, `sweep_spektrogramm.png`, `zipper_spektrogramm.png`,
 //! `edc.png` und `impuls_spektrogramm.png` in den Zielordner.
@@ -144,41 +144,53 @@ fn zaehle_zahlenfehler(s: &Stereo) -> (usize, usize, usize, f64) {
     (nan, inf, denorm, if spitze > 0.0 { db(spitze) } else { DB_BODEN })
 }
 
-/// Wählt sinnvolle stetige Hauptparameter für den Zipper-Noise-Check aus.
+fn pruefe_antwort_laenge(kontext: &str, soll: usize, aus: &Stereo) -> Result<(), String> {
+    if aus.l.len() != soll || aus.r.len() != soll {
+        return Err(format!("{kontext}: Antwort hat {}/{} Samples (erwartet {soll})", aus.l.len(), aus.r.len()));
+    }
+    Ok(())
+}
+
+/// Wählt sinnvolle stetige Hauptparameter für den Zipper-Noise-Check aus (exakte Treffer vor Teilstrings,
+/// damit aktuelle Parameter wie „Deckel“ vor Legacy-Parametern wie „Deckel (alt)“ gewählt werden).
 fn sweep_parameter_waehlen(spec: &str, alle: &[Parameter], vorgabe: &[String]) -> Vec<Parameter> {
     if !vorgabe.is_empty() {
         let mut gewaehlt = Vec::new();
         for w in vorgabe {
-            if let Ok(id) = w.trim().parse::<u32>() {
-                if let Some(p) = alle.iter().find(|p| p.id == id) {
-                    gewaehlt.push(p.clone());
-                    continue;
-                }
+            if let Ok(id) = w.trim().parse::<u32>()
+                && let Some(p) = alle.iter().find(|p| p.id == id)
+            {
+                gewaehlt.push(p.clone());
+                continue;
             }
             let klein = w.trim().to_lowercase();
-            if let Some(p) = alle.iter().find(|p| p.name.to_lowercase() == klein || p.name.to_lowercase().contains(&klein)) {
+            if let Some(p) = alle
+                .iter()
+                .find(|p| p.name.to_lowercase() == klein)
+                .or_else(|| alle.iter().find(|p| p.name.to_lowercase().contains(&klein)))
+            {
                 gewaehlt.push(p.clone());
             }
         }
         return gewaehlt;
     }
 
-    let stetig: Vec<&Parameter> = alle.iter().filter(|p| p.stufen == 0).collect();
-    if stetig.is_empty() {
+    let stetig: Vec<&Parameter> = alle.iter().filter(|p| p.stufen == 0 && !p.name.contains("(alt")).collect();
+    let pool: Vec<&Parameter> = if stetig.is_empty() { alle.iter().filter(|p| p.stufen == 0).collect() } else { stetig };
+    if pool.is_empty() {
         return Vec::new();
     }
 
-    // Bevorzugte Parameter-Namen je Gerätetyp (robust gegen kleine Schreibvarianten)
     let bevorzugte: &[&str] = if spec.starts_with("eigen:clipper") {
         &["eingang", "ausgang", "weichheit", "decke"]
     } else if spec.starts_with("eigen:raumhall") || spec.starts_with("eigen:reverb") {
-        &["mix", "dämpfung", "ausgang", "daempfung"]
+        &["mix", "höhen-dämpfung", "dämpfung", "ausgang"]
     } else if spec.starts_with("eigen:kompressor") {
         &["mix", "ausgang", "schwelle", "eingang"]
     } else if spec.starts_with("eigen:limiter") {
-        &["verstärkung", "deckel", "lookahead"]
+        &["verstärkung", "deckel", "attack"]
     } else if spec.starts_with("eigen:kanal-eq") {
-        &["ausgang", "gain-skalierung", "balance"]
+        &["ausgang", "balance", "frequenz", "gain"]
     } else if spec.starts_with("eigen:multiband") {
         &["ausgang", "eingang", "mix"]
     } else {
@@ -190,15 +202,16 @@ fn sweep_parameter_waehlen(spec: &str, alle: &[Parameter], vorgabe: &[String]) -
         if gewaehlt.len() >= 3 {
             break;
         }
-        if let Some(p) = stetig.iter().find(|p| {
-            let n = p.name.to_lowercase();
-            (n == *schluessel || n.contains(schluessel)) && !gewaehlt.iter().any(|g| g.id == p.id)
-        }) {
+        let treffer = pool
+            .iter()
+            .find(|p| p.name.to_lowercase() == *schluessel && !gewaehlt.iter().any(|g| g.id == p.id))
+            .or_else(|| pool.iter().find(|p| p.name.to_lowercase().contains(schluessel) && !gewaehlt.iter().any(|g| g.id == p.id)));
+        if let Some(p) = treffer {
             gewaehlt.push((*p).clone());
         }
     }
     if gewaehlt.is_empty() {
-        for p in stetig.into_iter().take(3) {
+        for p in pool.into_iter().take(3) {
             gewaehlt.push(p.clone());
         }
     }
@@ -206,20 +219,24 @@ fn sweep_parameter_waehlen(spec: &str, alle: &[Parameter], vorgabe: &[String]) -
 }
 
 fn sichere_sweep_grenzen(p: &Parameter) -> (f64, f64) {
-    // Bei Mix/Dämpfung/Weichheit 0,15 → 0,85; bei Gain-Reglern mit Standard ~0,5 moderat um den Standard
     let name = p.name.to_lowercase();
     if name.contains("ausgang") || name.contains("eingang") || name.contains("makeup") || name.contains("gain") || name.contains("verstärkung") {
-        let lo = (p.standard - 0.25).clamp(0.1, 0.7);
-        let hi = (p.standard + 0.25).clamp(lo + 0.2, 0.9);
+        let lo = (p.standard - 0.25).clamp(0.05, 0.70);
+        let hi = (p.standard + 0.25).clamp(lo + 0.20, 0.90);
         (lo, hi)
+    } else if name.contains("deckel") {
+        (0.65, 0.95)
     } else {
         (0.15, 0.85)
     }
 }
 
 fn phase_bei_1k(h: &[f64], fs: f64, latenz: usize) -> f64 {
+    if h.is_empty() {
+        return 0.0;
+    }
     let n = h.len().next_power_of_two().max(1024);
-    let mut buf: Vec<rustfft::num_complex::Complex<f64>> = h.iter().map(|&v| rustfft::num_complex::Complex::new(v, 0.0)).collect();
+    let mut buf: Vec<rustfft::num_complex::Complex<f64>> = h.iter().map(|&v| rustfft::num_complex::Complex::new(if v.is_finite() { v } else { 0.0 }, 0.0)).collect();
     buf.resize(n, rustfft::num_complex::Complex::new(0.0, 0.0));
     rustfft::FftPlanner::<f64>::new().plan_fft_forward(n).process(&mut buf);
     let k = ((1000.0 * n as f64 / fs).round() as usize).clamp(1, n / 2 - 1);
@@ -229,7 +246,7 @@ fn phase_bei_1k(h: &[f64], fs: f64, latenz: usize) -> f64 {
     crate::wickeln(gedreht.im.atan2(gedreht.re).to_degrees())
 }
 
-fn abnahme_md(b: &AbnahmeBericht) -> String {
+fn abnahme_md(b: &AbnahmeBericht, zipper_grenze_dbfs: f64, zipper_ueberhoehung_db: f64) -> String {
     let mut s = String::new();
     let status = if b.bestanden { "BESTANDEN" } else { "NICHT BESTANDEN" };
     let _ = writeln!(s, "# Abnahme-Gate: {} — **{status}**\n", b.kandidat_name);
@@ -247,12 +264,12 @@ fn abnahme_md(b: &AbnahmeBericht) -> String {
         let _ = writeln!(s, "| {} | {} | {} | {} | {} |", g.name, u, g.messwert, g.grenze, g.details);
     }
 
-    s.push_str("\n## Stabilität & Latenz je Abtastrate und Blockgröße\n\n| Abtastrate | Block | NaN/Inf/Denorm | Stille-Spitze | Latenz gemeldet | Latenz gemessen | Abweichung |\n|---:|---:|---:|---:|---:|---:|---:|\n");
+    s.push_str("\n## Stabilität & Latenz je Abtastrate und Blockgröße\n\n| Abtastrate | Block | NaN/Inf/Denorm | Stille-Spitze | Latenz gemeldet | Latenz gemessen | Abweichung | Phase (1 kHz) |\n|---:|---:|---:|---:|---:|---:|---:|---:|\n");
     for (st, la) in b.stabilitaet.iter().zip(&b.latenz) {
         let _ = writeln!(
             s,
-            "| {} Hz | {} | {}/{}/{} | {:.1} dBFS | {} | {} | {} Samples |",
-            st.abtastrate, st.blockgroesse, st.nan_anzahl, st.inf_anzahl, st.denormal_anzahl, st.stille_spitze_dbfs, la.latenz_gemeldet, la.latenz_gemessen, la.abweichung_samples
+            "| {} Hz | {} | {}/{}/{} | {:.1} dBFS | {} | {} | {} Samples | {:+.1}° |",
+            st.abtastrate, st.blockgroesse, st.nan_anzahl, st.inf_anzahl, st.denormal_anzahl, st.stille_spitze_dbfs, la.latenz_gemeldet, la.latenz_gemessen, la.abweichung_samples, la.phase_1k_grad
         );
     }
 
@@ -261,26 +278,28 @@ fn abnahme_md(b: &AbnahmeBericht) -> String {
         let _ = writeln!(s, "| {} Hz | {:.1} dBFS | {:.1} dBFS | {:.1} dBFS |", d.abtastrate, d.sinus_dc_dbfs, d.rosa_dc_dbfs, d.max_dc_dbfs);
     }
 
-    s.push_str("\n## Hochfrequenz-Aliasing & THD+N (5–15 kHz, −6 dBFS)\n\n| Abtastrate | Frequenz | Grundton | THD | THD+N | Alias-Summe |\n|---:|---:|---:|---:|---:|---:|\n");
+    s.push_str("\n## Hochfrequenz-Aliasing & THD+N (5–15 kHz, −6 dBFS, max L/R)\n\n| Abtastrate | Frequenz | Grundton | THD | THD+N | Alias-Summe |\n|---:|---:|---:|---:|---:|---:|\n");
     for t in &b.hf_aliasing {
         let _ = writeln!(s, "| {} Hz | {:.0} Hz | {:.2} dBFS | {:.1} dB | {:.1} dB | {:.1} dB |", t.abtastrate, t.frequenz_hz, t.grundton_dbfs, t.thd_db, t.thd_n_db, t.alias_db);
     }
 
     if !b.zipper.is_empty() {
-        s.push_str("\n## Zipper-Noise (Parameterfahrten)\n\n| Parameter | Bereich | Block | HP-Rest RMS | Blockgrenze Spitze | Überhöhung | Urteil |\n|---|---|---:|---:|---:|---:|---|\n");
+        s.push_str("\n## Zipper-Noise (Parameterfahrten, L & R getrennt geprüft)\n\n| Parameter | Bereich | Block | HP-Rest Spitze / Überh. | Blockgrenze Spitze / Überh. | Urteil |\n|---|---|---:|---:|---:|---|\n");
         for z in &b.zipper {
+            let urteil = if z.bestanden(zipper_grenze_dbfs, zipper_ueberhoehung_db) { "PASS" } else { "**FAIL**" };
             let _ = writeln!(
                 s,
-                "| {} (ID {}) | {:.2} → {:.2} | {} | {:.1} dBFS | {:.1} dBFS | {:+.1} dB | {} |",
+                "| {} (ID {}) | {:.2} → {:.2} | {} | {:.1} dBFS / {:+.1} dB | {:.1} dBFS / {:+.1} dB | {} |",
                 z.param_name,
                 z.param_id,
                 z.von_normiert,
                 z.bis_normiert,
                 z.blockgroesse,
-                z.hochpass_rest_rms_dbfs,
+                z.hochpass_rest_spitze_dbfs,
+                z.hochpass_ueberhoehung_db,
                 z.block_grenz_spitze_dbfs,
                 z.block_grenz_ueberhoehung_db,
-                if z.nan_oder_inf == 0 { "OK" } else { "NaN/Inf" }
+                urteil
             );
         }
     }
@@ -309,8 +328,14 @@ pub fn laufen_mit_fabrik<F>(opt: &AbnahmeOptionen, mut oeffnen: F) -> Result<Abn
 where
     F: FnMut(u32, usize) -> Result<Box<dyn Kandidat>, String>,
 {
-    if opt.raten.is_empty() || opt.bloecke.is_empty() {
-        return Err("abnahme: mindestens eine Abtastrate und eine Blockgröße erforderlich".into());
+    if opt.raten.is_empty() || opt.raten.contains(&0) {
+        return Err("abnahme: alle Abtastraten müssen > 0 sein (mindestens eine erforderlich)".into());
+    }
+    if opt.bloecke.is_empty() || opt.bloecke.contains(&0) {
+        return Err("abnahme: alle Blockgrößen müssen > 0 sein (mindestens eine erforderlich)".into());
+    }
+    if !opt.edc_laenge_s.is_finite() || opt.edc_laenge_s <= 0.0 {
+        return Err(format!("abnahme: --edc-laenge muss endlich und > 0 sein (ist {})", opt.edc_laenge_s));
     }
     std::fs::create_dir_all(&opt.aus).map_err(|e| format!("{}: {e}", opt.aus.display()))?;
 
@@ -325,9 +350,6 @@ where
 
     // 1. Stabilität (NaN/Inf/Denormals inkl. Stille) & 5. Latenz-Konsistenz über alle Raten × Blockgrößen
     for &fs in &opt.raten {
-        let mut gemeldet_je_block = Vec::new();
-        let mut gemessen_je_block = Vec::new();
-
         for &block in &opt.bloecke {
             let mut k: Box<dyn Kandidat> = oeffnen(fs, block)?;
             if kandidat_name.is_empty() {
@@ -338,33 +360,47 @@ where
             k.neu_starten()?;
             let stille_n = (fs as usize / 5).max(block * 2);
             let aus_stille = k.rechnen(&Stereo::stille(stille_n))?;
+            pruefe_antwort_laenge("Stille-Test", stille_n, &aus_stille)?;
             let (n1, i1, d1, stille_spitze) = zaehle_zahlenfehler(&aus_stille);
 
-            // (b) Impuls + Abklingen (deckt Denormals in Filtern/Hall und Latenz in einem ab)
+            // (b) Impuls + Abklingen (deckt Denormals in Filtern/Hall und Latenz L & R in einem ab)
             k.neu_starten()?;
             let lat_gemeldet = k.latenz();
             let vorlauf = 256usize.max(block);
             let ir_laenge = (fs as usize / 4).max(2048);
-            let mut imp = vec![0.0f32; vorlauf + ir_laenge + lat_gemeldet as usize];
+            let imp_gesamt = vorlauf + ir_laenge + lat_gemeldet as usize;
+            let mut imp = vec![0.0f32; imp_gesamt];
             imp[vorlauf] = 0.5;
             let aus_imp = k.rechnen(&Stereo::doppelt(imp))?;
+            pruefe_antwort_laenge("Impuls-Test", imp_gesamt, &aus_imp)?;
             let (n2, i2, d2, imp_spitze_max) = zaehle_zahlenfehler(&aus_imp);
 
-            // Gemessene Impuls-Spitze ab `vorlauf`
-            let such = &aus_imp.l[vorlauf..];
-            let (mut sp_idx, mut sp_amp) = (0usize, 0.0f64);
-            for (idx, &v) in such.iter().enumerate() {
-                let a = if v.is_finite() { (v as f64).abs() } else { 0.0 };
-                if a > sp_amp {
-                    sp_amp = a;
-                    sp_idx = idx;
+            let spitze_kanal = |kanal: &[f32]| -> (usize, f64) {
+                let such = &kanal[vorlauf..];
+                let (mut idx_max, mut amp_max) = (0usize, 0.0f64);
+                for (idx, &v) in such.iter().enumerate() {
+                    let a = if v.is_finite() { (v as f64).abs() } else { 0.0 };
+                    if a > amp_max {
+                        amp_max = a;
+                        idx_max = idx;
+                    }
                 }
-            }
-            let h_lat: Vec<f64> = such.iter().take(ir_laenge.min(8192)).map(|&v| v as f64 / 0.5).collect();
-            let ph_1k = if sp_amp > 0.0 { phase_bei_1k(&h_lat, fs as f64, lat_gemeldet as usize) } else { 0.0 };
-            let abw = (sp_idx as i64 - lat_gemeldet as i64).unsigned_abs() as u32;
-            gemeldet_je_block.push(lat_gemeldet);
-            gemessen_je_block.push(sp_idx as u32);
+                (idx_max, amp_max)
+            };
+            let (sp_idx_l, sp_amp_l) = spitze_kanal(&aus_imp.l);
+            let (sp_idx_r, sp_amp_r) = spitze_kanal(&aus_imp.r);
+            let abw_l = (sp_idx_l as i64 - lat_gemeldet as i64).unsigned_abs() as u32;
+            let abw_r = (sp_idx_r as i64 - lat_gemeldet as i64).unsigned_abs() as u32;
+            let (sp_idx, abw) = if abw_r > abw_l { (sp_idx_r, abw_r) } else { (sp_idx_l, abw_l) };
+            let sp_amp = sp_amp_l.min(sp_amp_r); // Beide Kanäle müssen den Impuls führen
+
+            // Fenster für Phase bei 1 kHz relativ zu `lat_gemeldet` schneiden (funktioniert auch bei Latenz >= 8192!)
+            let such_l = &aus_imp.l[vorlauf..];
+            let rel_start = (lat_gemeldet as usize).saturating_sub(256).min(such_l.len());
+            let lat_rel = (lat_gemeldet as usize).saturating_sub(rel_start);
+            let h_lat: Vec<f64> = such_l[rel_start..].iter().take(ir_laenge.min(8192)).map(|&v| v as f64 / 0.5).collect();
+            let ph_1k = if sp_amp_l > 0.0 { phase_bei_1k(&h_lat, fs as f64, lat_rel) } else { 0.0 };
+
             latenz_punkte.push(LatenzPunkt {
                 abtastrate: fs,
                 blockgroesse: block,
@@ -377,14 +413,17 @@ where
 
             // (c) Rosa Rauschen (−6 dBFS) + 0-dBFS-Burst + Stille-Auslauf
             k.neu_starten()?;
-            let rosa = signal::rosa_rauschen_stereo(fs, (fs as usize / 4).max(block * 4), -6.0, 13);
+            let rosa_len = (fs as usize / 4).max(block * 4);
+            let rosa = signal::rosa_rauschen_stereo(fs, rosa_len, -6.0, 13);
             let aus_rosa = k.rechnen(&rosa)?;
+            pruefe_antwort_laenge("Rosa-Rauschen-Test", rosa_len, &aus_rosa)?;
             let (n3, i3, d3, rosa_spitze) = zaehle_zahlenfehler(&aus_rosa);
 
             let burst_n = (fs as usize / 8).max(block * 2);
             let mut burst: Vec<f32> = (0..burst_n).map(|n| (2.0 * PI * 997.0 * n as f64 / fs as f64).sin() as f32).collect();
             burst.resize(burst_n * 2, 0.0);
             let aus_burst = k.rechnen(&Stereo::doppelt(burst))?;
+            pruefe_antwort_laenge("Burst-Test", burst_n * 2, &aus_burst)?;
             let (n4, i4, d4, burst_spitze) = zaehle_zahlenfehler(&aus_burst);
 
             stabilitaet.push(StabilitaetsPunkt {
@@ -402,17 +441,16 @@ where
         let ref_block = *opt.bloecke.last().unwrap_or(&512);
         let mut k = oeffnen(fs, ref_block)?;
 
-        // DC-Offset über Polaritäts-Inversion (+x und −x jeweils ab frischem `neu_starten()`):
-        // * Jedes lineare System (auch Hall mit langer Fahne) und jede symmetrische Dynamik- oder
-        //   Clipping-Stufe erfüllt y(−x) = −y(+x) → (mean(y+) + mean(y−)) / 2 = 0.
-        // * Jede asymmetrische Nichtlinearität (a·x²) oder konstanter DC-Versatz (+c) ohne DC-Blocker
-        //   bleibt im Mittel (y+ + y−) / 2 in voller Höhe erhalten.
+        // DC-Offset über Polaritäts-Inversion (+x und −x jeweils ab frischem `neu_starten()`)
+        // mit 1,0 s Einschwingzeit, damit auch ein 5-Hz-DC-Blocker vollständig eingeschwungen ist.
         let dc_polaritaets_paar = |k: &mut dyn Kandidat, ein_pos: &Stereo, aktiv_start: usize, aktiv_n: usize| -> Result<f64, String> {
             k.neu_starten()?;
             let aus_pos = k.rechnen(ein_pos)?;
+            pruefe_antwort_laenge("DC-Test (+)", ein_pos.len(), &aus_pos)?;
             let ein_neg = Stereo { l: ein_pos.l.iter().map(|v| -*v).collect(), r: ein_pos.r.iter().map(|v| -*v).collect() };
             k.neu_starten()?;
             let aus_neg = k.rechnen(&ein_neg)?;
+            pruefe_antwort_laenge("DC-Test (−)", ein_neg.len(), &aus_neg)?;
             let kanal_dc = |a: &[f32], b: &[f32]| -> f64 {
                 let ende = (aktiv_start + aktiv_n).min(a.len()).min(b.len());
                 if ende <= aktiv_start {
@@ -432,34 +470,33 @@ where
 
         k.neu_starten()?;
         let lat = k.latenz() as usize;
-        let dc_plan = messung::plan_ton_frei(fs, &[997.0], &[-3.0], 16_384, 16_384.0 / fs as f64);
+        let dc_plan = messung::plan_ton_frei(fs, &[997.0], &[-3.0], 16_384, 1.0);
         let crate::aufnahme::Plan::Ton { fenster: dc_m, segmente: dc_segs } = &dc_plan else { unreachable!() };
         let sinus_ein = signal::erzeugen_stereo(&dc_plan, fs, lat as u32);
         let sinus_start = dc_segs[0].start + dc_segs[0].einschwingen + lat;
         let sinus_dc = dc_polaritaets_paar(k.as_mut(), &sinus_ein, sinus_start, *dc_m)?;
 
         let rosa_n = (fs as usize / 2).max(16_384);
-        let rosa_vor = (fs as usize / 8).max(2048);
+        let rosa_vor = (fs as usize).max(16_384); // 1,0 s Einschwingen (5-Hz-DC-Blocker)
         let rosa_roh = signal::rosa_rauschen_stereo(fs, rosa_vor + rosa_n + lat, -6.0, 29);
         let rosa_dc = dc_polaritaets_paar(k.as_mut(), &rosa_roh, rosa_vor + lat, rosa_n)?;
         dc_punkte.push(DcPunkt { abtastrate: fs, sinus_dc_dbfs: sinus_dc, rosa_dc_dbfs: rosa_dc, max_dc_dbfs: sinus_dc.max(rosa_dc) });
 
-        // HF-Aliasing / THD+N bei 5 kHz, 10 kHz, 15 kHz (−6 dBFS):
-        // Jeder Ton wird frisch nach `neu_starten()` gemessen, damit Nachhall- oder Delay-Fahnen
-        // des vorherigen Tons niemals in den nächsten Ton übersprechen.
+        // HF-Aliasing / THD+N bei 5 kHz, 10 kHz, 15 kHz (−6 dBFS), L & R getrennt ausgewertet (max L/R):
         let hf_freqs: Vec<f64> = [5000.0, 10_000.0, 15_000.0].into_iter().filter(|&f| f < 0.45 * fs as f64).collect();
         for f_hz in hf_freqs {
             let hf_plan = messung::plan_ton_frei(fs, &[f_hz], &[-6.0], 16_384, 16_384.0 / fs as f64);
             let hf_auf = messung::aufnehmen(k.as_mut(), "hf_alias", hf_plan.clone(), None)?;
             let crate::aufnahme::Plan::Ton { fenster: hf_m, segmente: hf_segs } = &hf_plan else { unreachable!() };
-            let ton = harmonische::ton(&hf_auf.antwort.l, *hf_m, &hf_segs[0], fs as f64, hf_auf.fall.latenz_gemeldet as usize);
+            let ton_l = harmonische::ton(&hf_auf.antwort.l, *hf_m, &hf_segs[0], fs as f64, hf_auf.fall.latenz_gemeldet as usize);
+            let ton_r = harmonische::ton(&hf_auf.antwort.r, *hf_m, &hf_segs[0], fs as f64, hf_auf.fall.latenz_gemeldet as usize);
             hf_punkte.push(HfTonPunkt {
                 abtastrate: fs,
-                frequenz_hz: ton.frequenz_hz,
-                grundton_dbfs: ton.grundton_dbfs,
-                thd_db: ton.thd_db,
-                thd_n_db: ton.thd_n_db,
-                alias_db: ton.alias_db,
+                frequenz_hz: ton_l.frequenz_hz,
+                grundton_dbfs: ton_l.grundton_dbfs.min(ton_r.grundton_dbfs),
+                thd_db: ton_l.thd_db.max(ton_r.thd_db),
+                thd_n_db: ton_l.thd_n_db.max(ton_r.thd_n_db),
+                alias_db: ton_l.alias_db.max(ton_r.alias_db),
             });
         }
     }
@@ -471,7 +508,9 @@ where
         let lat = k.latenz();
         let fplan = farina::FarinaPlan::standard(haupt_fs, 2.0, -6.0);
         let sweep_ein = farina::sweep_erzeugen(haupt_fs, &fplan, lat);
+        let sweep_len = sweep_ein.len();
         let sweep_aus = k.rechnen(&Stereo::doppelt(sweep_ein))?;
+        pruefe_antwort_laenge("Sweep-Spektrogramm", sweep_len, &sweep_aus)?;
         let spek_opt = spektrogramm::SpektrogrammOptionen { fft_groesse: 2048, sprung: 256, ..spektrogramm::SpektrogrammOptionen::linear() };
         let spek = spektrogramm::berechnen(&sweep_aus.l, haupt_fs, &spek_opt);
         let max_alias = hf_punkte.iter().filter(|p| p.abtastrate == haupt_fs).map(|p| p.alias_db).fold(DB_BODEN, f64::max);
@@ -491,10 +530,13 @@ where
         for p in &ziele {
             let (von, bis) = sichere_sweep_grenzen(p);
             let zplan = zipper::KnobSweepPlan::standard(p.id, &p.name, von, bis);
-            // Frische Instanz mit Grundeinstellung für jeden Parameter-Sweep
             let mut kz = oeffnen(haupt_fs, 128)?;
             let (erg, stereo) = zipper::messen(kz.as_mut(), &zplan)?;
-            let ersetzen = schlimmste_spur.as_ref().is_none_or(|(alt, _)| erg.block_grenz_spitze_dbfs > alt.block_grenz_spitze_dbfs);
+            let ersetzen = schlimmste_spur.as_ref().is_none_or(|(alt, _)| {
+                let neu_fail = !erg.bestanden(opt.zipper_grenze_dbfs, opt.zipper_ueberhoehung_db);
+                let alt_fail = !alt.bestanden(opt.zipper_grenze_dbfs, opt.zipper_ueberhoehung_db);
+                (neu_fail && !alt_fail) || (neu_fail == alt_fail && erg.klick_spitze_dbfs() > alt.klick_spitze_dbfs())
+            });
             if ersetzen {
                 schlimmste_spur = Some((erg.clone(), stereo));
             }
@@ -505,8 +547,13 @@ where
             let spek_opt = spektrogramm::SpektrogrammOptionen { fft_groesse: 2048, sprung: 256, ..spektrogramm::SpektrogrammOptionen::logarithmisch() };
             let spek = spektrogramm::berechnen(&stereo.l, haupt_fs, &spek_opt);
             let untertitel = format!(
-                "Param '{}' ({:.2}->{:.2}) | Block={} | Grenz-Spitze={:.1} dBFS | Ueberh={:+.1} dB",
-                z.param_name, z.von_normiert, z.bis_normiert, z.blockgroesse, z.block_grenz_spitze_dbfs, z.block_grenz_ueberhoehung_db
+                "Param '{}' ({:.2}->{:.2}) | Block={} | Klick={:.1} dBFS | Ueberh={:+.1} dB",
+                z.param_name,
+                z.von_normiert,
+                z.bis_normiert,
+                z.blockgroesse,
+                z.klick_spitze_dbfs(),
+                z.max_ueberhoehung_db()
             );
             let bytes = png::spektrogramm_png(&spek, &format!("{kandidat_name} · Parameter-Sweep (Zipper)"), &untertitel, &spek_opt)?;
             std::fs::write(opt.aus.join("zipper_spektrogramm.png"), bytes).map_err(|e| format!("zipper_spektrogramm.png: {e}"))?;
@@ -514,13 +561,23 @@ where
         }
     }
 
-    // EDC / RT60 & Impulsantwort-Spektrogramm bei Haupt-Abtastrate
+    // EDC / RT60 & Impulsantwort-Spektrogramm bei Haupt-Abtastrate (inkl. Stabilitätsprüfung auf der langen IR!)
     let edc_erg: Edc = {
         let mut k = oeffnen(haupt_fs, 512)?;
         let laenge = (opt.edc_laenge_s * haupt_fs as f64).round().max(4096.0) as usize;
         let vorlauf = haupt_fs as usize / 20;
         let plan = crate::aufnahme::Plan::Edc { vorlauf, hoehe: 0.5, laenge };
         let auf = messung::aufnehmen(k.as_mut(), "abnahme_edc", plan, None)?;
+
+        // Auch die lange EDC-Antwort auf späte NaN/Inf/Denormals prüfen!
+        let (en, ei, ed, edc_spitze) = zaehle_zahlenfehler(&auf.antwort);
+        if let Some(st) = stabilitaet.iter_mut().rev().find(|s| s.abtastrate == haupt_fs) {
+            st.nan_anzahl += en;
+            st.inf_anzahl += ei;
+            st.denormal_anzahl += ed;
+            st.max_spitze_dbfs = st.max_spitze_dbfs.max(edc_spitze);
+        }
+
         let lat = auf.fall.latenz_gemeldet as usize;
         let start = (vorlauf + lat).min(auf.antwort.l.len());
         let h: Vec<f64> = auf.antwort.l[start..].iter().map(|&v| v as f64 / 0.5).collect();
@@ -558,17 +615,17 @@ where
     let alias_ok = max_alias <= opt.alias_grenze_db && opt.thdn_grenze_db.is_none_or(|g| max_thdn <= g);
 
     let zipper_ok = zipper_punkte.iter().all(|z| z.bestanden(opt.zipper_grenze_dbfs, opt.zipper_ueberhoehung_db));
-    let max_zip_spitze = zipper_punkte.iter().map(|z| z.block_grenz_spitze_dbfs).fold(DB_BODEN, f64::max);
-    let max_zip_ueberh = zipper_punkte.iter().map(|z| z.block_grenz_ueberhoehung_db).fold(0.0f64, f64::max);
+    let max_zip_spitze = zipper_punkte.iter().map(|z| z.klick_spitze_dbfs()).fold(DB_BODEN, f64::max);
+    let max_zip_ueberh = zipper_punkte.iter().map(|z| z.max_ueberhoehung_db()).fold(0.0f64, f64::max);
 
     let max_lat_abw = latenz_punkte.iter().map(|l| l.abweichung_samples).max().unwrap_or(0);
     let mut block_konsistent = true;
     for &fs in &opt.raten {
         let gruppe: Vec<&LatenzPunkt> = latenz_punkte.iter().filter(|l| l.abtastrate == fs).collect();
-        if let Some(erste) = gruppe.first() {
-            if gruppe.iter().any(|g| g.latenz_gemeldet != erste.latenz_gemeldet || g.latenz_gemessen != erste.latenz_gemessen) {
-                block_konsistent = false;
-            }
+        if let Some(erste) = gruppe.first()
+            && gruppe.iter().any(|g| g.latenz_gemeldet != erste.latenz_gemeldet || g.latenz_gemessen != erste.latenz_gemessen)
+        {
+            block_konsistent = false;
         }
     }
     let impuls_sichtbar = latenz_punkte.iter().all(|l| l.spitze_dbfs > -120.0);
@@ -581,7 +638,7 @@ where
             bestanden: stab_ok,
             messwert: format!("NaN={gesamt_nan}, Inf={gesamt_inf}, Denorm={gesamt_denorm}"),
             grenze: "0 / 0 / 0".into(),
-            details: format!("{} Kombinationen (Raten × Blöcke), inkl. Stille-Test", stabilitaet.len()),
+            details: format!("{} Kombinationen (Raten × Blöcke), inkl. Stille- & EDC-Test", stabilitaet.len()),
         },
         GateUrteil {
             id: "dc_offset".into(),
@@ -589,7 +646,7 @@ where
             bestanden: dc_ok,
             messwert: format!("{max_dc:.1} dBFS"),
             grenze: format!("< {:.1} dBFS", opt.dc_grenze_dbfs),
-            details: "Sinus 997 Hz (−3 dBFS) & Rosa Rauschen (−6 dBFS)".into(),
+            details: "Sinus 997 Hz (−3 dBFS) & Rosa Rauschen (−6 dBFS), 1 s Einschwingen".into(),
         },
         GateUrteil {
             id: "aliasing_thdn".into(),
@@ -600,7 +657,7 @@ where
                 Some(g) => format!("Alias <= {:.1} dB, THD+N <= {:.1} dB", opt.alias_grenze_db, g),
                 None => format!("Alias <= {:.1} dB", opt.alias_grenze_db),
             },
-            details: format!("{} HF-Messpunkte + sweep_spektrogramm.png", hf_punkte.len()),
+            details: format!("{} HF-Messpunkte (max L/R) + sweep_spektrogramm.png", hf_punkte.len()),
         },
         GateUrteil {
             id: "zipper_noise".into(),
@@ -609,10 +666,10 @@ where
             messwert: if zipper_punkte.is_empty() {
                 "keine stetigen Parameter".into()
             } else {
-                format!("Grenz-Spitze {max_zip_spitze:.1} dBFS, Überh. {max_zip_ueberh:+.1} dB")
+                format!("Klick {max_zip_spitze:.1} dBFS, Überh. {max_zip_ueberh:+.1} dB")
             },
             grenze: format!("<= {:.1} dBFS oder Überh. <= {:.1} dB", opt.zipper_grenze_dbfs, opt.zipper_ueberhoehung_db),
-            details: format!("{} Parameter geprüft (Block 128)", zipper_punkte.len()),
+            details: format!("{} Parameter geprüft (Block 128, L & R getrennt)", zipper_punkte.len()),
         },
         GateUrteil {
             id: "latenz_konsistenz".into(),
@@ -620,7 +677,7 @@ where
             bestanden: latenz_ok,
             messwert: format!("max Δ = {max_lat_abw} Samples (Block-konsistent: {})", if block_konsistent { "ja" } else { "NEIN" }),
             grenze: format!("<= {} Samples & blockgrößen-invariant", opt.latenz_toleranz_samples),
-            details: format!("{} Impuls-Messungen über Raten × Blockgrößen", latenz_punkte.len()),
+            details: format!("{} Impuls-Messungen (L & R) über Raten × Blockgrößen", latenz_punkte.len()),
         },
     ];
 
@@ -645,7 +702,7 @@ where
 
     let json = crate::ausgabe::json::text(&bericht)?;
     std::fs::write(opt.aus.join("abnahme.json"), json).map_err(|e| format!("abnahme.json: {e}"))?;
-    std::fs::write(opt.aus.join("abnahme.md"), abnahme_md(&bericht)).map_err(|e| format!("abnahme.md: {e}"))?;
+    std::fs::write(opt.aus.join("abnahme.md"), abnahme_md(&bericht, opt.zipper_grenze_dbfs, opt.zipper_ueberhoehung_db)).map_err(|e| format!("abnahme.md: {e}"))?;
     Ok(bericht)
 }
 

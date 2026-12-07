@@ -732,7 +732,9 @@ pub fn laufen(reihe: &Messreihe, nur: Option<&str>) -> Result<Vec<Zeile>, String
         if let Some((a, b)) = &fall.vergleich {
             match (dateien.get(a), dateien.get(b)) {
                 (Some(da), Some(db)) => {
-                    match ausgabe::vergleich_schreiben(&reihe.aus.join(&fall.name).join("vergleich"), &da.erste, &db.erste) {
+                    let versatz = db.erste.fall.latenz_gemeldet as i64 - da.erste.fall.latenz_gemeldet as i64;
+                    let mr = crate::analyse::mrstft::berechnen_stereo_mit_versatz(&da.aufnahme.antwort, &db.aufnahme.antwort, versatz).ok();
+                    match ausgabe::vergleich_schreiben_mit_mrstft(&reihe.aus.join(&fall.name).join("vergleich"), &da.erste, &db.erste, mr) {
                         Ok(v) => kennzahlen = v.kennzahlen,
                         Err(e) => fehler.push(format!("Vergleich: {e}")),
                     }

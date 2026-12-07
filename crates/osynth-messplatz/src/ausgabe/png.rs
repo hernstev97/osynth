@@ -127,22 +127,59 @@ impl Leinwand {
     }
 
     /// Geclippte Linie mit optionaler Stärke (1 oder 2 Pixel) und Strichelung.
+    /// Clippt die Strecke per Liang-Barsky vor der Schleife, sodass extreme Koordinaten
+    /// (z. B. −400 dB weit außerhalb des Felds) nie unnötig iterieren.
     pub fn linie_clip(&mut self, x0: f64, y0: f64, x1: f64, y1: f64, clip: Rechteck, farbe: [u8; 3], dicke: i32, gestrichelt: bool) {
-        let dx = x1 - x0;
-        let dy = y1 - y0;
+        let x_min = clip.x as f64;
+        let x_max = (clip.x + clip.breite - 1) as f64;
+        let y_min = clip.y as f64;
+        let y_max = (clip.y + clip.hoehe - 1) as f64;
+        let dx0 = x1 - x0;
+        let dy0 = y1 - y0;
+        let (mut t0, mut t1) = (0.0f64, 1.0f64);
+        for (p, q) in [(-dx0, x0 - x_min), (dx0, x_max - x0), (-dy0, y0 - y_min), (dy0, y_max - y0)] {
+            if p == 0.0 {
+                if q < 0.0 {
+                    return;
+                }
+            } else {
+                let r = q / p;
+                if p < 0.0 {
+                    if r > t1 {
+                        return;
+                    }
+                    if r > t0 {
+                        t0 = r;
+                    }
+                } else {
+                    if r < t0 {
+                        return;
+                    }
+                    if r < t1 {
+                        t1 = r;
+                    }
+                }
+            }
+        }
+        let cx0 = x0 + t0 * dx0;
+        let cy0 = y0 + t0 * dy0;
+        let cx1 = x0 + t1 * dx0;
+        let cy1 = y0 + t1 * dy0;
+        let dx = cx1 - cx0;
+        let dy = cy1 - cy0;
         let schritte = dx.abs().max(dy.abs()).ceil().max(1.0) as i32;
-        let x_min = clip.x;
-        let x_max = clip.x + clip.breite - 1;
-        let y_min = clip.y;
-        let y_max = clip.y + clip.hoehe - 1;
+        let ix_min = clip.x;
+        let ix_max = clip.x + clip.breite - 1;
+        let iy_min = clip.y;
+        let iy_max = clip.y + clip.hoehe - 1;
         for s in 0..=schritte {
             if gestrichelt && (s / 5) % 2 == 1 {
                 continue;
             }
             let t = s as f64 / schritte as f64;
-            let px = (x0 + dx * t).round() as i32;
-            let py = (y0 + dy * t).round() as i32;
-            if px < x_min || px > x_max || py < y_min || py > y_max {
+            let px = (cx0 + dx * t).round() as i32;
+            let py = (cy0 + dy * t).round() as i32;
+            if px < ix_min || px > ix_max || py < iy_min || py > iy_max {
                 continue;
             }
             if dicke <= 1 {
@@ -152,7 +189,7 @@ impl Leinwand {
                     for ox in 0..dicke {
                         let qx = px + ox - dicke / 2;
                         let qy = py + oy - dicke / 2;
-                        if qx >= x_min && qx <= x_max && qy >= y_min && qy <= y_max {
+                        if qx >= ix_min && qx <= ix_max && qy >= iy_min && qy <= iy_max {
                             self.punkt(qx, qy, farbe);
                         }
                     }
@@ -378,35 +415,41 @@ pub fn zeichne_spektrogramm_in(l: &mut Leinwand, feld: Rechteck, spek: &Spektrog
         Some(plot.y + ((1.0 - u.clamp(0.0, 1.0)) * (plot.hoehe - 1) as f64).round() as i32)
     };
 
-    // Heatmap rastern (spitzen-erhaltend beim Verkleinern, linear interpoliert beim Vergrößern)
+    // Zeitbereich exakt an den echten Rahmen-Mittenzeiten ausrichten (kein Randversatz)
+    let t_start = spek.zeiten_s.first().copied().unwrap_or(0.0);
+    let t_ende = spek.zeiten_s.last().copied().unwrap_or(t_start).max(t_start + 1e-6);
+    let t_spanne = t_ende - t_start;
+
+    // Heatmap rastern: je Achse getrennt anhand der Schrittweite pro Pixel (`<= 1.0`) zwischen
+    // weicher linearer Interpolation (Upsampling) und spitzen-erhaltendem Max-Pooling (Downsampling)
+    // unterscheiden — eliminiert vertikale Streifenartefakte im Tieftonbereich vollständig.
     if spek.rahmen > 0 && spek.bins > 1 {
         let bin_hz = fs / spek.fft_groesse as f64;
+        let max_r = (spek.rahmen - 1) as f64;
+        let max_b = (spek.bins - 1) as f64;
+        let r_schritt_je_px = if plot.breite > 1 { max_r / (plot.breite - 1) as f64 } else { 0.0 };
+        let upsample_r = r_schritt_je_px <= 1.0;
+
         for py_i in 0..plot.hoehe {
             let f_hi = py_zu_f(py_i as f64);
             let f_lo = py_zu_f((py_i + 1) as f64);
-            let b_lo_f = (f_lo / bin_hz).clamp(0.0, (spek.bins - 1) as f64);
-            let b_hi_f = (f_hi / bin_hz).clamp(0.0, (spek.bins - 1) as f64);
+            let b_lo_f = (f_lo / bin_hz).clamp(0.0, max_b);
+            let b_hi_f = (f_hi / bin_hz).clamp(0.0, max_b);
+            let upsample_b = (b_hi_f - b_lo_f) <= 1.0;
             let b0 = b_lo_f.floor() as usize;
             let b1 = (b_hi_f.ceil() as usize).min(spek.bins - 1);
+            let b_mid = 0.5 * (b_lo_f + b_hi_f);
+            let ba = b_mid.floor() as usize;
+            let bb = (ba + 1).min(spek.bins - 1);
+            let fb = b_mid - ba as f64;
 
             for px_i in 0..plot.breite {
-                let r_lo_f = (px_i as f64 / plot.breite as f64) * spek.rahmen as f64;
-                let r_hi_f = ((px_i + 1) as f64 / plot.breite as f64) * spek.rahmen as f64;
-                let r0 = (r_lo_f.floor() as usize).min(spek.rahmen - 1);
-                let r1 = (r_hi_f.ceil() as usize).saturating_sub(1).max(r0).min(spek.rahmen - 1);
-
-                let pegel = if r1 == r0 && b1 <= b0 + 1 {
-                    // Bilineare Interpolation beim Hochskalieren
-                    let r_mid = ((px_i as f64 + 0.5) / plot.breite as f64 * (spek.rahmen - 1) as f64).clamp(0.0, (spek.rahmen - 1) as f64);
+                let r_mid = if plot.breite > 1 { (px_i as f64 / (plot.breite - 1) as f64 * max_r).clamp(0.0, max_r) } else { 0.0 };
+                let pegel = if upsample_r && upsample_b {
+                    // Reine bilineare Interpolation (beide Achsen hochskaliert)
                     let ra = r_mid.floor() as usize;
                     let rb = (ra + 1).min(spek.rahmen - 1);
                     let fr = r_mid - ra as f64;
-
-                    let b_mid = 0.5 * (b_lo_f + b_hi_f);
-                    let ba = b_mid.floor() as usize;
-                    let bb = (ba + 1).min(spek.bins - 1);
-                    let fb = b_mid - ba as f64;
-
                     let p00 = spek.pegel_bei(ra, ba);
                     let p01 = spek.pegel_bei(ra, bb);
                     let p10 = spek.pegel_bei(rb, ba);
@@ -414,8 +457,36 @@ pub fn zeichne_spektrogramm_in(l: &mut Leinwand, feld: Rechteck, spek: &Spektrog
                     let p0 = p00 + (p01 - p00) * fb;
                     let p1 = p10 + (p11 - p10) * fb;
                     p0 + (p1 - p0) * fr
+                } else if upsample_r {
+                    // Zeit hochskaliert (linear), Frequenz herunterskaliert (Max-Pooling über b0..=b1)
+                    let ra = r_mid.floor() as usize;
+                    let rb = (ra + 1).min(spek.rahmen - 1);
+                    let fr = r_mid - ra as f64;
+                    let mut ma = f64::NEG_INFINITY;
+                    let mut mb = f64::NEG_INFINITY;
+                    let bas_a = ra * spek.bins;
+                    let bas_b = rb * spek.bins;
+                    for b in b0..=b1 {
+                        ma = ma.max(spek.pegel_db[bas_a + b]);
+                        mb = mb.max(spek.pegel_db[bas_b + b]);
+                    }
+                    ma + (mb - ma) * fr
+                } else if upsample_b {
+                    // Zeit herunterskaliert (Max-Pooling), Frequenz hochskaliert (linear über ba..bb)
+                    let r0 = ((px_i as f64 - 0.5) * r_schritt_je_px).floor().max(0.0) as usize;
+                    let r1 = (((px_i as f64 + 0.5) * r_schritt_je_px).ceil().max(0.0) as usize).min(spek.rahmen - 1).max(r0);
+                    let mut m = f64::NEG_INFINITY;
+                    for r in r0..=r1 {
+                        let p = spek.pegel_bei(r, ba) + (spek.pegel_bei(r, bb) - spek.pegel_bei(r, ba)) * fb;
+                        if p > m {
+                            m = p;
+                        }
+                    }
+                    m
                 } else {
-                    // Spitzen-erhaltendes Max-Pooling beim Verkleinern (dünne Aliasing-Linien bleiben sichtbar!)
+                    // Beide Achsen herunterskaliert: spitzen-erhaltendes Max-Pooling (Aliasing-Linien bleiben scharf!)
+                    let r0 = ((px_i as f64 - 0.5) * r_schritt_je_px).floor().max(0.0) as usize;
+                    let r1 = (((px_i as f64 + 0.5) * r_schritt_je_px).ceil().max(0.0) as usize).min(spek.rahmen - 1).max(r0);
                     let mut m = f64::NEG_INFINITY;
                     for r in r0..=r1 {
                         let basis = r * spek.bins;
@@ -455,17 +526,17 @@ pub fn zeichne_spektrogramm_in(l: &mut Leinwand, feld: Rechteck, spek: &Spektrog
     }
     l.text_vertikal(feld.x + 12, plot.y + plot.hoehe / 2, "Frequenz (Hz)", TEXT_LEISE, 1);
 
-    // X-Achse (Zeit-Ticks)
-    let dauer = spek.dauer_s().max(1e-6);
-    for t in schone_ticks(0.0, dauer, 7) {
-        let px = plot.x + ((t / dauer).clamp(0.0, 1.0) * (plot.breite - 1) as f64).round() as i32;
+    // X-Achse (Zeit-Ticks exakt auf Rahmen-Mittenzeiten abgebildet)
+    for t in schone_ticks(t_start, t_ende, 7) {
+        let u = ((t - t_start) / t_spanne).clamp(0.0, 1.0);
+        let px = plot.x + (u * (plot.breite - 1) as f64).round() as i32;
         if px > plot.x + 2 && px < plot.x + plot.breite - 2 {
             for y in (plot.y..plot.y + plot.hoehe).step_by(6) {
                 l.punkt_alpha(px, y, [255, 255, 255], 0.14);
             }
         }
         l.vlinie(px, plot.y + plot.hoehe, plot.y + plot.hoehe + 4, RAHMEN, false);
-        l.text_mitte(px, plot.y + plot.hoehe + 8, &format_tick(t, dauer), TEXT_LEISE, 1);
+        l.text_mitte(px, plot.y + plot.hoehe + 8, &format_tick(t, t_spanne), TEXT_LEISE, 1);
     }
     l.text_mitte(plot.x + plot.breite / 2, plot.y + plot.hoehe + 24, "Zeit (s)", TEXT_LEISE, 1);
 
