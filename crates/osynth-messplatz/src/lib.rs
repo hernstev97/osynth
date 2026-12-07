@@ -30,6 +30,7 @@
 //! | [`pruefreihe`] | Abnahme: Prüfgeräte mit bekannter Antwort gegen die Toleranzen |
 //!
 //! Alles ist deterministisch: gleiche Eingabe, gleiche Bytes. Keine Zeitstempel in Dateien.
+pub mod abnahme;
 pub mod analyse;
 pub mod aufnahme;
 pub mod ausgabe;

@@ -40,6 +40,7 @@ pub(crate) fn art_name(e: &Ergebnis) -> &'static str {
         Ergebnis::Lautheit(_) => "Lautheit",
         Ergebnis::Aliasprofil(_) => "Aliasing-Profil",
         Ergebnis::Zweiton(_) => "Zweiton",
+        Ergebnis::Edc(_) => "Energy Decay Curve (EDC / RT60)",
     }
 }
 
@@ -54,6 +55,7 @@ fn art_name_kurz(art: &str) -> &'static str {
         "lautheit" => "Lautheit",
         "aliasprofil" => "Aliasing-Profil",
         "zweiton" => "Zweiton",
+        "edc" => "Energy Decay Curve (EDC / RT60)",
         _ => "Ergebnis",
     }
 }
@@ -133,6 +135,7 @@ fn plan_text(fall: &Fall) -> String {
             dbfs(crate::db(*amplitude_b)),
             fenster
         ),
+        Plan::Edc { hoehe, laenge, .. } => format!("Impuls der Höhe {}, Fenster {} Samples ({})", dez(*hoehe, 3), laenge, zeit(*laenge as f64 / fs)),
     }
 }
 
@@ -152,6 +155,7 @@ fn quelle_text(q: &crate::aufnahme::Quelle, fs: f64) -> String {
         }
         Quelle::Wechsel { halb, amplitude, .. } => format!("Folge +a, −a … mit Phasensprung, a = {}, zweimal {} Samples", dez(*amplitude, 4), halb),
         Quelle::Programm { laenge, pegel_db, saat } => format!("Programmsignal, {}, Pegel {} dB, Saat {saat}", zeit(*laenge as f64 / fs), dez_vz(*pegel_db, 1)),
+        Quelle::RosaRauschen { laenge, pegel_dbfs, saat } => format!("Rosa Rauschen (−3 dB/Okt), {}, RMS {}, Saat {saat}", zeit(*laenge as f64 / fs), dbfs(*pegel_dbfs)),
         Quelle::Datei { name, laenge, sha256 } => format!("Datei „{name}“, {} (SHA-256 `{}`)", zeit(*laenge as f64 / fs), sha256),
     }
 }
@@ -269,6 +273,7 @@ pub(crate) fn warnungen(e: &Ergebnis) -> Vec<String> {
         Ergebnis::Vorecho(v) => kanaele(&mut w, v.rechts_abweichung_dbfs),
         Ergebnis::Aliasprofil(a) => kanaele(&mut w, a.rechts_abweichung_dbfs),
         Ergebnis::Zweiton(z) => kanaele(&mut w, z.rechts_abweichung_dbfs),
+        Ergebnis::Edc(ed) => kanaele(&mut w, ed.rechts_abweichung_dbfs),
         Ergebnis::Spitzen(_) | Ergebnis::Lautheit(_) => {}
     }
     w
@@ -528,6 +533,12 @@ pub(crate) fn fall(fall: &Fall, e: &Ergebnis, bilder: &[Datei], bezug: Option<(&
         s.push_str("## Bilder\n\n");
         bilder_einbinden(&mut s, &kurven);
     }
+    if matches!(e, Ergebnis::Edc(_)) {
+        if kurven.is_empty() {
+            s.push_str("## Bilder\n\n");
+        }
+        s.push_str("![Energy Decay Curve (PNG)](edc.png)\n\n![Impulsantwort-Spektrogramm (PNG)](spektrogramm.png)\n\n");
+    }
 
     if let Some((v, hinweise)) = bezug {
         let _ = writeln!(s, "## Abweichung von {}\n", v.name_a);
@@ -592,6 +603,58 @@ pub(crate) fn vergleich(a: &Messdatei, b: &Messdatei, v: &Vergleich, hinweise: &
     }
     s.push_str("## Kennzahlen\n\n");
     tabelle_kennzahlen(&mut s, v, None);
+    if !v.harmonische_tabelle.is_empty() {
+        s.push_str("## Harmonische (H2–H5)\n\n");
+        for hv in &v.harmonische_tabelle {
+            let _ = writeln!(s, "### {}\n", md(&hv.ton));
+            let _ = writeln!(s, "| Ordnung | Frequenz | {} (dBc) | {} (dBc) | Abweichung B − A |", md(&v.name_a), md(&v.name_b));
+            s.push_str("|---|---:|---:|---:|---:|\n");
+            for z in &hv.zeilen {
+                let _ = writeln!(
+                    s,
+                    "| H{} | {} | {} | {} | {} dB |",
+                    z.ordnung,
+                    hz(z.frequenz_hz),
+                    db_mit(z.a_dbc, 1).replace(" dB", " dBc"),
+                    db_mit(z.b_dbc, 1).replace(" dB", " dBc"),
+                    dez_vz(z.abweichung_db, 2)
+                );
+            }
+            if let (Some(ra), Some(rb), Some(rd)) = (hv.h2_h3_a_db, hv.h2_h3_b_db, hv.h2_h3_abweichung_db) {
+                let _ = writeln!(s, "| **H2 / H3** | – | **{} dB** | **{} dB** | **{} dB** |", dez_vz(ra, 2), dez_vz(rb, 2), dez_vz(rd, 2));
+            }
+            s.push('\n');
+        }
+    }
+    if let Some(mr) = &v.mr_stft {
+        s.push_str("## Multi-Resolution STFT Loss (MR-STFT)\n\n");
+        let _ = writeln!(
+            s,
+            "Sample-genaue Ausrichtung: Versatz **{} Samples**, gemeinsam ausgewertet **{} Samples**.\n",
+            mr.versatz_samples, mr.verglichene_samples
+        );
+        let _ = writeln!(
+            s,
+            "**Gesamtverlust: {}** (Spectral Convergence: {}, Log-Magnitude-L1: {})\n",
+            fein(mr.verlust_gesamt),
+            fein(mr.sc_mittel),
+            fein(mr.mag_l1_mittel)
+        );
+        s.push_str("| FFT-Fenster | Sprung | Rahmen | Spectral Convergence | Log-Magnitude-L1 | Gesamt |\n|---:|---:|---:|---:|---:|---:|\n");
+        for a in &mr.aufloesungen {
+            let _ = writeln!(
+                s,
+                "| {} | {} | {} | {} | {} | {} |",
+                a.fft_groesse,
+                a.sprung,
+                a.rahmen,
+                fein(a.spectral_convergence),
+                fein(a.log_mag_l1),
+                fein(a.gesamt)
+            );
+        }
+        s.push('\n');
+    }
     if !bilder.is_empty() {
         s.push_str("## Bilder\n\n");
         bilder_einbinden(&mut s, &bilder.iter().collect::<Vec<_>>());
@@ -681,6 +744,7 @@ pub(crate) fn kurzfassung(e: &Ergebnis) -> String {
                     Ergebnis::Spitzen(_) => vec!["Ausgang: Sample-Spitze".into(), "Ausgang: True Peak nach BS.1770".into(), "Ausgang: True Peak genau".into()],
                     Ergebnis::Lautheit(_) => vec!["Ausgang: integrierte Lautheit".into(), "Ausgang: Lautheitsbereich (LRA)".into(), "Ausgang: True Peak nach BS.1770".into()],
                     Ergebnis::Zweiton(_) => vec!["Differenzton f_B − f_A".into(), "Summe der Faltprodukte (Aliasing)".into()],
+                    Ergebnis::Edc(_) => vec!["Breitband: T20 (RT60)".into(), "Breitband: T30 (RT60)".into(), "Breitband: EDT".into()],
                     _ => t.kennzahlen.iter().take(3).map(|k| k.name.clone()).collect(),
                 };
                 let teile: Vec<String> = wichtig

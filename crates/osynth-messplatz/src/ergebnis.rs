@@ -48,6 +48,7 @@ pub enum Ergebnis {
     Lautheit(Lautheit),
     Aliasprofil(Aliasprofil),
     Zweiton(Zweiton),
+    Edc(Edc),
 }
 
 impl Ergebnis {
@@ -62,6 +63,7 @@ impl Ergebnis {
             Ergebnis::Lautheit(_) => "lautheit",
             Ergebnis::Aliasprofil(_) => "aliasprofil",
             Ergebnis::Zweiton(_) => "zweiton",
+            Ergebnis::Edc(_) => "edc",
         }
     }
 
@@ -74,6 +76,7 @@ impl Ergebnis {
             Ergebnis::Lautheit(l) => Some(crate::tafel::lautheit(l)),
             Ergebnis::Aliasprofil(a) => Some(crate::tafel::aliasprofil(a)),
             Ergebnis::Zweiton(z) => Some(crate::tafel::zweiton(z)),
+            Ergebnis::Edc(e) => Some(crate::tafel::edc(e)),
         }
     }
 }
@@ -449,6 +452,102 @@ pub struct Produkt {
     pub pegel_dbc: f64,
 }
 
+/// Verfahren 15: Energy Decay Curve & Nachhallzeit RT60 (ISO 3382-1).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Edc {
+    pub abtastrate: u32,
+    pub latenz_bezug: u32,
+    /// Einsatzpunkt (Direktschall) ab `vorlauf + latenz` in Samples
+    pub einsatz_samples: u32,
+    /// Ausgewertete Nachhall-Fensterdauer in Sekunden
+    pub dauer_s: f64,
+    pub breit: EdcSchaetzung,
+    pub kurve: EdcKurve,
+    pub baender: Vec<EdcBand>,
+    pub rechts_abweichung_dbfs: f64,
+}
+
+/// T20/T30/EDT-Schätzung aus einer Schroeder-Kurve.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EdcSchaetzung {
+    /// Early Decay Time (0 bis −10 dB, hochgerechnet auf −60 dB) in Sekunden
+    pub edt_s: Option<f64>,
+    /// RT60 aus −5 bis −25 dB in Sekunden
+    pub t20_s: Option<f64>,
+    /// Bestimmtheitsmaß R² der T20-Regression
+    pub t20_r2: Option<f64>,
+    /// RT60 aus −5 bis −35 dB in Sekunden
+    pub t30_s: Option<f64>,
+    /// Bestimmtheitsmaß R² der T30-Regression
+    pub t30_r2: Option<f64>,
+    /// Restpegel der EDC am Fensterende in dB
+    pub end_pegel_db: f64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct EdcKurve {
+    pub zeit_s: Vec<f64>,
+    pub pegel_db: Vec<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EdcBand {
+    pub mitte_hz: f64,
+    pub schaetzung: EdcSchaetzung,
+    pub kurve: EdcKurve,
+}
+
+/// Eine Auflösung des Multi-Resolution STFT Loss.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MrStftAufloesung {
+    pub fft_groesse: usize,
+    pub sprung: usize,
+    pub rahmen: usize,
+    pub spectral_convergence: f64,
+    pub log_mag_l1: f64,
+    pub gesamt: f64,
+}
+
+/// Multi-Resolution STFT Loss zweier sample-genau ausgerichteter Signale.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MrStftErgebnis {
+    /// Ausrichtungs-Versatz in Samples (`test[n + versatz] ≈ ref[n]`)
+    pub versatz_samples: i64,
+    /// Anzahl gemeinsam ausgewerteter Samples
+    pub verglichene_samples: usize,
+    pub sc_mittel: f64,
+    pub mag_l1_mittel: f64,
+    pub verlust_gesamt: f64,
+    pub aufloesungen: Vec<MrStftAufloesung>,
+}
+
+/// Eine Zeile der H2..H5-Harmonischen-Vergleichstabelle.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HarmonischeZeile {
+    pub ordnung: u32,
+    pub frequenz_hz: f64,
+    pub a_dbc: f64,
+    pub b_dbc: f64,
+    /// B − A in dB (unter −120 dBc gekappt)
+    pub abweichung_db: f64,
+}
+
+/// Kompakte H2..H5-Gegenüberstellung inkl. H2/H3-Verhältnis für einen Testton.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HarmonischeVergleich {
+    pub ton: String,
+    pub frequenz_hz: f64,
+    pub pegel_ein_dbfs: f64,
+    pub zeilen: Vec<HarmonischeZeile>,
+    /// H2 − H3 in dB für A (positiv = H2-dominant / gerade, negativ = H3-dominant / ungerade)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub h2_h3_a_db: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub h2_h3_b_db: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub h2_h3_abweichung_db: Option<f64>,
+}
+
 /// Verfahren 6 (`leistung.json`). Nicht bitgleich wiederholbar.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Leistung {
@@ -480,6 +579,12 @@ pub struct Vergleich {
     pub kennzahlen: Vec<Kennzahl>,
     /// Differenzkurven B − A (z. B. Betrag in dB über der Frequenz)
     pub kurven: Vec<Kurve>,
+    /// Kompakte H2..H5-Tabelle inkl. H2/H3-Verhältnis (nur bei Oberton-Vergleichen)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub harmonische_tabelle: Vec<HarmonischeVergleich>,
+    /// Multi-Resolution STFT Loss über 64..2048 (falls Roh-WAVs vorlagen)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mr_stft: Option<MrStftErgebnis>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

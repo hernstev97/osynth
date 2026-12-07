@@ -12,13 +12,18 @@ use std::f64::consts::PI;
 
 mod aliasprofil;
 pub mod band;
+pub mod edc;
+pub mod farina;
 mod frequenzgang;
-mod harmonische;
+pub mod harmonische;
 mod kennlinie;
 pub mod lautheit;
+pub mod mrstft;
+pub mod spektrogramm;
 pub mod spitzen;
 pub mod vorecho;
 mod zeitverhalten;
+pub mod zipper;
 pub mod zweiton;
 
 pub use band::{Ausgang, Sicht};
@@ -119,6 +124,7 @@ fn rechnen(aufnahme: &Aufnahme, sicht: Sicht) -> Result<Ergebnis, String> {
         Plan::Lautheit { ziel, .. } => Ergebnis::Lautheit(lautheit::auswerten(aufnahme, ziel.as_ref())),
         Plan::Aliasprofil { fenster, segmente } => Ergebnis::Aliasprofil(aliasprofil::auswerten(aufnahme, *fenster, segmente)),
         Plan::Zweiton { fenster, einschwingen, bin_a, bin_b, amplitude_a, amplitude_b, .. } => Ergebnis::Zweiton(zweiton::auswerten(aufnahme, *fenster, *einschwingen, *bin_a, *bin_b, *amplitude_a, *amplitude_b)),
+        Plan::Edc { vorlauf, hoehe, laenge } => Ergebnis::Edc(edc::auswerten(aufnahme, *vorlauf, *hoehe, *laenge)),
     })
 }
 

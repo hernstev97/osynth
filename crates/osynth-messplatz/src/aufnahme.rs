@@ -91,6 +91,8 @@ pub enum Plan {
     Aliasprofil { fenster: usize, segmente: Vec<TonSegment> },
     /// Verfahren 13: zwei Töne gleichzeitig, Differenz- und Faltprodukte
     Zweiton { fenster: usize, einschwingen: usize, blende: usize, bin_a: usize, bin_b: usize, amplitude_a: f64, amplitude_b: f64 },
+    /// Verfahren 15: Energy Decay Curve & Nachhallzeit RT60 (ISO 3382)
+    Edc { vorlauf: usize, hoehe: f64, laenge: usize },
 }
 
 impl Plan {
@@ -108,6 +110,7 @@ impl Plan {
             Plan::Lautheit { .. } => "lautheit",
             Plan::Aliasprofil { .. } => "aliasprofil",
             Plan::Zweiton { .. } => "zweiton",
+            Plan::Edc { .. } => "edc",
         }
     }
 }
@@ -193,6 +196,8 @@ pub enum Quelle {
     Wechsel { vorlauf: usize, halb: usize, amplitude: f64, nachlauf: usize },
     /// deterministisches, programmähnliches Signal (Verfahren, Abschnitt „Programmsignal“)
     Programm { laenge: usize, pegel_db: f64, saat: u64 },
+    /// deterministisches Rosa Rauschen (−3 dB/Oktave, RMS-kalibriert)
+    RosaRauschen { laenge: usize, pegel_dbfs: f64, saat: u64 },
     /// Inhalt einer WAV-Datei; die Samples stehen in `stimulus.wav`
     Datei { name: String, laenge: usize, sha256: String },
 }
@@ -203,7 +208,7 @@ impl Quelle {
         match self {
             Quelle::Sinus { vorlauf, abschnitte, nachlauf, .. } => vorlauf + abschnitte.iter().map(|a| a.laenge).sum::<usize>() + nachlauf,
             Quelle::Wechsel { vorlauf, halb, nachlauf, .. } => vorlauf + 2 * halb + nachlauf,
-            Quelle::Programm { laenge, .. } | Quelle::Datei { laenge, .. } => *laenge,
+            Quelle::Programm { laenge, .. } | Quelle::RosaRauschen { laenge, .. } | Quelle::Datei { laenge, .. } => *laenge,
         }
     }
 }

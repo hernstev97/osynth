@@ -18,6 +18,7 @@ pub fn laenge(plan: &Plan) -> usize {
         Plan::Spitzen { quelle, .. } | Plan::Lautheit { quelle, .. } => quelle.laenge(),
         Plan::Aliasprofil { fenster, segmente } => segmente.iter().map(|s| s.start + s.einschwingen + fenster).max().unwrap_or(0),
         Plan::Zweiton { fenster, einschwingen, .. } => einschwingen + fenster,
+        Plan::Edc { vorlauf, laenge, .. } => vorlauf + laenge,
     }
 }
 
@@ -93,6 +94,11 @@ fn pruefen_quelle(q: &Quelle) -> Result<(), String> {
         Quelle::Programm { laenge, pegel_db, .. } => {
             if *laenge == 0 || !pegel_db.is_finite() {
                 return Err("Programm: laenge ≥ 1 und endlicher Pegel verlangt".into());
+            }
+        }
+        Quelle::RosaRauschen { laenge, pegel_dbfs, .. } => {
+            if *laenge == 0 || !pegel_dbfs.is_finite() {
+                return Err("RosaRauschen: laenge ≥ 1 und endlicher Pegel verlangt".into());
             }
         }
         Quelle::Datei { laenge, .. } => {
@@ -286,6 +292,14 @@ pub fn pruefen(plan: &Plan) -> Result<(), String> {
                 return Err("Zweiton: beide Amplituden müssen positiv sein".into());
             }
         }
+        Plan::Edc { hoehe, laenge, .. } => {
+            if !hoehe.is_finite() || *hoehe == 0.0 {
+                return Err(format!("Edc: hoehe muss endlich und ungleich 0 sein (ist {hoehe})"));
+            }
+            if *laenge == 0 {
+                return Err("Edc: laenge muss mindestens 1 sein".into());
+            }
+        }
     }
     Ok(())
 }
@@ -367,7 +381,7 @@ pub fn erzeugen(plan: &Plan, abtastrate: u32, latenz: u32) -> Vec<f32> {
         }
         // Die Messarten ab Verfahren 8 entstehen in `erzeugen_stereo`; hier bleibt ihr linker Kanal.
         Plan::Band { .. } | Plan::Spitzen { .. } | Plan::Lautheit { .. } => return erzeugen_stereo(plan, abtastrate, latenz).l,
-        Plan::Vorecho { vorlauf, hoehe, .. } => {
+        Plan::Vorecho { vorlauf, hoehe, .. } | Plan::Edc { vorlauf, hoehe, .. } => {
             x[*vorlauf] = *hoehe;
         }
         Plan::Aliasprofil { fenster, segmente } => toene(&mut x, *fenster, segmente),
@@ -506,6 +520,7 @@ pub fn quelle_erzeugen(quelle: &Quelle, abtastrate: u32) -> Stereo {
             Stereo::doppelt(x)
         }
         Quelle::Programm { laenge, pegel_db, saat } => crate::programm::erzeugen(abtastrate, *laenge, *pegel_db, *saat),
+        Quelle::RosaRauschen { laenge, pegel_dbfs, saat } => rosa_rauschen_stereo(abtastrate, *laenge, *pegel_dbfs, *saat),
         Quelle::Datei { name, .. } => panic!("Quelle „{name}“ ist eine Datei: ihre Samples kommen aus der Datei, nicht aus dem Plan"),
     }
 }
@@ -537,6 +552,91 @@ pub fn wav_lesen(pfad: &std::path::Path) -> Result<(Stereo, u32, String), String
         return Err(fehler(&"die Datei enthält keine Samples"));
     }
     Ok((signal, spec.sample_rate, sha))
+}
+
+/// Deterministisches Rosa Rauschen (−3,01 dB/Oktave) über eine abtastraten-unabhängige Kaskade
+/// aus 7 Pol-Nullstellen-Stufen 1. Ordnung (bilinear transformiert von 10 Hz bis 0,45·fs),
+/// gleichstromfrei und exakt auf `rms_dbfs` kalibriert.
+pub fn rosa_rauschen(abtastrate: u32, laenge: usize, rms_dbfs: f64, saat: u64) -> Vec<f32> {
+    if laenge == 0 {
+        return Vec::new();
+    }
+    let fs = abtastrate.max(1000) as f64;
+    let f_lo = 10.0f64;
+    let f_hi = (0.45 * fs).max(f_lo * 4.0);
+    const STUFEN: usize = 7;
+    let schritt = (f_hi / f_lo).powf(1.0 / (2 * STUFEN) as f64);
+
+    struct Stufe {
+        b0: f64,
+        b1: f64,
+        a1: f64,
+        x1: f64,
+        y1: f64,
+    }
+    let mut kaskade: Vec<Stufe> = (0..STUFEN)
+        .map(|i| {
+            let fp = f_lo * schritt.powi((2 * i) as i32);
+            let fz = f_lo * schritt.powi((2 * i + 1) as i32);
+            let a = (PI * fp / fs).tan();
+            let b = (PI * fz / fs).tan();
+            let nenner = 1.0 + a;
+            Stufe { b0: (1.0 + b) / nenner, b1: (b - 1.0) / nenner, a1: (a - 1.0) / nenner, x1: 0.0, y1: 0.0 }
+        })
+        .collect();
+
+    let mut rng = crate::programm::Zufall(saat ^ 0x5049_4E4B_0000_0001);
+    let aufwaerm = (abtastrate as usize / 8).max(512);
+    let mut step = |x: f64| -> f64 {
+        let mut v = x;
+        for s in &mut kaskade {
+            let y = s.b0 * v + s.b1 * s.x1 - s.a1 * s.y1;
+            s.x1 = v;
+            s.y1 = y;
+            v = y;
+        }
+        v
+    };
+    for _ in 0..aufwaerm {
+        let _ = step(rng.gleich());
+    }
+
+    let mut werte = Vec::with_capacity(laenge);
+    let mut summe = 0.0f64;
+    for _ in 0..laenge {
+        let v = step(rng.gleich());
+        werte.push(v);
+        summe += v;
+    }
+    // Mittelwert entfernen (DC-frei) und exakt auf Ziel-RMS kalibrieren
+    let mittel = summe / laenge as f64;
+    let mut energie = 0.0f64;
+    for v in &mut werte {
+        *v -= mittel;
+        energie += *v * *v;
+    }
+    let rms_ist = (energie / laenge as f64).sqrt();
+    let ziel_rms = 10f64.powf(rms_dbfs / 20.0);
+    let faktor = if rms_ist > 0.0 { ziel_rms / rms_ist } else { 0.0 };
+    werte.into_iter().map(|v| (v * faktor) as f32).collect()
+}
+
+/// Deterministisches Stereo-Rosa-Rauschen (unkorrelierter linker und rechter Kanal).
+pub fn rosa_rauschen_stereo(abtastrate: u32, laenge: usize, rms_dbfs: f64, saat: u64) -> Stereo {
+    Stereo {
+        l: rosa_rauschen(abtastrate, laenge, rms_dbfs, saat),
+        r: rosa_rauschen(abtastrate, laenge, rms_dbfs, saat ^ 0x9E37_79B9_7F4A_7C15),
+    }
+}
+
+/// Kurzweg zum Farina-Log-Sine-Sweep (`analyse::farina::sweep_erzeugen`).
+pub fn farina_sweep(abtastrate: u32, plan: &crate::analyse::farina::FarinaPlan, latenz: u32) -> Vec<f32> {
+    crate::analyse::farina::sweep_erzeugen(abtastrate, plan, latenz)
+}
+
+/// Kurzweg zum kalibrierten Farina-Inversfilter (`analyse::farina::invers_erzeugen`).
+pub fn farina_invers(abtastrate: u32, plan: &crate::analyse::farina::FarinaPlan) -> Vec<f64> {
+    crate::analyse::farina::invers_erzeugen(abtastrate, plan)
 }
 
 #[cfg(test)]

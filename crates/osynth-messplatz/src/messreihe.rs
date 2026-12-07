@@ -114,7 +114,7 @@ fn block_vorgabe() -> usize {
     512
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone, Debug)]
 pub struct KandidatAngabe {
     pub spec: String,
     /// Datei mit gespeichertem Zustand, wird vor den Parametern gesetzt
@@ -230,6 +230,14 @@ pub enum QuellAngabe {
         #[serde(default = "eins")]
         saat: u64,
     },
+    /// deterministisches Rosa Rauschen (−3 dB/Oktave, RMS-kalibriert)
+    Rosa {
+        dauer_s: f64,
+        #[serde(default = "minus_zwanzig")]
+        pegel_dbfs: f64,
+        #[serde(default = "eins")]
+        saat: u64,
+    },
     /// WAV-Datei (Mono oder Stereo) mit der Abtastrate der Messung
     Datei { pfad: PathBuf },
 }
@@ -239,6 +247,9 @@ fn tausend() -> f64 {
 }
 fn eins() -> u64 {
     1
+}
+fn minus_zwanzig() -> f64 {
+    -20.0
 }
 
 /// Frequenz als Bruch der Abtastrate: fs · zaehler / nenner, auf Millihertz genau; ergibt das
@@ -275,6 +286,7 @@ impl QuellAngabe {
             }
             QuellAngabe::Wechsel { halb, pegel_dbfs } => (Quelle::Wechsel { vorlauf: fs as usize / 10, halb: halb.unwrap_or(8).max(1), amplitude: 10f64.powf(pegel_dbfs / 20.0), nachlauf: fs as usize / 10 }, None),
             QuellAngabe::Programm { dauer_s, pegel_db, saat } => (Quelle::Programm { laenge: sek(*dauer_s), pegel_db: *pegel_db, saat: *saat }, None),
+            QuellAngabe::Rosa { dauer_s, pegel_dbfs, saat } => (Quelle::RosaRauschen { laenge: sek(*dauer_s), pegel_dbfs: *pegel_dbfs, saat: *saat }, None),
             QuellAngabe::Datei { pfad } => {
                 let (signal, rate, sha256) = crate::signal::wav_lesen(pfad)?;
                 if rate != fs {
@@ -387,6 +399,13 @@ pub enum MessAngabe {
         #[serde(default)]
         fenster: Option<usize>,
     },
+    /// Energy Decay Curve & Nachhallzeit RT60 (ISO 3382); `laenge_s` Vorgabe 4
+    Edc {
+        #[serde(default)]
+        laenge_s: Option<f64>,
+        #[serde(default)]
+        hoehe: Option<f64>,
+    },
 }
 
 impl MessAngabe {
@@ -447,6 +466,7 @@ impl MessAngabe {
             MessAngabe::Zweiton { f_a_hz, f_b_hz, pegel_dbfs, pegel_b_dbfs, fenster } => {
                 (faelle::plan_zweiton(fs, fenster.unwrap_or(faelle::TON_FENSTER), *f_a_hz, *f_b_hz, 10f64.powf(pegel_dbfs / 20.0), 10f64.powf(pegel_b_dbfs.unwrap_or(*pegel_dbfs) / 20.0)), None)
             }
+            MessAngabe::Edc { laenge_s, hoehe } => (Plan::Edc { vorlauf: fs as usize / 10, hoehe: hoehe.unwrap_or(0.5), laenge: (laenge_s.unwrap_or(4.0) * fs as f64).ceil().max(1.0) as usize }, None),
             alt => (alt.plan(fs), None),
         })
     }
@@ -454,7 +474,7 @@ impl MessAngabe {
     /// Plan der Messarten ohne Datei als Quelle. Für alle Arten: [`MessAngabe::vorbereiten`].
     pub fn plan(&self, fs: u32) -> Plan {
         match self {
-            neu @ (MessAngabe::Band { .. } | MessAngabe::Vorecho { .. } | MessAngabe::Spitzen { .. } | MessAngabe::Lautheit { .. } | MessAngabe::Aliasprofil { .. } | MessAngabe::Zweiton { .. }) => {
+            neu @ (MessAngabe::Band { .. } | MessAngabe::Vorecho { .. } | MessAngabe::Spitzen { .. } | MessAngabe::Lautheit { .. } | MessAngabe::Aliasprofil { .. } | MessAngabe::Zweiton { .. } | MessAngabe::Edc { .. }) => {
                 neu.vorbereiten(fs).map(|(p, _)| p).unwrap_or_else(|e| panic!("Plan der Messung: {e}"))
             }
             MessAngabe::Frequenzgang { laenge_s, hoehe } => {

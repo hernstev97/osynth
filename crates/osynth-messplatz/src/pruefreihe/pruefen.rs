@@ -594,6 +594,7 @@ fn art_pruefen(l: &mut Liste, fall: &Pruefall, aufnahme: &Aufnahme, ergebnis: &E
         Ergebnis::Lautheit(x) => lautheit(l, fall, x),
         Ergebnis::Aliasprofil(a) => aliasprofil(l, fall, a),
         Ergebnis::Zweiton(z) => zweiton(l, fall, z),
+        Ergebnis::Edc(_) => {}
     }
 }
 

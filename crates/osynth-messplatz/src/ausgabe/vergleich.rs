@@ -5,7 +5,7 @@
 //! selbst ergibt überall exakt 0.
 use super::zahl::{db, dez, hz, hz_kurz};
 use crate::aufnahme::SCHEMA;
-use crate::ergebnis::{Ergebnis, Frequenzgang, Harmonische, Kennlinie, Kennzahl, Kurve, Ton, Vergleich, Zeitverhalten};
+use crate::ergebnis::{Ergebnis, Frequenzgang, Harmonische, HarmonischeVergleich, HarmonischeZeile, Kennlinie, Kennzahl, Kurve, Ton, Vergleich, Zeitverhalten};
 use crate::wickeln;
 
 /// Hörbereich, in dem die Abweichungen des Frequenzgangs zählen.
@@ -19,6 +19,7 @@ struct Sammler {
     kennzahlen: Vec<Kennzahl>,
     kurven: Vec<Kurve>,
     hinweise: Vec<String>,
+    harmonische_tabelle: Vec<HarmonischeVergleich>,
 }
 
 impl Sammler {
@@ -59,7 +60,7 @@ pub(crate) fn sprung_name(nr: usize, von_dbfs: f64, nach_dbfs: f64) -> String {
 /// Zwei Ergebnisse vergleichen. Liefert den Vergleich und Hinweise in Sätzen (z. B. dass nur ein
 /// Teil der Punkte verglichen werden konnte).
 pub(crate) fn ergebnisse(name_a: &str, a: &Ergebnis, name_b: &str, b: &Ergebnis) -> Result<(Vergleich, Vec<String>), String> {
-    let mut s = Sammler { kennzahlen: Vec::new(), kurven: Vec::new(), hinweise: Vec::new() };
+    let mut s = Sammler { kennzahlen: Vec::new(), kurven: Vec::new(), hinweise: Vec::new(), harmonische_tabelle: Vec::new() };
     match (a, b) {
         (Ergebnis::Frequenzgang(a), Ergebnis::Frequenzgang(b)) => frequenzgang(&mut s, a, b)?,
         (Ergebnis::Harmonische(a), Ergebnis::Harmonische(b)) => harmonische(&mut s, a, b)?,
@@ -73,7 +74,16 @@ pub(crate) fn ergebnisse(name_a: &str, a: &Ergebnis, name_b: &str, b: &Ergebnis)
             return Err(format!("Vergleich nicht möglich: „{name_a}“ ist ein Ergebnis der Art {}, „{name_b}“ der Art {}", a.art(), b.art()));
         }
     }
-    let v = Vergleich { schema: SCHEMA, art: a.art().into(), name_a: name_a.into(), name_b: name_b.into(), kennzahlen: s.kennzahlen, kurven: s.kurven };
+    let v = Vergleich {
+        schema: SCHEMA,
+        art: a.art().into(),
+        name_a: name_a.into(),
+        name_b: name_b.into(),
+        kennzahlen: s.kennzahlen,
+        kurven: s.kurven,
+        harmonische_tabelle: s.harmonische_tabelle,
+        mr_stft: None,
+    };
     Ok((v, s.hinweise))
 }
 
@@ -177,6 +187,38 @@ fn harmonische(s: &mut Sammler, a: &Harmonische, b: &Harmonische) -> Result<(), 
         }
         s.zahl(format!("{name}: größter Unterschied eines Obertons"), groesster, "dB", ort);
         s.kurve(format!("{name}: Obertöne B − A"), "Ordnung", "dB", x, y);
+
+        // Kompakte H2..H5-Harmonischen-Verhältnis-Tabelle (dBc + H2/H3-Verhältnis)
+        let norm_null = |v: f64| if v == 0.0 { 0.0 } else { v };
+        let mut zeilen = Vec::new();
+        for ord in 2u32..=5 {
+            let (Some(oa), Some(ob)) = (ta.harmonische.iter().find(|o| o.ordnung == ord), tb.harmonische.iter().find(|o| o.ordnung == ord)) else {
+                continue;
+            };
+            let diff = norm_null(boden(ob.pegel_dbc) - boden(oa.pegel_dbc));
+            zeilen.push(HarmonischeZeile { ordnung: ord, frequenz_hz: oa.frequenz_hz, a_dbc: oa.pegel_dbc, b_dbc: ob.pegel_dbc, abweichung_db: diff });
+        }
+        if !zeilen.is_empty() {
+            let h2 = zeilen.iter().find(|z| z.ordnung == 2);
+            let h3 = zeilen.iter().find(|z| z.ordnung == 3);
+            let (h2_h3_a_db, h2_h3_b_db, h2_h3_abweichung_db) = match (h2, h3) {
+                (Some(z2), Some(z3)) => {
+                    let ra = norm_null(boden(z2.a_dbc) - boden(z3.a_dbc));
+                    let rb = norm_null(boden(z2.b_dbc) - boden(z3.b_dbc));
+                    (Some(ra), Some(rb), Some(norm_null(rb - ra)))
+                }
+                _ => (None, None, None),
+            };
+            s.harmonische_tabelle.push(HarmonischeVergleich {
+                ton: name,
+                frequenz_hz: ta.frequenz_hz,
+                pegel_ein_dbfs: ta.pegel_ein_dbfs,
+                zeilen,
+                h2_h3_a_db,
+                h2_h3_b_db,
+                h2_h3_abweichung_db,
+            });
+        }
     }
     Ok(())
 }

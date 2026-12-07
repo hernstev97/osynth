@@ -299,7 +299,7 @@ fn soll_gegen_python(l: &mut Liste, fall: &Pruefall, rust: &Ergebnis, soll: &ser
             }
             l.grenze(6, n, "Soll der Alias-Summe: Formel (Rust) gegen numerische Fourier-Reihe (Python)", d, 1e-7, "dB");
         }
-        Ergebnis::Lautheit(_) => {}
+        Ergebnis::Lautheit(_) | Ergebnis::Edc(_) => {}
     }
 }
 

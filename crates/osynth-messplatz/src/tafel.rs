@@ -3,7 +3,7 @@
 //! die Art zu kennen. Zwei Tafeln derselben Art lassen sich Kennzahl für Kennzahl (gleicher
 //! Name) und Kurve für Kurve (gleiches Bild, gleicher Name) vergleichen.
 use crate::DB_BODEN;
-use crate::ergebnis::{Aliasprofil, Kennzahl, Kurve, Lautheit, Spitzen, Tafel, TafelBild, Vorecho, Zweiton};
+use crate::ergebnis::{Aliasprofil, Edc, Kennzahl, Kurve, Lautheit, Spitzen, Tafel, TafelBild, Vorecho, Zweiton};
 
 fn zahl(name: impl Into<String>, wert: f64, einheit: &str, bei: impl Into<String>) -> Kennzahl {
     Kennzahl { name: name.into(), wert, einheit: einheit.into(), bei: bei.into() }
@@ -247,5 +247,43 @@ pub fn zweiton(z: &Zweiton) -> Tafel {
         stiele: true,
         kurven: vec![kurve("Töne", "Hz", "dBFS", vec![z.frequenz_a_hz, z.frequenz_b_hz], vec![z.ton_a_dbfs, z.ton_b_dbfs]), reihe(false, "Produkte unter fs/2"), reihe(true, "Faltprodukte")],
     });
+    t
+}
+
+pub fn edc(e: &Edc) -> Tafel {
+    let mut t = Tafel::default();
+    if let Some(v) = e.breit.t20_s {
+        t.kennzahlen.push(zahl("Breitband: T20 (RT60)", v, "s", e.breit.t20_r2.map(|r| format!("R² {}", komma(r, 4))).unwrap_or_default()));
+    }
+    if let Some(v) = e.breit.t30_s {
+        t.kennzahlen.push(zahl("Breitband: T30 (RT60)", v, "s", e.breit.t30_r2.map(|r| format!("R² {}", komma(r, 4))).unwrap_or_default()));
+    }
+    if let Some(v) = e.breit.edt_s {
+        t.kennzahlen.push(zahl("Breitband: EDT", v, "s", ""));
+    }
+    t.kennzahlen.push(zahl("Breitband: Endpegel der EDC", e.breit.end_pegel_db, "dB", ""));
+    for b in &e.baender {
+        let name = format!("Oktavband {}", hz(b.mitte_hz));
+        if let Some(v) = b.schaetzung.t20_s {
+            t.kennzahlen.push(zahl(format!("{name}: T20 (RT60)"), v, "s", b.schaetzung.t20_r2.map(|r| format!("R² {}", komma(r, 4))).unwrap_or_default()));
+        }
+        if let Some(v) = b.schaetzung.t30_s {
+            t.kennzahlen.push(zahl(format!("{name}: T30 (RT60)"), v, "s", b.schaetzung.t30_r2.map(|r| format!("R² {}", komma(r, 4))).unwrap_or_default()));
+        }
+    }
+    t.kennzahlen.push(zahl("Unterschied links/rechts", e.rechts_abweichung_dbfs, "dBFS", ""));
+    let summary = match (e.breit.t20_s, e.breit.t30_s) {
+        (Some(t20), Some(t30)) => format!("Breitbandige Nachhallzeit nach ISO 3382: **T20 = {} s, T30 = {} s**.", komma(t20, 3), komma(t30, 3)),
+        (Some(t20), None) => format!("Breitbandige Nachhallzeit nach ISO 3382: **T20 = {} s** (T30 nicht vollständig abgeklungen).", komma(t20, 3)),
+        _ => "Kein messbarer Nachhall (Impulsantwort fällt sofort unter −25 dB oder klingt nicht ausreichend ab).".to_string(),
+    };
+    t.saetze.push(summary);
+    let mut kurven = vec![kurve("Breitband", "s", "dB", e.kurve.zeit_s.clone(), e.kurve.pegel_db.clone())];
+    for b in &e.baender {
+        if [125.0, 500.0, 1000.0, 4000.0, 8000.0].iter().any(|&f| (b.mitte_hz - f).abs() < 1.0) {
+            kurven.push(kurve(hz(b.mitte_hz), "s", "dB", b.kurve.zeit_s.clone(), b.kurve.pegel_db.clone()));
+        }
+    }
+    t.bilder.push(TafelBild { datei: "edc".into(), titel: "Energy Decay Curve (ISO 3382)".into(), x_log: false, stiele: false, kurven });
     t
 }

@@ -35,7 +35,8 @@ use std::path::Path;
 
 mod bericht;
 mod bilder;
-mod json;
+pub(crate) mod json;
+pub mod png;
 mod svg;
 mod uebersicht;
 mod vergleich;
@@ -79,6 +80,7 @@ fn passt(plan: &Plan, ergebnis: &Ergebnis) -> bool {
             | (Plan::Lautheit { .. }, Ergebnis::Lautheit(_))
             | (Plan::Aliasprofil { .. }, Ergebnis::Aliasprofil(_))
             | (Plan::Zweiton { .. }, Ergebnis::Zweiton(_))
+            | (Plan::Edc { .. }, Ergebnis::Edc(_))
     )
 }
 
@@ -128,6 +130,25 @@ pub fn fall_schreiben_mit_bezug(ordner: &Path, aufnahme: &Aufnahme, ergebnis: &E
     for bild in &bilder {
         schreiben(&ordner.join(&bild.name), &bild.svg)?;
     }
+    if let Ergebnis::Edc(edc) = ergebnis {
+        let edc_bytes = png::edc_png(edc, &format!("{} · Energy Decay Curve (ISO 3382)", fall.kandidat.name))?;
+        std::fs::write(ordner.join("edc.png"), edc_bytes).map_err(|e| format!("edc.png: {e}"))?;
+        let latenz = fall.latenz_gemeldet as usize;
+        let vorlauf = match fall.plan {
+            Plan::Edc { vorlauf, .. } => vorlauf,
+            _ => 0,
+        };
+        let start = (vorlauf + latenz).min(aufnahme.antwort.l.len());
+        let opt = crate::analyse::spektrogramm::SpektrogrammOptionen::logarithmisch();
+        let spek = crate::analyse::spektrogramm::berechnen(&aufnahme.antwort.l[start..], fall.abtastrate, &opt);
+        let spek_bytes = png::spektrogramm_png(
+            &spek,
+            &format!("{} · Impulsantwort-Spektrogramm", fall.kandidat.name),
+            &format!("fs={} Hz | FFT={} | Log 20 Hz–Nyquist", fall.abtastrate, opt.fft_groesse),
+            &opt,
+        )?;
+        std::fs::write(ordner.join("spektrogramm.png"), spek_bytes).map_err(|e| format!("spektrogramm.png: {e}"))?;
+    }
     schreiben(&ordner.join("bericht.md"), &bericht)
 }
 
@@ -161,6 +182,10 @@ pub fn zweiten_ausgang_schreiben(ordner: &Path, fall: &Fall, name: &str, ergebni
     schreiben(&ordner.join("daten.json"), &daten_text)?;
     for bild in &bilder {
         schreiben(&ordner.join(&bild.name), &bild.svg)?;
+    }
+    if let Ergebnis::Edc(edc) = ergebnis {
+        let edc_bytes = png::edc_png(edc, &format!("{} ({name}) · Energy Decay Curve (ISO 3382)", fall.kandidat.name))?;
+        std::fs::write(ordner.join("edc.png"), edc_bytes).map_err(|e| format!("edc.png: {e}"))?;
     }
     schreiben(&ordner.join("bericht.md"), &bericht)?;
     Ok(messdatei)
@@ -238,7 +263,14 @@ pub fn vergleichen(a: &Messdatei, b: &Messdatei) -> Result<Vergleich, String> {
 /// Vergleich in `ordner` schreiben: `vergleich.json`, `vergleich.md` und Bilder mit beiden
 /// Kurven übereinander und der Differenz.
 pub fn vergleich_schreiben(ordner: &Path, a: &Messdatei, b: &Messdatei) -> Result<Vergleich, String> {
-    let (v, hinweise) = vergleichen_mit_hinweisen(a, b)?;
+    vergleich_schreiben_mit_mrstft(ordner, a, b, None)
+}
+
+/// Wie [`vergleich_schreiben`], optional mit zusätzlichem Multi-Resolution STFT Loss aus den
+/// Roh-Antworten zweier Messordner.
+pub fn vergleich_schreiben_mit_mrstft(ordner: &Path, a: &Messdatei, b: &Messdatei, mr_stft: Option<crate::ergebnis::MrStftErgebnis>) -> Result<Vergleich, String> {
+    let (mut v, hinweise) = vergleichen_mit_hinweisen(a, b)?;
+    v.mr_stft = mr_stft;
     let text = json_text(&v, "vergleich.json")?;
     let bilder = bilder::vergleich(&a.ergebnis, &b.ergebnis, &v);
     let bericht = bericht::vergleich(a, b, &v, &hinweise, &bilder);
@@ -249,4 +281,85 @@ pub fn vergleich_schreiben(ordner: &Path, a: &Messdatei, b: &Messdatei) -> Resul
     }
     schreiben(&ordner.join("vergleich.md"), &bericht)?;
     Ok(v)
+}
+
+/// Vergleich zweier Fall-Ordner: liest `daten.json` und, falls in beiden Ordnern `antwort.wav`
+/// vorhanden ist, berechnet zusätzlich den sample-genau latenzausgerichteten MR-STFT-Loss.
+pub fn vergleich_ordner_schreiben(ordner_a: &Path, ordner_b: &Path, aus: &Path) -> Result<Vergleich, String> {
+    let da = messdatei_lesen(ordner_a)?;
+    let db = messdatei_lesen(ordner_b)?;
+    let mr = if ordner_a.join("antwort.wav").is_file() && ordner_b.join("antwort.wav").is_file() && da.fall.abtastrate == db.fall.abtastrate {
+        let sa = wav::lesen(&ordner_a.join("antwort.wav"), da.fall.abtastrate)?;
+        let sb = wav::lesen(&ordner_b.join("antwort.wav"), db.fall.abtastrate)?;
+        let versatz_latenz = db.fall.latenz_gemeldet as i64 - da.fall.latenz_gemeldet as i64;
+        Some(crate::analyse::mrstft::berechnen_mit_versatz(&sa.l, &sb.l, versatz_latenz))
+    } else {
+        None
+    };
+    vergleich_schreiben_mit_mrstft(aus, &da, &db, mr)
+}
+
+/// Direkter Referenz-Vergleich zweier WAV-Dateien (z. B. eigenes Gerät vs. Referenz-Plugin-Render):
+/// richtet beide sample-genau per Kreuzkorrelation aus, berechnet MR-STFT (64..2048) und schreibt
+/// `mrstft.json`, `vergleich.md` sowie `referenz_spektrogramm.png` und `kandidat_spektrogramm.png`.
+pub fn vergleich_wav_schreiben(wav_ref: &Path, wav_test: &Path, aus: &Path, explizit_versatz: Option<i64>, max_versatz: usize) -> Result<crate::ergebnis::MrStftErgebnis, String> {
+    let (sa, fs_a, _) = crate::signal::wav_lesen(wav_ref)?;
+    let (sb, fs_b, _) = crate::signal::wav_lesen(wav_test)?;
+    if fs_a != fs_b {
+        return Err(format!("WAV-Vergleich: verschiedene Abtastraten ({fs_a} Hz und {fs_b} Hz)"));
+    }
+    let mr = match explizit_versatz {
+        Some(v) => crate::analyse::mrstft::berechnen_mit_versatz(&sa.l, &sb.l, v),
+        None => crate::analyse::mrstft::berechnen_ausgerichtet(&sa.l, &sb.l, max_versatz),
+    };
+    let text = json_text(&mr, "mrstft.json")?;
+    std::fs::create_dir_all(aus).map_err(|e| format!("{}: {e}", aus.display()))?;
+    schreiben(&aus.join("mrstft.json"), &text)?;
+
+    let (al, bl) = crate::analyse::mrstft::ausrichten(&sa.l, &sb.l, mr.versatz_samples);
+    let opt = crate::analyse::spektrogramm::SpektrogrammOptionen::logarithmisch();
+    let spek_a = crate::analyse::spektrogramm::berechnen(al, fs_a, &opt);
+    let spek_b = crate::analyse::spektrogramm::berechnen(bl, fs_a, &opt);
+    let name_a = wav_ref.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Referenz".into());
+    let name_b = wav_test.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Kandidat".into());
+    let png_a = png::spektrogramm_png(&spek_a, &format!("Referenz: {name_a}"), &format!("fs={fs_a} Hz | ausgerichtet"), &opt)?;
+    let png_b = png::spektrogramm_png(
+        &spek_b,
+        &format!("Kandidat: {name_b}"),
+        &format!("fs={fs_a} Hz | MR-STFT={:.4} (SC={:.4}, L1={:.4})", mr.verlust_gesamt, mr.sc_mittel, mr.mag_l1_mittel),
+        &opt,
+    )?;
+    std::fs::write(aus.join("referenz_spektrogramm.png"), png_a).map_err(|e| format!("referenz_spektrogramm.png: {e}"))?;
+    std::fs::write(aus.join("kandidat_spektrogramm.png"), png_b).map_err(|e| format!("kandidat_spektrogramm.png: {e}"))?;
+
+    let mut md = String::new();
+    use std::fmt::Write as _;
+    let _ = writeln!(md, "# WAV-Vergleich (MR-STFT): {name_a} gegen {name_b}\n");
+    let _ = writeln!(md, "- Abtastrate: **{fs_a} Hz**");
+    let _ = writeln!(md, "- Latenz-Ausrichtung: **{} Samples** (`test[n + versatz] ≈ ref[n]`)", mr.versatz_samples);
+    let _ = writeln!(md, "- Gemeinsam ausgewertet: **{} Samples**\n", mr.verglichene_samples);
+    let _ = writeln!(md, "## Multi-Resolution STFT Loss\n");
+    let _ = writeln!(
+        md,
+        "**Gesamtverlust: {}** (Spectral Convergence: {}, Log-Magnitude-L1: {})\n",
+        zahl::fein(mr.verlust_gesamt),
+        zahl::fein(mr.sc_mittel),
+        zahl::fein(mr.mag_l1_mittel)
+    );
+    md.push_str("| FFT-Fenster | Sprung | Rahmen | Spectral Convergence | Log-Magnitude-L1 | Gesamt |\n|---:|---:|---:|---:|---:|---:|\n");
+    for a in &mr.aufloesungen {
+        let _ = writeln!(
+            md,
+            "| {} | {} | {} | {} | {} | {} |",
+            a.fft_groesse,
+            a.sprung,
+            a.rahmen,
+            zahl::fein(a.spectral_convergence),
+            zahl::fein(a.log_mag_l1),
+            zahl::fein(a.gesamt)
+        );
+    }
+    md.push_str("\n## Spektrogramme\n\n![Referenz](referenz_spektrogramm.png)\n\n![Kandidat](kandidat_spektrogramm.png)\n");
+    schreiben(&aus.join("vergleich.md"), &md)?;
+    Ok(mr)
 }

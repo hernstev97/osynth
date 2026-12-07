@@ -1,7 +1,7 @@
 //! `osynth-messplatz`: Kommandozeile des Messplatzes (OSY-63).
 use osynth_messplatz::kandidat::oeffnen;
 use osynth_messplatz::messreihe::{self, KandidatAngabe, MessAngabe, Messreihe, QuellAngabe, Schritt};
-use osynth_messplatz::{ausgabe, messung, pruefreihe};
+use osynth_messplatz::{abnahme, ausgabe, messung, pruefreihe};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -13,7 +13,7 @@ Aufruf:
 
   osynth-messplatz messen <art> --kandidat <kandidat> --aus <ordner> [Optionen]
       Eine Messung. <art>: frequenzgang | sweep | harmonische | kennlinie | sprung |
-                           band | vorecho | spitzen | lautheit | aliasprofil | zweiton
+                           band | vorecho | spitzen | lautheit | aliasprofil | zweiton | edc
       --rate 48000  --block 512  --name <name>  --rohdaten (WAV behalten)  --leistung (CPU dazu)
       --kanaele links|rechts|mitte|seite   Testsignal nur auf einen Kanal, gleich oder gegenphasig;
                                    beide Ausgänge werden einzeln ausgewertet (zweiter im Unterordner)
@@ -33,10 +33,28 @@ Aufruf:
       lautheit:     <quelle> [--ziel -14 [--toleranz 1] [--deckel -1]]
         <quelle>:   --quelle sinus --frequenz 12000 [--phase 45] --pegel -6 --dauer 1
                     --quelle programm --dauer 30 [--pegel 0] [--saat 1]
+                    --quelle rosa --dauer 10 [--pegel -20] [--saat 1]
                     --quelle wechsel --pegel -12
                     --stimulus <datei.wav>      (Mono oder Stereo, Abtastrate wie --rate)
       aliasprofil:  --pegel -12,0 [--frequenzen 1000,5000,…] [--fenster 16384]
       zweiton:      --f-a 18000 --f-b 19000 --pegel -6 [--fenster 65536]
+      edc:          --laenge 4 (Sekunden; ISO-3382 T20/T30 + edc.png + spektrogramm.png)
+
+  osynth-messplatz edc <kandidat> --aus <ordner> [--rate 48000] [--block 512] [--laenge 4]
+      Kurzform für `messen edc` (Schroeder-EDC, T20/T30 breitbandig + Oktavbänder, PNGs).
+
+  osynth-messplatz abnahme <kandidat> [--aus <ordner>] [--raten 44100,48000,96000] [--bloecke 64,256,512]
+      Zentrales Sammel-Gate: prüft Stabilität (NaN/Inf/Denormals, Stille), DC-Offset (< −80 dBFS),
+      HF-Aliasing/THD+N (5–15 kHz) + Sweep-Spektrogramm, Zipper-Noise + Spektrogramm sowie
+      Latenz-/Phasen-Konsistenz. Exit-Code 0 bei bestandenem Gate, 1 bei Verstößen.
+      Optionen: --dc-grenze -80  --alias-grenze -40  [--thdn-grenze dB]  --zipper-grenze -60
+                --latenz-toleranz 4  --sweep-param <id|name>  --edc-laenge 2.5
+
+  osynth-messplatz spektrogramm <datei.wav> --aus <bild.png> [--skala log|linear] [--fft 2048] [--sprung 512]
+      2D-Spektrogramm-PNG (Magma-Farbskala, dBFS-Farbbalken) aus einer WAV-Datei.
+
+  osynth-messplatz vergleichen-wav <ref.wav> <kandidat.wav> --aus <ordner> [--versatz N] [--max-versatz 4096]
+      Sample-genaue Latenz-Ausrichtung + Multi-Resolution STFT Loss (64..2048) + Spektrogramme.
 
   osynth-messplatz summe <ordner Teil 1> <ordner Teil 2> … --aus <ordner> [--ganz <ordner>]
       Antworten mehrerer Frequenzgang-Messungen addieren (jede mit --rohdaten gemessen) und als
@@ -60,7 +78,8 @@ Aufruf:
 Kandidaten:
   clap:<pfad>[#<plugin-id>]    vst3:<pfad>[#<klassen-id>]    echo[:<µs>]
   eigen:kanal-eq    eigen:kompressor    eigen:limiter    eigen:werkzeug    eigen:multiband
-  eigen:sampler     eigen:clipper       eigen:transient  eigen:auf-ab
+  eigen:sampler     eigen:clipper       eigen:transient  eigen:auf-ab      eigen:raumhall
+  eigen:echo        eigen:chorus        eigen:flanger    eigen:phaser      eigen:l-faux
   referenz:<json>
 ";
 
@@ -137,9 +156,10 @@ fn quell_angabe(a: &Args) -> Result<QuellAngabe, String> {
     Ok(match a.wert("--quelle") {
         Some("sinus") => QuellAngabe::Sinus { frequenz_hz: a.zahl("--frequenz", 1000.0)?, phase_grad: a.zahl("--phase", 0.0)?, pegel_dbfs: a.zahl("--pegel", -6.0)?, dauer_s: a.zahl("--dauer", 1.0)? },
         Some("programm") => QuellAngabe::Programm { dauer_s: a.zahl("--dauer", 30.0)?, pegel_db: a.zahl("--pegel", 0.0)?, saat: a.zahl("--saat", 1u64)? },
+        Some("rosa") => QuellAngabe::Rosa { dauer_s: a.zahl("--dauer", 10.0)?, pegel_dbfs: a.zahl("--pegel", -20.0)?, saat: a.zahl("--saat", 1u64)? },
         Some("wechsel") => QuellAngabe::Wechsel { halb: None, pegel_dbfs: a.zahl("--pegel", -12.0)? },
-        Some(andere) => return Err(format!("--quelle „{andere}“: erlaubt sind sinus, programm, wechsel (oder --stimulus <datei.wav>)")),
-        None => return Err("Testsignal fehlt: --quelle sinus|programm|wechsel oder --stimulus <datei.wav>".into()),
+        Some(andere) => return Err(format!("--quelle „{andere}“: erlaubt sind sinus, programm, rosa, wechsel (oder --stimulus <datei.wav>)")),
+        None => return Err("Testsignal fehlt: --quelle sinus|programm|rosa|wechsel oder --stimulus <datei.wav>".into()),
     })
 }
 
@@ -192,7 +212,8 @@ fn mess_angabe(art: &str, a: &Args) -> Result<MessAngabe, String> {
         "lautheit" => MessAngabe::Lautheit { quelle: quell_angabe(a)?, ziel_lufs: wahl("--ziel")?, toleranz_lu: wahl("--toleranz")?, deckel_dbtp: wahl("--deckel")? },
         "aliasprofil" => MessAngabe::Aliasprofil { frequenzen_hz: if a.wert("--frequenzen").is_some() { Some(a.liste("--frequenzen")?) } else { None }, pegel_dbfs: a.liste("--pegel")?, fenster },
         "zweiton" => MessAngabe::Zweiton { f_a_hz: a.zahl("--f-a", 18_000.0)?, f_b_hz: a.zahl("--f-b", 19_000.0)?, pegel_dbfs: a.zahl("--pegel", -6.0)?, pegel_b_dbfs: wahl("--pegel-b")?, fenster },
-        andere => return Err(format!("unbekannte Art „{andere}“ (frequenzgang, sweep, harmonische, kennlinie, sprung, band, vorecho, spitzen, lautheit, aliasprofil, zweiton)")),
+        "edc" => MessAngabe::Edc { laenge_s: Some(a.zahl("--laenge", 4.0)?), hoehe: None },
+        andere => return Err(format!("unbekannte Art „{andere}“ (frequenzgang, sweep, harmonische, kennlinie, sprung, band, vorecho, spitzen, lautheit, aliasprofil, zweiton, edc)")),
     })
 }
 
@@ -281,15 +302,134 @@ fn cmd_leistung(a: &Args) -> Result<(), String> {
 
 fn cmd_vergleichen(a: &Args) -> Result<(), String> {
     let (Some(x), Some(y)) = (a.frei.get(1), a.frei.get(2)) else { return Err("zwei Ordner erwartet".into()) };
-    let (da, db) = (ausgabe::messdatei_lesen(Path::new(x))?, ausgabe::messdatei_lesen(Path::new(y))?);
     let aus = PathBuf::from(a.pflicht("--aus")?);
-    let v = ausgabe::vergleich_schreiben(&aus, &da, &db)?;
+    let v = ausgabe::vergleich_ordner_schreiben(Path::new(x), Path::new(y), &aus)?;
     println!("{} gegen {} ({}):", v.name_b, v.name_a, v.art);
     for k in &v.kennzahlen {
         println!("  {:<50} {:>12.6} {} {}", k.name, k.wert, k.einheit, if k.bei.is_empty() { String::new() } else { format!("bei {}", k.bei) });
     }
+    if let Some(mr) = &v.mr_stft {
+        println!("  {:<50} {:>12.6} (SC {:.6}, L1 {:.6}, Versatz {} Samples)", "MR-STFT Loss gesamt", mr.verlust_gesamt, mr.sc_mittel, mr.mag_l1_mittel, mr.versatz_samples);
+    }
     println!("Bericht: {}", aus.join("vergleich.md").display());
     Ok(())
+}
+
+fn cmd_vergleichen_wav(a: &Args) -> Result<(), String> {
+    let (Some(x), Some(y)) = (a.frei.get(1), a.frei.get(2)) else { return Err("zwei WAV-Dateien erwartet".into()) };
+    let aus = PathBuf::from(a.pflicht("--aus")?);
+    let versatz = match a.wert("--versatz") {
+        Some(w) => Some(w.parse::<i64>().map_err(|_| format!("--versatz: „{w}“ ist keine ganze Zahl"))?),
+        None => None,
+    };
+    let max_versatz = a.zahl("--max-versatz", 4096usize)?;
+    let mr = ausgabe::vergleich_wav_schreiben(Path::new(x), Path::new(y), &aus, versatz, max_versatz)?;
+    println!(
+        "MR-STFT: gesamt {:.6} (SC {:.6}, Log-Mag-L1 {:.6}), Versatz {} Samples, {} Samples verglichen. Bericht: {}",
+        mr.verlust_gesamt,
+        mr.sc_mittel,
+        mr.mag_l1_mittel,
+        mr.versatz_samples,
+        mr.verglichene_samples,
+        aus.join("vergleich.md").display()
+    );
+    Ok(())
+}
+
+fn cmd_spektrogramm(a: &Args) -> Result<(), String> {
+    let quelle = a.frei.get(1).ok_or("WAV-Datei fehlt")?;
+    let aus = PathBuf::from(a.pflicht("--aus")?);
+    let (stereo, fs, _) = osynth_messplatz::signal::wav_lesen(Path::new(quelle))?;
+    let mut opt = match a.wert("--skala").unwrap_or("log") {
+        "linear" => osynth_messplatz::analyse::spektrogramm::SpektrogrammOptionen::linear(),
+        "log" => osynth_messplatz::analyse::spektrogramm::SpektrogrammOptionen::logarithmisch(),
+        andere => return Err(format!("--skala „{andere}“: erlaubt sind log und linear")),
+    };
+    opt.fft_groesse = a.zahl("--fft", 2048usize)?;
+    opt.sprung = a.zahl("--sprung", opt.fft_groesse / 4)?;
+    let spek = osynth_messplatz::analyse::spektrogramm::berechnen(&stereo.l, fs, &opt);
+    let titel = a.wert("--titel").map(str::to_string).unwrap_or_else(|| format!("Spektrogramm · {quelle}"));
+    let untertitel = format!("fs={fs} Hz | FFT={} | Sprung={}", opt.fft_groesse, opt.sprung);
+    let bytes = ausgabe::png::spektrogramm_png(&spek, &titel, &untertitel, &opt)?;
+    if let Some(eltern) = aus.parent()
+        && !eltern.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(eltern).map_err(|e| format!("{}: {e}", eltern.display()))?;
+    }
+    std::fs::write(&aus, bytes).map_err(|e| format!("{}: {e}", aus.display()))?;
+    println!("Spektrogramm geschrieben: {}", aus.display());
+    Ok(())
+}
+
+fn cmd_edc(a: &Args) -> Result<(), String> {
+    let spec = match a.wert("--kandidat") {
+        Some(s) => s.to_string(),
+        None => a.frei.get(1).ok_or("Kandidat fehlt")?.to_string(),
+    };
+    let angabe = KandidatAngabe { spec, zustand: a.wert("--zustand").map(PathBuf::from), grundeinstellung: schritte(a)?, halten: false };
+    let aus = PathBuf::from(a.pflicht("--aus")?);
+    let (fs, block) = (a.zahl("--rate", 48_000u32)?, a.zahl("--block", 512usize)?);
+    let (plan, stimulus) = MessAngabe::Edc { laenge_s: Some(a.zahl("--laenge", 4.0)?), hoehe: None }.vorbereiten(fs)?;
+    let zusatz = messung::Zusatz { kanaele: None, stimulus, neutral: false };
+    let name = a.wert("--name").map(str::to_string).unwrap_or_else(|| aus.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "edc".into()));
+    let mut k = messreihe::kandidat_oeffnen(&angabe, fs, block)?;
+    let g = messreihe::messen_voll(k.as_mut(), &angabe, &[], &name, plan, &zusatz, &aus, a.hat("--rohdaten"))?;
+    drop(k);
+    println!("{}: EDC/RT60 gemessen. Bericht: {}, PNG: {}", g.erste.fall.kandidat.name, aus.join("bericht.md").display(), aus.join("edc.png").display());
+    if let Some(t) = g.erste.ergebnis.tafel() {
+        for satz in &t.saetze {
+            println!("{}", satz.replace("**", ""));
+        }
+    }
+    Ok(())
+}
+
+fn cmd_abnahme(a: &Args) -> Result<bool, String> {
+    let spec = match a.wert("--kandidat") {
+        Some(s) => s.to_string(),
+        None => a.frei.get(1).ok_or("Kandidat fehlt (z. B. eigen:clipper)")?.to_string(),
+    };
+    let angabe = KandidatAngabe { spec: spec.clone(), zustand: a.wert("--zustand").map(PathBuf::from), grundeinstellung: schritte(a)?, halten: false };
+    let aus = match a.wert("--aus") {
+        Some(o) => PathBuf::from(o),
+        None => PathBuf::from(format!("target/messplatz/abnahme_{}", abnahme::slug(&spec))),
+    };
+    let mut opt = abnahme::AbnahmeOptionen::standard(angabe, aus.clone());
+    if a.wert("--raten").is_some() {
+        opt.raten = a.liste("--raten")?.into_iter().map(|v| v.round() as u32).collect();
+    }
+    if a.wert("--bloecke").is_some() {
+        opt.bloecke = a.liste("--bloecke")?.into_iter().map(|v| v.round() as usize).collect();
+    }
+    opt.dc_grenze_dbfs = a.zahl("--dc-grenze", opt.dc_grenze_dbfs)?;
+    opt.alias_grenze_db = a.zahl("--alias-grenze", opt.alias_grenze_db)?;
+    if let Some(w) = a.wert("--thdn-grenze") {
+        opt.thdn_grenze_db = Some(w.parse().map_err(|_| format!("--thdn-grenze: „{w}“ ist keine gültige Zahl"))?);
+    }
+    opt.zipper_grenze_dbfs = a.zahl("--zipper-grenze", opt.zipper_grenze_dbfs)?;
+    opt.latenz_toleranz_samples = a.zahl("--latenz-toleranz", opt.latenz_toleranz_samples)?;
+    opt.edc_laenge_s = a.zahl("--edc-laenge", opt.edc_laenge_s)?;
+    for (name, wert) in &a.opt {
+        if name == "--sweep-param"
+            && let Some(w) = wert
+        {
+            opt.sweep_parameter.push(w.clone());
+        }
+    }
+
+    let bericht = abnahme::laufen(&opt)?;
+    let status = if bericht.bestanden { "BESTANDEN" } else { "NICHT BESTANDEN" };
+    println!("Abnahme-Gate {}: {}", bericht.kandidat_name, status);
+    for g in &bericht.gates {
+        println!("  [{}] {:<32} {} (Grenze: {})", if g.bestanden { "PASS" } else { "FAIL" }, g.name, g.messwert, g.grenze);
+    }
+    if !bericht.bestanden {
+        for f in abnahme::fehler_zusammenfassung(&bericht) {
+            eprintln!("{f}");
+        }
+    }
+    println!("Bericht: {} | JSON: {}", aus.join("abnahme.md").display(), aus.join("abnahme.json").display());
+    Ok(bericht.bestanden)
 }
 
 fn cmd_summe(a: &Args) -> Result<(), String> {
@@ -405,6 +545,10 @@ fn main() -> ExitCode {
         "messen" => cmd_messen(&a).map(|_| true),
         "leistung" => cmd_leistung(&a).map(|_| true),
         "vergleichen" => cmd_vergleichen(&a).map(|_| true),
+        "vergleichen-wav" => cmd_vergleichen_wav(&a).map(|_| true),
+        "spektrogramm" => cmd_spektrogramm(&a).map(|_| true),
+        "edc" => cmd_edc(&a).map(|_| true),
+        "abnahme" => cmd_abnahme(&a),
         "summe" => cmd_summe(&a).map(|_| true),
         "reihe" => cmd_reihe(&a),
         "pruefreihe" => cmd_pruefreihe(&a),
