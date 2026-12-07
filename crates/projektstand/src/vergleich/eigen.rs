@@ -72,6 +72,17 @@ pub(super) fn vergleiche(alt: &EigenGeraet, neu: &EigenGeraet) -> Texte {
             t.geaendert.push(format!("Kurve geändert ({} → {} Punkte)", a.punkte.len(), n.punkte.len()));
         }
     }
+    if let (EigenGeraet::Modular(a), EigenGeraet::Modular(n)) = (alt, neu) {
+        if a.module != n.module || a.kabel != n.kabel {
+            t.geaendert.push(format!(
+                "Patch geändert ({} Module / {} Kabel → {} Module / {} Kabel)",
+                a.module.len(),
+                a.kabel.len(),
+                n.module.len(),
+                n.kabel.len()
+            ));
+        }
+    }
     for id in 0..art.param_anzahl() {
         if matches!(neu, EigenGeraet::KanalEq(_)) {
             // beide Parameterblöcke eines Bands (ab ID 16 und ab `EXT_BASIS`)

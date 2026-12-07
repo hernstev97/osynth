@@ -53,6 +53,8 @@ pub mod kompressor;
 pub mod lfo;
 pub mod limiter;
 pub mod messung;
+// OSY-233: OSYNTH Modular (Analoger Eurorack-Synthesizer, Welle 1)
+pub mod modular;
 pub mod multiband;
 // OSY-139: OSYNTH Phaser (2/4/6/8/12 Stufen & Endlos-Barberpole)
 pub mod phaser;
@@ -67,6 +69,7 @@ pub mod zeit_kern;
 
 pub use bausteine::abgriff::Abgriff;
 pub use lfo::{LfoAnzeige, LfoKurveBruecke, LfoKurveDaten};
+pub use modular::{MODULAR_SCOPE_N, ModularAnzeige, ModularBruecke, PatchPlan};
 pub use sampler::{SamplerAnzeige, SamplerAudio, SamplerBruecke, SamplerDaten};
 
 /// f32 als Atomic.
@@ -224,6 +227,8 @@ pub struct Anzeige {
     pub phaser: phaser::PhaserAnzeige,
     /// Analyse: Stereo-Ringpuffer, BS.1770-4-Lautheit, True Peak, Korrelation, Balance & Verlauf (OSY-111)
     pub analyse: analyse::AnalyseAnzeige,
+    /// Modular: Mini-Scope-Ringpuffer, Buchsen-Aktivität, Stimmenzahl & Ausgangs-Spitzen (OSY-233)
+    pub modular: modular::ModularAnzeige,
     abgriffe: [Abgriff; 3],
 }
 
@@ -259,6 +264,7 @@ impl Anzeige {
             flanger: flanger::FlangerAnzeige::neu(),
             phaser: phaser::PhaserAnzeige::neu(),
             analyse: analyse::AnalyseAnzeige::neu(art == EigenArt::Analyse),
+            modular: modular::ModularAnzeige::neu(art == EigenArt::Modular),
             abgriffe: [Abgriff::neu(), Abgriff::neu(), Abgriff::neu()],
         }
     }
@@ -286,6 +292,8 @@ pub struct Geteilt {
     pub sampler_bruecke: Option<Arc<SamplerBruecke>>,
     /// Nur bei L-Faux: lockfreie Übergabe der Kurvenpunkte an den Audio-Thread (OSY-112)
     pub lfo_bruecke: Option<Arc<LfoKurveBruecke>>,
+    /// Nur bei OSYNTH Modular: lockfreie Übergabe von Patch-Plan und Modul-Reglern (OSY-233)
+    pub modular_bruecke: Option<Arc<ModularBruecke>>,
     pub anzeige: Anzeige,
 }
 
@@ -304,6 +312,7 @@ impl Geteilt {
             abhoeren: AtomicU32::new(0),
             sampler_bruecke: (art == EigenArt::Sampler).then(|| Arc::new(SamplerBruecke::neu())),
             lfo_bruecke: (art == EigenArt::LfoTool).then(|| Arc::new(LfoKurveBruecke::neu())),
+            modular_bruecke: (art == EigenArt::Modular).then(|| Arc::new(ModularBruecke::neu())),
             anzeige: Anzeige::neu(art),
         };
         geteilt.abgleichen(g);
@@ -320,6 +329,11 @@ impl Geteilt {
             && let Some(b) = &self.lfo_bruecke
         {
             b.abgleichen(&lfo.punkte);
+        }
+        if let EigenGeraet::Modular(mod_e) = g
+            && let Some(b) = &self.modular_bruecke
+        {
+            b.abgleichen(mod_e);
         }
         let mut geaendert = false;
         for (id, platz) in self.soll.iter().enumerate() {
@@ -408,6 +422,7 @@ pub fn geraet_bauen(art: EigenArt, abtastrate: f64, max_block: usize) -> Box<dyn
         EigenArt::Flanger => Box::new(flanger::Flanger::neu(abtastrate, max_block)),
         EigenArt::Phaser => Box::new(phaser::Phaser::neu(abtastrate, max_block)),
         EigenArt::Analyse => Box::new(analyse::Analyse::neu(abtastrate, max_block)),
+        EigenArt::Modular => Box::new(modular::Modular::neu(abtastrate, None)),
     }
 }
 
@@ -460,6 +475,7 @@ impl Instanz {
         let mut geraet: Box<dyn Geraet> = match geteilt.art {
             EigenArt::Sampler => Box::new(sampler::Sampler::neu(abtastrate, geteilt.sampler_bruecke.clone())),
             EigenArt::LfoTool => Box::new(lfo::LfoTool::neu(abtastrate, geteilt.lfo_bruecke.clone())),
+            EigenArt::Modular => Box::new(modular::Modular::neu(abtastrate, geteilt.modular_bruecke.clone())),
             art => geraet_bauen(art, abtastrate, max_block),
         };
         let gesehen = geteilt.version();

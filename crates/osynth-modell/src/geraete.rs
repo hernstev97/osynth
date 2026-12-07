@@ -78,6 +78,12 @@ pub use crate::analyse::{
     OszilloskopTeilung, SpektrogrammQuelle, SpektrumAbfall, SpektrumFft, SpektrumGlaettung,
     SpektrumKanal, SpektrumNeigung, analyse_param, analyse_werks_preset,
 };
+/// OSYNTH Modular (OSY-233, Welle 1): Analoger Eurorack-Synthesizer mit freien Patchkabeln
+pub use crate::modular::{
+    MODULAR_KENNUNG, MODULAR_NAME, MODULAR_WERKS_GRUPPEN, MODULAR_WERKS_PRESETS, ModulArt,
+    ModulInstanz, ModulKategorie, ModularEinstellung, ModularStimmen, PatchKabel, modular_param,
+    modular_werks_preset,
+};
 /// `Plugin::hersteller` der eigenen Geräte
 pub const EIGEN_HERSTELLER: &str = "OSYNTH";
 
@@ -121,6 +127,8 @@ pub enum EigenGeraet {
     Phaser(Box<PhaserEinstellung>),
     /// OSYNTH Analyse (OSY-111)
     Analyse(Box<AnalyseEinstellung>),
+    /// OSYNTH Modular (OSY-233, Welle 1)
+    Modular(Box<ModularEinstellung>),
     /// Vorwärtskompatibler Bypass-Platzhalter (verlustfrei)
     Unbekannt(Box<UnbekanntesEigenGeraet>),
 }
@@ -148,6 +156,8 @@ enum EigenGeraetBekannt {
     Phaser(Box<PhaserEinstellung>),
     #[serde(alias = "osynth_analyse")]
     Analyse(Box<AnalyseEinstellung>),
+    #[serde(alias = "osynth_modular")]
+    Modular(Box<ModularEinstellung>),
 }
 
 #[derive(Serialize)]
@@ -169,6 +179,7 @@ enum EigenGeraetRef<'a> {
     Flanger(&'a FlangerEinstellung),
     Phaser(&'a PhaserEinstellung),
     Analyse(&'a AnalyseEinstellung),
+    Modular(&'a ModularEinstellung),
 }
 
 impl Serialize for EigenGeraet {
@@ -190,6 +201,7 @@ impl Serialize for EigenGeraet {
             EigenGeraet::Flanger(v) => EigenGeraetRef::Flanger(v).serialize(serializer),
             EigenGeraet::Phaser(v) => EigenGeraetRef::Phaser(v).serialize(serializer),
             EigenGeraet::Analyse(v) => EigenGeraetRef::Analyse(v).serialize(serializer),
+            EigenGeraet::Modular(v) => EigenGeraetRef::Modular(v).serialize(serializer),
             EigenGeraet::Unbekannt(u) => u.roh.serialize(serializer),
         }
     }
@@ -226,6 +238,7 @@ impl<'de> Deserialize<'de> for EigenGeraet {
             Ok(EigenGeraetBekannt::Flanger(v)) => Ok(EigenGeraet::Flanger(v)),
             Ok(EigenGeraetBekannt::Phaser(v)) => Ok(EigenGeraet::Phaser(v)),
             Ok(EigenGeraetBekannt::Analyse(v)) => Ok(EigenGeraet::Analyse(v)),
+            Ok(EigenGeraetBekannt::Modular(v)) => Ok(EigenGeraet::Modular(v)),
             Err(err) => Ok(EigenGeraet::Unbekannt(Box::new(UnbekanntesEigenGeraet {
                 art,
                 roh: val,
@@ -264,10 +277,12 @@ pub enum EigenArt {
     Phaser,
     /// Analyse: Modulares Metering- & Visualisierungs-Plugin (OSY-111)
     Analyse,
+    /// Modular: Analoger Eurorack-Synthesizer mit freien Patchkabeln (OSY-233)
+    Modular,
 }
 
 impl EigenArt {
-    pub const ALLE: [EigenArt; 16] = [
+    pub const ALLE: [EigenArt; 17] = [
         EigenArt::KanalEq,
         EigenArt::Kompressor,
         EigenArt::Werkzeug,
@@ -284,16 +299,17 @@ impl EigenArt {
         EigenArt::Flanger,
         EigenArt::Phaser,
         EigenArt::Analyse,
+        EigenArt::Modular,
     ];
 
     /// Ist dieses eigene Gerät ein Instrument (nimmt MIDI an, sitzt vorn auf einer MIDI-Spur)?
     pub const fn ist_instrument(self) -> bool {
-        matches!(self, EigenArt::Sampler)
+        matches!(self, EigenArt::Sampler | EigenArt::Modular)
     }
 
     /// Bekommt dieses eigene Gerät MIDI-Ereignisse seiner Spur (Instrumente sowie MIDI-retriggerbare Effekte wie L-Faux)?
     pub const fn empfaengt_midi(self) -> bool {
-        matches!(self, EigenArt::Sampler | EigenArt::LfoTool)
+        matches!(self, EigenArt::Sampler | EigenArt::Modular | EigenArt::LfoTool)
     }
 
     pub fn kennung(self) -> &'static str {
@@ -314,6 +330,7 @@ impl EigenArt {
             EigenArt::Flanger => FLANGER_KENNUNG,
             EigenArt::Phaser => PHASER_KENNUNG,
             EigenArt::Analyse => ANALYSE_KENNUNG,
+            EigenArt::Modular => MODULAR_KENNUNG,
         }
     }
 
@@ -343,6 +360,7 @@ impl EigenArt {
             EigenArt::Flanger => FLANGER_NAME,
             EigenArt::Phaser => PHASER_NAME,
             EigenArt::Analyse => ANALYSE_NAME,
+            EigenArt::Modular => MODULAR_NAME,
         }
     }
 
@@ -365,6 +383,7 @@ impl EigenArt {
             EigenArt::Flanger => EigenGeraet::Flanger(Box::new(FlangerEinstellung::default())),
             EigenArt::Phaser => EigenGeraet::Phaser(Box::new(PhaserEinstellung::default())),
             EigenArt::Analyse => EigenGeraet::Analyse(Box::new(AnalyseEinstellung::default())),
+            EigenArt::Modular => EigenGeraet::Modular(Box::new(ModularEinstellung::default())),
         }
     }
 
@@ -387,6 +406,7 @@ impl EigenArt {
             EigenArt::Flanger => flanger_param::ANZAHL,
             EigenArt::Phaser => phaser_param::ANZAHL,
             EigenArt::Analyse => analyse_param::ANZAHL,
+            EigenArt::Modular => modular_param::ANZAHL,
         }
     }
 }
@@ -411,6 +431,7 @@ impl EigenGeraet {
             EigenGeraet::Flanger(_) => Some(EigenArt::Flanger),
             EigenGeraet::Phaser(_) => Some(EigenArt::Phaser),
             EigenGeraet::Analyse(_) => Some(EigenArt::Analyse),
+            EigenGeraet::Modular(_) => Some(EigenArt::Modular),
             EigenGeraet::Unbekannt(_) => None,
         }
     }
@@ -447,6 +468,7 @@ impl EigenGeraet {
             EigenGeraet::Flanger(f) => f.wert(id),
             EigenGeraet::Phaser(p) => p.wert(id),
             EigenGeraet::Analyse(a) => a.wert(id),
+            EigenGeraet::Modular(m) => m.wert(id),
             EigenGeraet::Unbekannt(_) => None,
         }
     }
@@ -475,6 +497,7 @@ impl EigenGeraet {
             EigenGeraet::Flanger(f) => f.setzen(id, w),
             EigenGeraet::Phaser(p) => p.setzen(id, w),
             EigenGeraet::Analyse(a) => a.setzen(id, w),
+            EigenGeraet::Modular(m) => m.setzen(id, w),
             EigenGeraet::Unbekannt(_) => return false,
         }
         true
@@ -523,7 +546,8 @@ impl EigenGeraet {
                 | EigenGeraet::Chorus(_)
                 | EigenGeraet::Flanger(_)
                 | EigenGeraet::Phaser(_)
-                | EigenGeraet::Analyse(_) => true,
+                | EigenGeraet::Analyse(_)
+                | EigenGeraet::Modular(_) => true,
                 EigenGeraet::Unbekannt(_) => false,
             })
             .filter_map(|id| Some(ParamBeschreibung { id, name: param_name(art, id)?, bereich: param_bereich(art, id)? }))
@@ -725,6 +749,7 @@ pub fn param_bereich(art: EigenArt, id: u32) -> Option<ParamBereich> {
         EigenArt::Flanger => flanger_param::bereich(id),
         EigenArt::Phaser => phaser_param::bereich(id),
         EigenArt::Analyse => analyse_param::bereich(id),
+        EigenArt::Modular => modular_param::bereich(id),
     }
 }
 
@@ -763,6 +788,7 @@ pub fn param_name(art: EigenArt, id: u32) -> Option<String> {
         EigenArt::Flanger => flanger_param::name(id).map(str::to_string),
         EigenArt::Phaser => phaser_param::name(id).map(str::to_string),
         EigenArt::Analyse => analyse_param::name(id).map(str::to_string),
+        EigenArt::Modular => modular_param::name(id).map(str::to_string),
     }
 }
 

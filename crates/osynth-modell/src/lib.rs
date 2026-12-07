@@ -846,6 +846,15 @@ pub mod flanger;
 pub mod phaser;
 // OSY-111: OSYNTH Analyse (Modulares Metering- & Visualisierungs-Plugin)
 pub mod analyse;
+// OSY-233: OSYNTH Modular (Analoger Eurorack-Synthesizer, Welle 1)
+pub mod modular;
+pub use modular::{
+    LFO_SYNC_NAMEN, LFO_WELLE_NAMEN, MODULAR_KABEL_FARBEN, MODULAR_KENNUNG, MODULAR_MAX_KABEL,
+    MODULAR_MAX_MODULE, MODULAR_MAX_PARAMS, MODULAR_MAX_PORTS, MODULAR_MAX_STIMMEN, MODULAR_NAME,
+    MODULAR_WERKS_GRUPPEN, MODULAR_WERKS_PRESETS, ModulArt, ModulInstanz, ModulKategorie,
+    ModulParamInfo, ModularEinstellung, ModularStimmen, ModularWerksPresetInfo, PatchKabel,
+    PortInfo, SCOPE_ZEIT_NAMEN, modular_param, modular_werks_preset,
+};
 pub use analyse::{
     ANALYSE_KENNUNG, ANALYSE_NAME, ANALYSE_WERKS_GRUPPEN, ANALYSE_WERKS_PRESETS, AnalyseAbhoeren,
     AnalyseEinstellung, AnalyseLayout, AnalyseModul, AnalyseRackBreite, AnalyseWerksPresetInfo,
