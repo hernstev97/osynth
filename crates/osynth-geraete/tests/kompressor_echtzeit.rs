@@ -1,5 +1,5 @@
 //! Echtzeit-Nachweis für den Kompressor: `Instanz::prozess` reserviert keinen Speicher, für
-//! alle sieben Schaltungstypen, mit Parameterfahrten, Schaltern, Typwechseln, externer
+//! alle acht Stile, mit Parameterfahrten, Schaltern, Stilwechseln, externer
 //! Sidechain und Umgehen.
 //!
 //! `assert_no_alloc` ist hier ohne Zählmodus eingebunden: Eine Reservierung im geschützten
@@ -38,7 +38,7 @@ fn prozess_reserviert_nichts() {
                 }
             }
             if b % 50 == 0 {
-                modell.setzen(komp_param::TYP, ((b / 50) % 7) as f64);
+                modell.setzen(komp_param::TYP, ((b / 50) % KompTyp::ALLE.len()) as f64);
             }
             geteilt.abgleichen(&modell);
             geteilt.umgangen.store(b % 97 > 90, Ordering::Relaxed);
@@ -63,5 +63,5 @@ fn prozess_reserviert_nichts() {
             bloecke += 1;
         }
     }
-    assert_eq!(bloecke, 7 * 600);
+    assert_eq!(bloecke, KompTyp::ALLE.len() * 600);
 }

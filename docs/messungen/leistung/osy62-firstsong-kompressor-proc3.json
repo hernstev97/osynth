@@ -1,0 +1,204 @@
+{
+  "abtastrate": 48000,
+  "anzeige_wechsel_je_sekunde": 4.531700643464218,
+  "auslastung_max_prozent": 34.16551208496094,
+  "auslastung_mittel_prozent": 21.028379440307617,
+  "block_max_ms": 3.6443209648132324,
+  "bloecke": 1406,
+  "bloecke_ueber_100_prozent": 0,
+  "eigene": [
+    {
+      "cpu_mittel_prozent": 0.009694081784321374,
+      "name": "MIDI 1 · Kompressor"
+    },
+    {
+      "cpu_mittel_prozent": 0.9133466050106155,
+      "name": "Drums / Hat zu · Kompressor"
+    },
+    {
+      "cpu_mittel_prozent": 0.2613617452797658,
+      "name": "Drums · Kompressor"
+    },
+    {
+      "cpu_mittel_prozent": 0.182468163082486,
+      "name": "Drums / Snare · Kanal-EQ"
+    },
+    {
+      "cpu_mittel_prozent": 0.009348670328796304,
+      "name": "MIDI 1 · Kanal-EQ"
+    },
+    {
+      "cpu_mittel_prozent": 0.8601005275950447,
+      "name": "Drums / Snare · Kompressor"
+    },
+    {
+      "cpu_mittel_prozent": 0.07100546083475914,
+      "name": "Drums / Hat zu · Kanal-EQ"
+    },
+    {
+      "cpu_mittel_prozent": 1.2959970506984932,
+      "name": "Drums / Kick · Kompressor"
+    },
+    {
+      "cpu_mittel_prozent": 1.1739973055129347,
+      "name": "Drums / Becken · Kompressor"
+    }
+  ],
+  "eigene_geraete": 9,
+  "frist_anteil": 0.85,
+  "leistungsprofil": "gehalten",
+  "plugin_bloecke_verpasst": 0,
+  "plugin_prozesse": 6,
+  "plugins": [
+    {
+      "bloecke_ohne": 0,
+      "bloecke_ok": 1406,
+      "cpu_mittel_prozent": 6.107988257180862,
+      "name": "Serum 2 (Kopie) · Serum 2",
+      "rechnen_max_ms": 1.3476669788360596,
+      "rundlauf_max_ms": 2.2668819427490234,
+      "wecken_max_ms": 0.021581999957561493
+    },
+    {
+      "bloecke_ohne": 0,
+      "bloecke_ok": 1406,
+      "cpu_mittel_prozent": 8.126337662346243,
+      "name": "MIDI 1 · Serum 2",
+      "rechnen_max_ms": 2.1727750301361084,
+      "rundlauf_max_ms": 3.5676119327545166,
+      "wecken_max_ms": 0.02122499980032444
+    },
+    {
+      "bloecke_ohne": 0,
+      "bloecke_ok": 1406,
+      "cpu_mittel_prozent": 15.034963996188717,
+      "name": "Serum 2 · Serum 2",
+      "rechnen_max_ms": 2.2469139099121094,
+      "rundlauf_max_ms": 2.2631609439849854,
+      "wecken_max_ms": 0.023083999752998352
+    },
+    {
+      "bloecke_ohne": 0,
+      "bloecke_ok": 1406,
+      "cpu_mittel_prozent": 0.7579396440488879,
+      "name": "Drums / Snare · Dragonfly Hall Reverb",
+      "rechnen_max_ms": 0.17042000591754913,
+      "rundlauf_max_ms": 0.18481899797916412,
+      "wecken_max_ms": 0.011295000091195107
+    },
+    {
+      "bloecke_ohne": 0,
+      "bloecke_ok": 1406,
+      "cpu_mittel_prozent": 6.002339403828454,
+      "name": "Serum 2 (Kopie 2) · Serum 2",
+      "rechnen_max_ms": 1.242177963256836,
+      "rundlauf_max_ms": 2.2705719470977783,
+      "wecken_max_ms": 0.07171999663114548
+    },
+    {
+      "bloecke_ohne": 0,
+      "bloecke_ok": 1406,
+      "cpu_mittel_prozent": 16.68144911963628,
+      "name": "Serum 2 (Kopie 3) · Serum 2",
+      "rechnen_max_ms": 3.217000961303711,
+      "rundlauf_max_ms": 3.227647066116333,
+      "wecken_max_ms": 0.014534999616444111
+    }
+  ],
+  "plugins_vorab_anstossen": true,
+  "projekt": "firstsong_osynth",
+  "puffer": 512,
+  "seitenfehler_audio_threads": {
+    "engine_gross": 0,
+    "engine_klein": 2,
+    "plugins_gross": 0,
+    "plugins_klein": 19
+  },
+  "sekunden": 15.005404229,
+  "sperrgrenze_speicher": "8 MB",
+  "spielt": true,
+  "spuren": 7,
+  "takt_max_ms": 0.05314100161194801,
+  "takt_spaet": 0,
+  "threads_prozent_eines_kerns": [
+    {
+      "name": "data-loop.0",
+      "prozent": 5.931196430416404
+    },
+    {
+      "name": "osynth",
+      "prozent": 0.4664985956507283
+    },
+    {
+      "name": "osynth-pflege",
+      "prozent": 0.13328531304306523
+    },
+    {
+      "name": "osynth-aufnahme",
+      "prozent": 0.06664265652153262
+    }
+  ],
+  "verteilung": [
+    {
+      "bis_prozent": 1.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 2.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 3.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 5.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 7.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 10.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 15.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 20.0,
+      "bloecke": 394
+    },
+    {
+      "bis_prozent": 30.0,
+      "bloecke": 1011
+    },
+    {
+      "bis_prozent": 40.0,
+      "bloecke": 1
+    },
+    {
+      "bis_prozent": 50.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 60.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 80.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 100.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": null,
+      "bloecke": 0
+    }
+  ],
+  "xruns": 0
+}

@@ -9,11 +9,13 @@
 //!                          └─ trocken (durch den linearen Zwilling der Verzerrung) ─────────▲
 //! ```
 //!
-//! ## Null-Test-Regel (Option A, `OSY-72`)
-//! * `Klar Digital`: Signal-Voicing und Färbung ruhen komplett; ohne Pegelminderung, Verzerrung
-//!   und Limiter ist der Ausgang **Bit für Bit der Eingang** (`THD < −140 dB`, Frequenzgang `< 0,001 dB`).
-//! * Die sechs Analog-Typen bringen ihr subtiles Übertrager-/Schaltungs-Voicing + Grund-Wärme ab
-//!   Einschalten mit (wie echte Hardware im Insert). **Stille bleibt exakt `0.0`** (kein Rauschen).
+//! ## Null-Test-Regel
+//! * Alle acht Stile (OSY-62) haben einen neutralen Signalweg ohne Färbung: Ohne Pegelminderung,
+//!   Verzerrung und Limiter ist der Ausgang **Bit für Bit der Eingang**. **Stille bleibt exakt
+//!   `0.0`** (kein Rauschen).
+//! * Signalweg-Voicing und Färbung (H2+H3+H5) sind als Bausteine in der Tabelle vorhanden
+//!   (`Schaltung::signal_voicing`, `Schaltung::klirr`) und ruhen ohne Rechenkosten, solange ein
+//!   Stil sie nicht nutzt.
 use super::faerbung::Faerbung;
 use super::kennlinie::{Kennlinie, auto_gain_db};
 use super::limiter::Limiter;
@@ -36,6 +38,9 @@ const GLEIT_S: f64 = 0.020;
 const BLENDE_S: f64 = 0.010;
 /// Größte Haltezeit, für die reserviert wird
 const HALTEN_MAX_S: f64 = 0.050;
+/// Kurzer Spitzenhalter (0,6 ms) im gemischten Peak+RMS-Detektor: überbrückt ab ~1 kHz eine
+/// Halbwelle, sodass hohe Töne bei sehr kurzem Release kein Schwebungs-Aliasing erzeugen.
+const SPITZE_HALT_S: f64 = 0.0006;
 /// Zeitkonstante des trägen Mittels der Pegelminderung (für die Färbung „beim Einsetzen“)
 const TRAEGE_S: f64 = 0.3;
 
@@ -74,23 +79,32 @@ pub struct Kompressor {
     // sofort wirkende Größen
     verknuepfung: Verknuepfung,
     rms: bool,
+    /// Anteil der Spitze an der Detektorleistung (1 = reine Spitze), siehe `Schaltung::spitze_anteil`
+    spitze_anteil: f64,
     a_rms: f64,
     automatik: bool,
     opto_modus: bool,
+    pumpen_modus: bool,
+    pumpen_dauer_s: f64,
     rueck: bool,
     a_attack: f64,
     zeit: ZweiStufenZeit,
     opto_zeit: OptoZelleZeit,
     halten: usize,
+    verzweigt: bool,
     a_traege: f64,
 
     // Zustand
     mittel: Leistungsmittel,
     spitze: WahreSpitze,
+    spitze_halt: GleitMaximum,
     spitze_lief: bool,
     hoch_rms: [Hoch2; 2],
     halter: ZweiStufen,
     opto: OptoZelle,
+    pumpen_wert: f64,
+    pumpen_spitze: f64,
+    pumpen_geschw: f64,
     haltezeit: GleitMaximum,
     gr: f64,
     gr_traege: f64,
@@ -123,11 +137,14 @@ impl Kompressor {
         let g = |start: f64| Gleiter::neu(start, GLEIT_S, sr);
         let b = |start: f64| Gleiter::neu(start, BLENDE_S, sr);
         let puffer = || vec![0.0f64; max_block.max(64)].into_boxed_slice();
+        let sp_halt_n = (SPITZE_HALT_S * sr).round().max(1.0) as usize;
+        let mut spitze_halt = GleitMaximum::neu(sp_halt_n);
+        spitze_halt.fenster(sp_halt_n);
         let mut k = Kompressor {
             abtastrate: sr,
             ziel: EigenArt::Kompressor.standard(),
             geaendert: true,
-            typ: KompTyp::Digital,
+            typ: KompTyp::Klar,
             ein: PegelGleiter::neu(GLEIT_S, sr, 0.0),
             makeup: PegelGleiter::neu(GLEIT_S, sr, 0.0),
             aus: PegelGleiter::neu(GLEIT_S, sr, 0.0),
@@ -153,21 +170,29 @@ impl Kompressor {
             abhoeren: b(0.0),
             verknuepfung: Verknuepfung::Max,
             rms: false,
+            spitze_anteil: 1.0,
             a_rms: 0.0,
             automatik: false,
             opto_modus: false,
+            pumpen_modus: false,
+            pumpen_dauer_s: 0.105,
             rueck: false,
             a_attack: 0.0,
             zeit: ZweiStufenZeit { attack: 0.0, release_schnell: 0.0, uebergang: 0.0, release_langsam: 0.0, anteil: 0.0 },
             opto_zeit: OptoZelleZeit::t4b(sr),
             halten: 0,
+            verzweigt: false,
             a_traege: koeff(TRAEGE_S, sr),
             mittel: Leistungsmittel::default(),
             spitze: WahreSpitze::neu(),
+            spitze_halt,
             spitze_lief: false,
             hoch_rms: [Hoch2::neu(Halbband::stufe1()); 2],
             halter: ZweiStufen::default(),
             opto: OptoZelle::default(),
+            pumpen_wert: 0.0,
+            pumpen_spitze: 0.0,
+            pumpen_geschw: 0.0,
             haltezeit: GleitMaximum::neu((HALTEN_MAX_S * sr) as usize),
             gr: 0.0,
             gr_traege: 0.0,
@@ -250,9 +275,11 @@ impl Kompressor {
         };
         let rms_s = s.rms_s(e.messart == Messart::Rms);
         self.rms = rms_s.is_some();
-        self.a_rms = koeff(rms_s.unwrap_or(0.020), 2.0 * sr);
+        self.spitze_anteil = s.spitze_anteil.clamp(0.0, 1.0);
+        self.a_rms = koeff(rms_s.unwrap_or(s.mittel_ms.max(0.1) / 1000.0), 2.0 * sr);
         self.automatik = matches!(s.zeiten, Zeiten::Automatik);
-        self.opto_modus = matches!(s.release, ReleaseArt::OptoZelle);
+        self.opto_modus = matches!(s.release, ReleaseArt::OptoZelle { .. });
+        self.pumpen_modus = matches!(s.release, ReleaseArt::Pumpen { .. });
         self.rueck = s.topologie == Topologie::Rueckwaerts;
         // Zeiten & typ-spezifisches Auto-Release (OSY-72 P1)
         let (tau_a, tau_r) = s.zeiten_s(e.attack_ms, e.release_ms);
@@ -266,21 +293,31 @@ impl Kompressor {
                     basis
                 }
             }
-            ReleaseArt::OptoZelle => ReleaseForm::EINFACH,
+            ReleaseArt::OptoZelle { .. } => ReleaseForm::EINFACH,
+            ReleaseArt::Pumpen { faktor, auto_faktor } => {
+                let fak = if auto_aktiv { auto_faktor } else { faktor };
+                self.pumpen_dauer_s = (tau_r * fak).max(0.005);
+                ReleaseForm::EINFACH
+            }
         };
         let uebergang_ms = (e.release_ms * form.uebergang).clamp(form.uebergang_ms.0, form.uebergang_ms.1);
         self.halten = (s.halten_ms.min(HALTEN_MAX_S * 1000.0) / 1000.0 * sr).round() as usize;
+        self.verzweigt = s.verzweigt;
         self.haltezeit.fenster(self.halten.max(1));
         self.a_attack = koeff(tau_a, sr);
         self.zeit = ZweiStufenZeit {
             attack: 0.0,
-            release_schnell: koeff(release_entkoppelt(tau_r * form.schnell, tau_a_wirksam), sr),
+            release_schnell: koeff(if s.verzweigt { tau_r * form.schnell } else { release_entkoppelt(tau_r * form.schnell, tau_a_wirksam) }, sr),
             uebergang: koeff(uebergang_ms / 1000.0, sr),
             release_langsam: koeff(tau_r * form.langsam, sr),
             anteil: form.anteil,
         };
         if self.opto_modus {
             self.opto_zeit = OptoZelleZeit::aus_zeiten(tau_a_wirksam, tau_r, auto_aktiv, sr);
+            if let ReleaseArt::OptoZelle { gedaechtnis: false } = s.release {
+                // nur der schnelle, exponentielle Zweig (keine tiefen Haftstellen)
+                self.opto_zeit.anteil_langsam = 0.0;
+            }
         }
         // Sidechain, Detektor-Voicing & Signalweg-Voicing
         self.filter.einstellen(e.sc_filter || e.abhoeren, e.sc_filter_typ, e.sc_frequenz, e.sc_q, e.sc_gain_db);
@@ -406,13 +443,26 @@ impl Geraet for Kompressor {
                 } else {
                     if !self.spitze_lief {
                         self.spitze_lief = true;
-                        self.hoch_rms[0].zuruecksetzen();
-                        self.hoch_rms[1].zuruecksetzen();
+                        self.spitze_halt.zuruecksetzen();
+                        if self.spitze_anteil >= 1.0 {
+                            self.hoch_rms[0].zuruecksetzen();
+                            self.hoch_rms[1].zuruecksetzen();
+                        }
                     }
-                    let p = leistung(dl, dr, self.verknuepfung);
-                    self.mittel.schritt(p, self.a_rms);
-                    self.mittel.schritt(p, self.a_rms);
-                    db(self.spitze.schritt(dl, dr, self.verknuepfung))
+                    let sp = self.spitze.schritt(dl, dr, self.verknuepfung);
+                    if self.spitze_anteil < 1.0 {
+                        // 2×-Überabtastung im RMS-Anteil + 0,6-ms-Spitzenhalter gegen Schwebungs-Aliasing
+                        let (a, b) = (self.hoch_rms[0].schritt(dl), self.hoch_rms[1].schritt(dr));
+                        self.mittel.schritt(leistung(a[0], b[0], self.verknuepfung), self.a_rms);
+                        let rms_p = self.mittel.schritt(leistung(a[1], b[1], self.verknuepfung), self.a_rms);
+                        let sp_h = self.spitze_halt.schritt(sp);
+                        db_leistung(self.spitze_anteil * sp_h * sp_h + (1.0 - self.spitze_anteil) * rms_p)
+                    } else {
+                        let p = leistung(dl, dr, self.verknuepfung);
+                        self.mittel.schritt(p, self.a_rms);
+                        self.mittel.schritt(p, self.a_rms);
+                        db(sp)
+                    }
                 };
                 pegel_max = pegel_max.max(pegel);
 
@@ -426,9 +476,45 @@ impl Geraet for Kompressor {
                 } else if self.opto_modus {
                     // Physikalische T4B-Optozelle (50/50 + Gedächtnis + S-Attack; Feedback-Skalierung
                     // steckt in `self.opto_zeit` → 0 dB Überschwingen, volle Ratio-Abhängigkeit)
+                    let soll = if self.halten > 1 { self.haltezeit.schritt(soll) } else { soll };
                     self.gr = self.opto.schritt(soll, &self.opto_zeit);
                     self.halter.schnell = self.gr;
                     self.halter.langsam = 0.0;
+                    self.pumpen_wert = self.gr;
+                    self.pumpen_spitze = self.gr;
+                    self.pumpen_geschw = 0.0;
+                } else if self.pumpen_modus {
+                    // Konkaves, beschleunigendes Release `1 − (t / T)²` (Stil „Pumpen“, OSY-62):
+                    // hält kurz oben und zieht dann spürbar hoch, danach Attack-Glättung.
+                    let soll = if self.halten > 1 { self.haltezeit.schritt(soll) } else { soll };
+                    if soll >= self.pumpen_wert {
+                        self.pumpen_wert = soll;
+                        self.pumpen_spitze = soll;
+                        self.pumpen_geschw = 0.0;
+                    } else {
+                        let dt = 1.0 / self.abtastrate;
+                        let t = self.pumpen_dauer_s;
+                        self.pumpen_geschw += (2.0 * self.pumpen_spitze / (t * t)) * dt;
+                        self.pumpen_wert = (self.pumpen_wert - self.pumpen_geschw * dt).max(soll);
+                        if self.pumpen_wert <= soll {
+                            self.pumpen_spitze = self.pumpen_wert;
+                            self.pumpen_geschw = 0.0;
+                        }
+                        if self.pumpen_wert < RUHE {
+                            self.pumpen_wert = 0.0;
+                            self.pumpen_spitze = 0.0;
+                            self.pumpen_geschw = 0.0;
+                        }
+                    }
+                    self.gr = self.pumpen_wert + self.a_attack * (self.gr - self.pumpen_wert);
+                    if self.gr < RUHE {
+                        self.gr = 0.0;
+                    }
+                    self.halter.schnell = self.gr;
+                    self.halter.langsam = 0.0;
+                    self.opto.el = self.gr;
+                    self.opto.schnell = self.gr;
+                    self.opto.langsam = 0.0;
                 } else {
                     let soll = if self.halten > 1 { self.haltezeit.schritt(soll) } else { soll };
                     let gehalten = self.halter.schritt(soll, &self.zeit);
@@ -436,6 +522,9 @@ impl Geraet for Kompressor {
                         let e = if gehalten > 0.0 { kl.rueck(kl.pegel_zu(gehalten) - self.gr) } else { 0.0 };
                         let beta = (1.0 - self.a_attack).min(1.0 - kl.steigung);
                         self.gr += beta * (e - self.gr);
+                    } else if self.verzweigt && gehalten <= self.gr {
+                        // verzweigt: das Release folgt allein dem Halter
+                        self.gr = gehalten;
                     } else {
                         self.gr = gehalten + self.a_attack * (self.gr - gehalten);
                     }
@@ -445,6 +534,9 @@ impl Geraet for Kompressor {
                     self.opto.el = self.gr;
                     self.opto.schnell = self.gr;
                     self.opto.langsam = 0.0;
+                    self.pumpen_wert = self.gr;
+                    self.pumpen_spitze = self.gr;
+                    self.pumpen_geschw = 0.0;
                 }
 
                 let mut gr = kl.begrenzt(self.gr);
@@ -468,7 +560,7 @@ impl Geraet for Kompressor {
                 self.cr[k] = xr * faktor;
             }
 
-            // Durchgang 2: Subtiles Signalweg-Voicing (nur bei Analog-Typen; Digital = Durchlass)
+            // Durchgang 2: Subtiles Signalweg-Voicing (ruht bei `DURCHLASS`)
             if self.signal_voicing.aktiv() {
                 self.signal_voicing.prozess(&mut self.cl[..m], &mut self.cr[..m]);
             }
@@ -573,11 +665,15 @@ impl Geraet for Kompressor {
     fn zuruecksetzen(&mut self) {
         self.mittel.zuruecksetzen();
         self.spitze.zuruecksetzen();
+        self.spitze_halt.zuruecksetzen();
         self.spitze_lief = false;
         self.hoch_rms[0].zuruecksetzen();
         self.hoch_rms[1].zuruecksetzen();
         self.halter.zuruecksetzen();
         self.opto.zuruecksetzen();
+        self.pumpen_wert = 0.0;
+        self.pumpen_spitze = 0.0;
+        self.pumpen_geschw = 0.0;
         self.haltezeit.zuruecksetzen();
         self.gr = 0.0;
         self.gr_traege = 0.0;

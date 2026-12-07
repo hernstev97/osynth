@@ -340,7 +340,7 @@ pub fn sitzung(ordner: &Path) -> Result<Sitzung, String> {
         sp.kanal.eigenes_geraet_hinzufuegen(EigenArt::KanalEq).eigen = Some(EigenGeraet::KanalEq(eq));
 
         sp.kanal.eigenes_geraet_hinzufuegen(EigenArt::Kompressor).eigen = Some(EigenGeraet::Kompressor(KompEinstellung {
-            typ: KompTyp::StudioVca,
+            typ: KompTyp::Klassik,
             schwelle_db: -18.5,
             ratio: 4.0,
             attack_ms: 4.2,
@@ -389,7 +389,7 @@ pub fn sitzung(ordner: &Path) -> Result<Sitzung, String> {
     }
     if let Some(b) = s.projekt.busse.iter_mut().find(|x| x.name == "Drums Bus") {
         b.kanal.eigenes_geraet_hinzufuegen(EigenArt::Kompressor).eigen = Some(EigenGeraet::Kompressor(KompEinstellung {
-            typ: KompTyp::BusVca,
+            typ: KompTyp::Bus,
             schwelle_db: -14.0,
             ratio: 3.0,
             attack_ms: 10.0,

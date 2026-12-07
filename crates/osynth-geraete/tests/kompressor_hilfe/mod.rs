@@ -228,9 +228,14 @@ pub fn misst_rms(e: &KompEinstellung) -> bool {
     Schaltung::von(e.typ).rms_s(e.messart == Messart::Rms).is_some()
 }
 
-/// Pegel am Detektor für einen Sinus mit dem Spitzenpegel `spitze_db`
+/// Pegel am Detektor für einen Sinus mit dem Spitzenpegel `spitze_db` (RMS: −3,01 dB; Mischung
+/// aus Spitze und RMS nach `Schaltung::spitze_anteil`; ohne Detektor-Voicing)
 pub fn detektor_pegel(e: &KompEinstellung, spitze_db: f64) -> f64 {
-    if misst_rms(e) { spitze_db - 3.0103 } else { spitze_db }
+    if misst_rms(e) {
+        return spitze_db - 3.0103;
+    }
+    let a = Schaltung::von(e.typ).spitze_anteil;
+    spitze_db + 10.0 * (a + 0.5 * (1.0 - a)).log10()
 }
 
 /// Spitzenpegel eines Sinus, bei dem die statische Kennlinie `gr_db` Pegelminderung ergibt

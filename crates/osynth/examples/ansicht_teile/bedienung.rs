@@ -185,7 +185,7 @@ fn geraet_bild(aus: &Path, datei: &str, art: EigenArt) {
             }
             EigenArt::Kompressor => {
                 if let Some(EigenGeraet::Kompressor(k)) = &mut pl.eigen {
-                    k.typ = KompTyp::StudioVca;
+                    k.typ = KompTyp::Klassik;
                     k.schwelle_db = -18.0;
                     k.ratio = 4.5;
                     k.makeup_db = 3.5;

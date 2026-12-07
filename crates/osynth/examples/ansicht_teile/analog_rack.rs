@@ -92,7 +92,7 @@ pub fn bild(aus: &Path, b: f32, h: f32, ppp: f32, szene: &str) {
 
             let pe_preset = passiv_eq1a_werks_preset("Kick · Klassik-Trick 60 Hz").unwrap();
             let op_preset = opto2a_werks_preset("Vocals · Pop Lead Präsenz").unwrap();
-            let komp_e = KompEinstellung { typ: KompTyp::VintageFet, schwelle_db: -18.0, ratio: 4.0, ..Default::default() };
+            let komp_e = KompEinstellung { typ: KompTyp::Pumpen, schwelle_db: -18.0, ratio: 4.0, ..Default::default() };
 
             let g_pe = dsp_fuettern(&EigenGeraet::PassivEq1a(Box::new(pe_preset.clone())));
             let g_op = dsp_fuettern(&EigenGeraet::Opto2a(Box::new(op_preset.clone())));

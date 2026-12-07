@@ -279,41 +279,38 @@ fn seite_sidechain() {
 #[test]
 fn gedimmte_regler_je_typ_sind_nicht_bedienbar() {
     use komp_param::*;
-    // VCA Klassik: kein Knie, feste Zeiten, keine Taste „Auto“
-    let mut h = harness(KompEinstellung { typ: KompTyp::KlassikVca, ..Default::default() });
+    // Klassik: festes Knie (der Regler wirkt nicht)
+    let mut h = harness(KompEinstellung { typ: KompTyp::Klassik, ..Default::default() });
     let d = KompEinstellung::default();
-    for name in ["Knie", "Attack", "Release"] {
-        ziehen(&mut h, name, -50.0, Modifiers::NONE);
-        doppelklick(&mut h, &format!("{name} Wert"));
-    }
-    klick(&mut h, "Release automatisch");
-    let e = &h.state().e;
-    assert_eq!((e.knee, e.attack_ms, e.release_ms, e.auto_release), (d.knee, d.attack_ms, d.release_ms, d.auto_release));
+    ziehen(&mut h, "Knie", -50.0, Modifiers::NONE);
+    doppelklick(&mut h, "Knie Wert");
+    assert_eq!(h.state().e.knee, d.knee);
     assert!(!gibt_es(&mut h, "Knie eingeben"), "gedimmter Regler öffnet kein Eingabefeld");
     // die übrigen Regler gehen weiter
     ziehen(&mut h, "Schwelle", -50.0, Modifiers::NONE);
     assert_ne!(h.state().e.schwelle_db, d.schwelle_db);
 
-    // FET Studio: nur das Knie fehlt
-    klick(&mut h, KompTyp::StudioFet.name());
+    // Gesang: auch dort nur das Knie fest
+    klick(&mut h, KompTyp::Gesang.name());
     ziehen(&mut h, "Knie", -50.0, Modifiers::NONE);
     assert_eq!(h.state().e.knee, d.knee);
     ziehen(&mut h, "Attack", -50.0, Modifiers::NONE);
     assert_eq!(wert(&h, ATTACK), erwartet(ATTACK, d.attack_ms, 0.25));
     klick(&mut h, "Release automatisch");
     assert!(h.state().e.auto_release);
-    // Peak/RMS nur beim Digital-Typ
+    // Peak/RMS nur beim Stil „Klar“
     klick(&mut h, "Seite Sidechain");
     klick(&mut h, "Messart RMS");
     assert_eq!(h.state().e.messart, Messart::Peak);
-    klick(&mut h, KompTyp::Digital.name());
+    klick(&mut h, KompTyp::Klar.name());
     klick(&mut h, "Messart RMS");
     assert_eq!(h.state().e.messart, Messart::Rms);
     // Die Tabelle selbst: Jeder Typ ohne Knie lässt das Knie stehen
     for (typ, r) in kompressor::TYP_REGLER {
         klick(&mut h, typ.name());
         let vor = h.state().e.knee;
-        ziehen(&mut h, "Knie", 30.0, Modifiers::NONE);
+        let dy = if vor < 0.5 { -30.0 } else { 30.0 };
+        ziehen(&mut h, "Knie", dy, Modifiers::NONE);
         assert_eq!(h.state().e.knee != vor, r.knie, "{typ:?}");
     }
 }
@@ -354,7 +351,7 @@ fn zahl_eintippen() {
 
 #[test]
 fn skalierung_im_festen_seitenverhaeltnis() {
-    let namen = ["Schwelle", "Ratio", "Release", "Eingang", "Ausgang", "Mix", "Klar Digital", "Opto Röhre", "Anzeige Kurve", "Seite Sidechain", "Auto Gain 0 dB"];
+    let namen = ["Schwelle", "Ratio", "Release", "Eingang", "Ausgang", "Mix", "Klar", "Opto", "Anzeige Kurve", "Seite Sidechain", "Auto Gain 0 dB"];
     let mut klein = harness_mit(GRUNDGROESSE, KompEinstellung::default(), false);
     let mut gross = harness_mit(GRUNDGROESSE * 1.5, KompEinstellung::default(), false);
     // breiteres Fenster: Der Inhalt bleibt im Seitenverhältnis und steht mittig
@@ -374,8 +371,8 @@ fn skalierung_im_festen_seitenverhaeltnis() {
     assert_eq!(gross.state().e.ratio, 5.0);
     // sehr kleines Fenster: nichts bricht, alles bleibt erreichbar
     let mut winzig = harness_mit(kompressor::MINDESTGROESSE * 0.6, KompEinstellung::default(), false);
-    klick(&mut winzig, "VCA Bus");
-    assert_eq!(winzig.state().e.typ, KompTyp::BusVca);
+    klick(&mut winzig, "Bus");
+    assert_eq!(winzig.state().e.typ, KompTyp::Bus);
 }
 
 /// Einen Block lang Werte schreiben, wie es der Audio-Thread täte.
@@ -471,10 +468,10 @@ fn kurzfassung_in_der_kette() {
     ziehen(&mut h, "Kette Make-up", -100.0, Modifiers::NONE);
     assert_eq!(wert(&h, komp_param::MAKEUP), erwartet(komp_param::MAKEUP, 0.0, 0.5));
     // Typ über das Auswahlfeld
-    klick(&mut h, "Kette Schaltung: Klar Digital");
-    klick(&mut h, "FET Vintage");
-    assert_eq!(h.state().e.typ, KompTyp::VintageFet);
-    assert!(gibt_es(&mut h, "Kette Schaltung: FET Vintage"));
+    klick(&mut h, "Kette Stil: Klar");
+    klick(&mut h, "Pumpen");
+    assert_eq!(h.state().e.typ, KompTyp::Pumpen);
+    assert!(gibt_es(&mut h, "Kette Stil: Pumpen"));
     // die Kurzfassung passt in ihre Höhe: Der unterste Regler liegt im Bild
     assert!(lage(&mut h, "Kette Ratio").max.y <= kompressor::KURZ_HOEHE + 10.0);
 }

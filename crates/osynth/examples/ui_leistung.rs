@@ -126,7 +126,7 @@ fn stress_projekt_erzeugen(ordner: &Path, spuren_n: usize, clips_je_spur: usize)
             0 => {
                 bus.kanal.eigenes_geraet_hinzufuegen(EigenArt::Kompressor).eigen =
                     Some(EigenGeraet::Kompressor(KompEinstellung {
-                        typ: KompTyp::BusVca,
+                        typ: KompTyp::Bus,
                         schwelle_db: -18.0,
                         ..Default::default()
                     }));

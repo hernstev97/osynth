@@ -159,7 +159,7 @@ mod tests {
         neu.setzen(komp_param::RATIO, 4.0);
         neu.setzen(komp_param::TYP, 6.0);
         let t = vergleiche(&alt, &neu);
-        assert_eq!(t.geaendert, vec!["Schaltung Klar Digital → Opto Röhre", "Ratio 2,0:1 → 4,0:1"]);
+        assert_eq!(t.geaendert, vec!["Stil Klar → Opto", "Ratio 2,0:1 → 4,0:1"]);
         let mut ansicht = alt.clone();
         if let EigenGeraet::Kompressor(k) = &mut ansicht {
             k.anzeige = osynth_modell::KompAnzeige::Kurve;

@@ -5,7 +5,7 @@
 //! 2. 0-Hz-Idle-Repaints: Dot-Matrix, alle 3 farbigen Analog-Module (Clipper, Kompressor,
 //!    Transient-Shaper) und die digitalen A-Line-Module fordern im Stillstand keine Neuzeichnungen an.
 //! 3. Live-Umschaltung `Nacht-Alu` ↔ `Alu-Hell`, Live-Frontplattenwechsel im Kompressor
-//!    (`StudioVca` → `Opto` → `StudioFet`) und gemessene UI-Framezeiten im gemischten A+B-Rack.
+//!    (`Klassik` → `Opto` → `Punch`) und gemessene UI-Framezeiten im gemischten A+B-Rack.
 use eframe::egui::{self, Event, Modifiers, PointerButton, Rect, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -71,7 +71,7 @@ fn null_hz_idle_repaints_fuer_alle_neuen_module_in_beiden_themes() {
     }
     let mut z = AlleModule {
         eq: EqEinstellung::default(),
-        komp: KompEinstellung { typ: KompTyp::StudioVca, ..Default::default() },
+        komp: KompEinstellung { typ: KompTyp::Klassik, ..Default::default() },
         clip: ClipEinstellung::default(),
         tran: TransientEinstellung::default(),
         ott: AufAbEinstellung::default(),
@@ -197,7 +197,7 @@ fn dual_theme_live_umschalten_und_framezeiten_im_gemischten_rack() {
     h.run_steps(4);
     assert_eq!(theme::thema(), OberflaechenThema::AluHell, "Kopfzeilen-Schalter muss live auf Alu-Hell wechseln");
 
-    // Live-Frontplattenwechsel im Kompressor-Modul (VCA Karmesin -> OPTO Silber)
+    // Live-Frontplattenwechsel im Kompressor-Modul (Klassik Karmesin -> Opto Silber)
     let opto = h.query_all_by_label("Schnellwahl OPTO").last().expect("OPTO Schnellwahl fehlt").rect().center();
     h.event(Event::PointerMoved(opto));
     h.event(Event::PointerButton { pos: opto, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });

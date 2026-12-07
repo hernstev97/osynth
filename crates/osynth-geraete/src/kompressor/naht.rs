@@ -5,9 +5,9 @@
 //! * [`PegelGleiter`]: Rampe in dB mit dem linearen Faktor dazu (in Ruhe exakt `1.0` bei 0 dB).
 //! * [`SeitenFilter`]: benutzerseitiges Sidechain-Filter (5 Arten).
 //! * [`DetektorFilter`]: typ-spezifisches Detektor-Voicing (Sub-HPF bei Bus-VCA, R37-Präsenz
-//!   bei Opto, Mitten-Fokus bei FET, Durchlass bei Digital).
+//!   bei Opto, Neigung 1. Ordnung, Durchlass).
 //! * [`SignalVoicingFilter`]: subtiles Signalweg-Voicing der sechs Analog-Typen (Option A;
-//!   `Klar Digital` ist Durchlass ohne Rechenkosten, 0 Samples Latenz, Stille exakt `0.0`).
+//!   `SignalVoicing::DURCHLASS` ist Durchlass ohne Rechenkosten, 0 Samples Latenz, Stille exakt `0.0`).
 use super::schaltung::{DetektorVoicing, SignalTonArt, SignalVoicing};
 use crate::bausteine::filter::{Art, Entwerfer, Kaskade, Satz, Vorgabe};
 use crate::bausteine::glaettung::{Rampe, db_zu_faktor};
@@ -62,6 +62,10 @@ pub struct SeitenFilter {
     entwerfer: Entwerfer,
     kaskade: Kaskade,
     vorgabe: Option<Vorgabe>,
+    /// Zwischenschritt beim direkten Wechsel Hochpass ↔ Tiefpass: vermeidet die 180°-Auslöschung
+    /// (Kerbe bei `fc`) mitten im Gleiten, indem über Bandpass übergeleitet wird.
+    nach: Option<Satz>,
+    nach_rest: u32,
     schritte: u32,
 }
 
@@ -71,6 +75,8 @@ impl SeitenFilter {
             entwerfer: Entwerfer::neu(abtastrate),
             kaskade: Kaskade::neu(),
             vorgabe: None,
+            nach: None,
+            nach_rest: 0,
             schritte: (FILTER_GLEIT_S * abtastrate) as u32,
         }
     }
@@ -90,9 +96,24 @@ impl SeitenFilter {
         if neu == self.vorgabe {
             return;
         }
+        let hp_lp = matches!(
+            (&self.vorgabe, &neu),
+            (Some(a), Some(b)) if matches!((a.art, b.art), (Art::Hochpass, Art::Tiefpass) | (Art::Tiefpass, Art::Hochpass))
+        );
         self.vorgabe = neu;
-        let satz = self.satz();
-        self.kaskade.ziel(&satz, self.schritte);
+        let ziel = self.satz();
+        if hp_lp {
+            let mut bruecke = Satz::DURCHLASS;
+            self.entwerfer.entwerfen(&Vorgabe::bandpass(frequenz, q), &mut bruecke);
+            let halb = (self.schritte / 2).max(1);
+            self.kaskade.ziel(&bruecke, halb);
+            self.nach = Some(ziel);
+            self.nach_rest = halb;
+        } else {
+            self.nach = None;
+            self.nach_rest = 0;
+            self.kaskade.ziel(&ziel, self.schritte);
+        }
     }
 
     fn satz(&self) -> Satz {
@@ -104,18 +125,38 @@ impl SeitenFilter {
     }
 
     pub fn einrasten(&mut self) {
+        self.nach = None;
+        self.nach_rest = 0;
         let satz = self.satz();
         self.kaskade.setzen(&satz);
     }
 
     #[inline]
     pub fn aktiv(&self) -> bool {
-        !self.kaskade.ruht()
+        !self.kaskade.ruht() || self.nach.is_some()
     }
 
     #[inline]
     pub fn prozess(&mut self, l: &mut [f64], r: &mut [f64]) {
-        self.kaskade.prozess_stereo(l, r);
+        if self.nach.is_some() {
+            let n = l.len().min(r.len());
+            let teil = (self.nach_rest as usize).min(n);
+            if teil > 0 {
+                self.kaskade.prozess_stereo(&mut l[..teil], &mut r[..teil]);
+                self.nach_rest -= teil as u32;
+            }
+            if self.nach_rest == 0
+                && let Some(ziel) = self.nach.take()
+            {
+                let rest = self.schritte.saturating_sub(self.schritte / 2).max(1);
+                self.kaskade.ziel(&ziel, rest);
+            }
+            if teil < n {
+                self.kaskade.prozess_stereo(&mut l[teil..n], &mut r[teil..n]);
+            }
+        } else {
+            self.kaskade.prozess_stereo(l, r);
+        }
     }
 
     pub fn zuruecksetzen(&mut self) {
@@ -154,6 +195,9 @@ impl DetektorFilter {
             DetektorVoicing::Durchlass => {}
             DetektorVoicing::TiefenShelf { hz, db } if db.abs() > 0.001 => {
                 self.entwerfer.entwerfen(&Vorgabe::neu(Art::TiefenShelf, hz, db, FRAC_1_SQRT_2, 2), &mut satz);
+            }
+            DetektorVoicing::TiefenShelf1 { hz, db } if db.abs() > 0.001 => {
+                self.entwerfer.entwerfen(&Vorgabe::neu(Art::TiefenShelf, hz, db, FRAC_1_SQRT_2, 1), &mut satz);
             }
             DetektorVoicing::HoehenShelf { hz, db } if db.abs() > 0.001 => {
                 self.entwerfer.entwerfen(&Vorgabe::neu(Art::HoehenShelf, hz, db, FRAC_1_SQRT_2, 2), &mut satz);
@@ -205,7 +249,7 @@ impl DetektorFilter {
 
 /// Subtiles Signalweg-Voicing der 6 Analog-Typen (`OSY-72` P2, Option A): bis zu 3 sanfte
 /// Vicanek-TPT-SVF-Abschnitte (HPF, Glocke/Shelf, LP), 0 Samples Latenz, Zero-Alloc, knackfreies
-/// 30-ms-Gleiten beim Typwechsel. Für `Klar Digital` (`DURCHLASS`) komplett inaktiv (bitgleich).
+/// 30-ms-Gleiten beim Typwechsel. Für `DURCHLASS` komplett inaktiv (bitgleich).
 #[derive(Clone, Debug)]
 pub struct SignalVoicingFilter {
     entwerfer: Entwerfer,
@@ -367,6 +411,12 @@ mod tests {
         t.einstellen(DetektorVoicing::HoehenShelf { hz: 2400.0, db: 4.0 });
         t.einrasten();
         assert!(db(t.betrag(4000.0)) > 2.5 && db(t.betrag(500.0)).abs() < 0.3);
+        // Neigung 1. Ordnung (Stil Opto): 50 Hz −1,1 … −1,3 dB, 6 kHz +0,5 … +0,7 dB gegen 1 kHz
+        t.einstellen(DetektorVoicing::TiefenShelf1 { hz: 715.0, db: -1.7 });
+        t.einrasten();
+        let k = db(t.betrag(1000.0));
+        assert!((db(t.betrag(50.0)) - k + 1.2).abs() < 0.15, "{}", db(t.betrag(50.0)) - k);
+        assert!((db(t.betrag(6000.0)) - k - 0.6).abs() < 0.15, "{}", db(t.betrag(6000.0)) - k);
         t.einstellen(DetektorVoicing::Durchlass);
         let (mut l, mut r) = (vec![0.5; 4800], vec![0.5; 4800]);
         t.prozess(&mut l, &mut r);

@@ -179,7 +179,7 @@ fn kompressor_bedienen_sichern_und_neu_oeffnen() {
         assert_eq!(p.komp().schwelle_db, soll);
 
         // Schaltungstyp, Auto Gain, Limiter, Kurve
-        p.klick_auf("FET Vintage");
+        p.klick_auf("Pumpen");
         p.klick_auf("Auto Gain −12 dB");
         p.klick_auf("Limiter");
         p.klick_auf("Anzeige Kurve");
@@ -188,13 +188,13 @@ fn kompressor_bedienen_sichern_und_neu_oeffnen() {
         p.klick_auf("Sidechain-Filter");
         p.klick_auf("Filterart Bandpass");
         let k = p.komp();
-        assert_eq!((k.typ, k.auto_gain, k.limiter, k.anzeige, k.seite), (KompTyp::VintageFet, AutoGain::Minus12Db, true, KompAnzeige::Kurve, KompSeite::Sidechain));
+        assert_eq!((k.typ, k.auto_gain, k.limiter, k.anzeige, k.seite), (KompTyp::Pumpen, AutoGain::Minus12Db, true, KompAnzeige::Kurve, KompSeite::Sidechain));
         assert!(k.sc_filter && k.sc_filter_typ == ScFilterTyp::Bandpass);
 
         // Kurzfassung in der Kette: Ratio von 2:1 auf 5:1, die Schaltung steht im Auswahlfeld
         p.regler_ziehen("Kette Ratio", -50.0);
         assert_eq!(p.komp().ratio, 5.0);
-        assert!(p.gibt_es("Kette Schaltung: FET Vintage"));
+        assert!(p.gibt_es("Kette Stil: Pumpen"));
 
         // Anzeige: Das Fenster zeigt, was das Gerät meldet (Zeiger läuft zur Pegelminderung)
         let g = Geteilt::neu(p.geraet().eigen.as_ref().unwrap());
@@ -229,7 +229,7 @@ fn kompressor_bedienen_sichern_und_neu_oeffnen() {
         auswahl.spur = Some(pr.spuren[0].id.clone());
     });
     p.klick_auf("Geräte");
-    assert!(p.gibt_es("Kette Schaltung: FET Vintage"), "Kurzfassung zeigt den Typ nicht");
+    assert!(p.gibt_es("Kette Stil: Pumpen"), "Kurzfassung zeigt den Stil nicht");
     let kopf = p.geraetekopf();
     p.doppelklick(kopf);
     assert!(eigen::ist_offen(&p.h.ctx, &vorher.id));

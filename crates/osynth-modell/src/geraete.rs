@@ -2061,36 +2061,66 @@ pub mod eq_param {
 // Kompressor
 // ---------------------------------------------------------------------------
 
-/// Schaltungstyp des Kompressors. Eigene Namen (keine von Apple); die Reihenfolge ist die der
-/// Knöpfe am Gerät. Die Vorbilder aus der Recherche stehen in `docs/geraete-recherche/`.
+/// Stil des Kompressors (OSY-62). Eigene Namen; die Reihenfolge ist die der Tasten am Gerät.
+/// Die Stile sind an Black-Box-Messungen eines modernen Studio-Kompressors ausgerichtet
+/// (`docs/messungen/geraete/kompressor/proc3-vergleich.md`).
+///
+/// **Rückwärtskompatibilität:** Projekte vor OSY-62 speichern die sieben Schaltungen nach
+/// Logic-Vorbild. Die Serde-Aliase laden jede davon in den nächstliegenden Stil:
+///
+/// | alt (JSON) | neu |
+/// |---|---|
+/// | `digital` (Klar Digital) | `klar` |
+/// | `studio_vca` (VCA Studio, rückgekoppelt) | `klassik` |
+/// | `studio_fet` (FET Studio) | `punch` |
+/// | `klassik_vca` (VCA Klassik, dbx-160-Punch) | `punch` |
+/// | `bus_vca` (VCA Bus) | `bus` |
+/// | `vintage_fet` (FET Vintage, aggressiv) | `pumpen` |
+/// | `opto` (Opto Röhre) | `opto` |
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum KompTyp {
-    /// sauber und neutral, ohne Färbung
+    /// neutral und durchsichtig, Allzweck
     #[default]
-    Digital,
-    /// VCA, klar und schnell
-    StudioVca,
-    /// FET, schnell und druckvoll
-    StudioFet,
-    /// VCA mit hartem Knie und festen, programmabhängigen Zeiten
-    KlassikVca,
-    /// VCA als Bus-Kompressor
-    BusVca,
-    /// FET, älter und dunkler
-    VintageFet,
-    /// Opto mit Röhrenstufe, weich und träge
+    #[serde(alias = "digital")]
+    Klar,
+    /// knackig, hartes Knie, kurzes festes Release
+    #[serde(alias = "studio_fet", alias = "klassik_vca")]
+    Punch,
+    /// rückgekoppelt, festes Knie, stark programmabhängiges Release
+    #[serde(alias = "studio_vca")]
+    Klassik,
+    /// Optozelle: weicher Einsatz, Detektor hört die Höhen etwas lauter
     Opto,
+    /// sehr breites Knie mit hoher wirksamer Ratio, langsamer Attack, Release folgt dem Programm
+    Gesang,
+    /// genaue Kennlinie, langes, ruhiges Release, verzerrungsfrei
+    Master,
+    /// schneller Attack, programmabhängiges Release, Bass im Detektor leicht zurückgenommen
+    #[serde(alias = "bus_vca")]
+    Bus,
+    /// sehr schneller Attack, festes Release: hörbares Atmen
+    #[serde(alias = "vintage_fet")]
+    Pumpen,
 }
 
 impl KompTyp {
-    pub const ALLE: [KompTyp; 7] =
-        [KompTyp::Digital, KompTyp::StudioVca, KompTyp::StudioFet, KompTyp::KlassikVca, KompTyp::BusVca, KompTyp::VintageFet, KompTyp::Opto];
-    /// Namen der Knöpfe am Gerät: erste Zeile, zweite Zeile. **Die eine Stelle für die Namen.**
-    pub const NAMEN_ZEILEN: [(&'static str, &'static str); 7] =
-        [("Klar", "Digital"), ("VCA", "Studio"), ("FET", "Studio"), ("VCA", "Klassik"), ("VCA", "Bus"), ("FET", "Vintage"), ("Opto", "Röhre")];
+    pub const ALLE: [KompTyp; 8] =
+        [KompTyp::Klar, KompTyp::Punch, KompTyp::Klassik, KompTyp::Opto, KompTyp::Gesang, KompTyp::Master, KompTyp::Bus, KompTyp::Pumpen];
+    /// Namen der Tasten am Gerät: erste Zeile (Stil), zweite Zeile (Charakter). **Die eine
+    /// Stelle für die Namen.**
+    pub const NAMEN_ZEILEN: [(&'static str, &'static str); 8] = [
+        ("Klar", "Neutral"),
+        ("Punch", "Knackig"),
+        ("Klassik", "Feedback"),
+        ("Opto", "Weich"),
+        ("Gesang", "Vocal"),
+        ("Master", "Summe"),
+        ("Bus", "Kleber"),
+        ("Pumpen", "Atmen"),
+    ];
     /// Namen in einer Zeile (Parameterlisten, Automation, Versionsvergleich)
-    pub const NAMEN: [&'static str; 7] = ["Klar Digital", "VCA Studio", "FET Studio", "VCA Klassik", "VCA Bus", "FET Vintage", "Opto Röhre"];
+    pub const NAMEN: [&'static str; 8] = ["Klar", "Punch", "Klassik", "Opto", "Gesang", "Master", "Bus", "Pumpen"];
 
     pub fn name(self) -> &'static str {
         KompTyp::NAMEN[self as usize]
@@ -2246,7 +2276,7 @@ pub struct KompEinstellung {
 impl Default for KompEinstellung {
     fn default() -> Self {
         KompEinstellung {
-            typ: KompTyp::Digital,
+            typ: KompTyp::Klar,
             schwelle_db: -20.0,
             ratio: 2.0,
             makeup_db: 0.0,
@@ -2446,7 +2476,7 @@ pub mod komp_param {
 
     pub fn name(id: u32) -> Option<&'static str> {
         Some(match id {
-            TYP => "Schaltung",
+            TYP => "Stil",
             SCHWELLE => "Schwelle",
             RATIO => "Ratio",
             MAKEUP => "Make-up",
@@ -4150,6 +4180,35 @@ mod tests {
         // fehlende Felder: Werkseinstellung
         let k: EigenGeraet = serde_json::from_str(r#"{"art":"kompressor","ratio":8.0}"#).unwrap();
         assert_eq!(k, EigenGeraet::Kompressor(KompEinstellung { ratio: 8.0, ..Default::default() }));
+    }
+
+    /// OSY-62: Projekte mit den sieben alten Schaltungen (vor der Umbenennung) laden in den
+    /// nächstliegenden neuen Stil; gespeichert wird danach der neue Name.
+    #[test]
+    fn alte_kompressor_schaltungen_laden_in_neue_stile() {
+        for (alt, neu, json_neu) in [
+            ("digital", KompTyp::Klar, "klar"),
+            ("studio_vca", KompTyp::Klassik, "klassik"),
+            ("studio_fet", KompTyp::Punch, "punch"),
+            ("klassik_vca", KompTyp::Punch, "punch"),
+            ("bus_vca", KompTyp::Bus, "bus"),
+            ("vintage_fet", KompTyp::Pumpen, "pumpen"),
+            ("opto", KompTyp::Opto, "opto"),
+        ] {
+            let j = format!(r#"{{"art":"kompressor","typ":"{alt}","schwelle_db":-17.9,"ratio":2.8}}"#);
+            let g: EigenGeraet = serde_json::from_str(&j).unwrap_or_else(|e| panic!("{alt}: {e}"));
+            let EigenGeraet::Kompressor(k) = &g else { panic!("{alt}: kein Kompressor, sondern {g:?}") };
+            assert_eq!((k.typ, k.schwelle_db, k.ratio), (neu, -17.9, 2.8), "{alt}");
+            let wieder = serde_json::to_string(&g).unwrap();
+            assert!(wieder.contains(&format!(r#""typ":"{json_neu}""#)), "{alt}: {wieder}");
+        }
+        // jeder neue Stil kommt unverändert zurück
+        for t in KompTyp::ALLE {
+            let g = EigenGeraet::Kompressor(KompEinstellung { typ: t, ..Default::default() });
+            assert_eq!(serde_json::from_str::<EigenGeraet>(&serde_json::to_string(&g).unwrap()).unwrap(), g);
+        }
+        assert_eq!(KompTyp::NAMEN.len(), KompTyp::ALLE.len());
+        assert_eq!(KompTyp::NAMEN_ZEILEN.len(), KompTyp::ALLE.len());
     }
 
     #[test]

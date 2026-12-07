@@ -1242,13 +1242,14 @@ fn rack_klammer_info(pl: &Plugin) -> RackKlammerInfo {
             }
             Eg::Kompressor(k) => {
                 let modus = match k.typ {
-                    KompTyp::StudioVca => "VCA",
-                    KompTyp::KlassikVca => "KLASSIK",
-                    KompTyp::BusVca => "BUS",
+                    KompTyp::Klar => "KLAR",
+                    KompTyp::Punch => "PUNCH",
+                    KompTyp::Klassik => "KLASSIK",
                     KompTyp::Opto => "OPTO",
-                    KompTyp::StudioFet => "FET",
-                    KompTyp::VintageFet => "V-FET",
-                    KompTyp::Digital => "DIG",
+                    KompTyp::Gesang => "GESANG",
+                    KompTyp::Master => "MASTER",
+                    KompTyp::Bus => "BUS",
+                    KompTyp::Pumpen => "PUMPEN",
                 };
                 RackKlammerInfo {
                     linie: "B",

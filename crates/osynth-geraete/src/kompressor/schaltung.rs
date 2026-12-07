@@ -1,11 +1,11 @@
-//! Die sieben Schaltungstypen als Tabelle (`OSY-58` / Schärfung `OSY-72`). **Die eine Stelle,
-//! an der ein Typ nachjustiert wird.**
+//! Die acht Stile als Tabelle (`OSY-58`, Schärfung `OSY-72`, Stile nach Messung `OSY-62`).
+//! **Die eine Stelle, an der ein Stil nachjustiert wird.**
 //!
-//! Jede Zeile beschreibt, was einen Typ ausmacht: Topologie, Detektor, Knie, Ratio-Gesetz,
-//! Reduktionsgrenze, Zeitverhalten, Release & typ-spezifisches Auto-Release, Detektor-Voicing,
-//! subtiles Signalweg-Voicing (Option A: `Klar Digital` 100 % neutral & bitgleich, die sechs
-//! Analog-Typen mit subtilen Übertrager-/Schaltungs-Konturen ab Einschalten, Stille exakt `0.0`)
-//! und H2+H3+H5-Färbung mit Bass-Fluss- & Pegel-Abhängigkeit.
+//! Jede Zeile beschreibt, was einen Stil ausmacht: Topologie, Detektor (Spitze, RMS oder eine
+//! Mischung), Knie, Ratio-Gesetz, Reduktionsgrenze, Zeitverhalten, Release & stil-eigenes
+//! Auto-Release, Haltezeit und Detektor-Voicing. Signalweg-Voicing und Färbung (H2+H3+H5)
+//! bleiben als Bausteine erhalten; die Stile nach OSY-62 nutzen sie nicht (das Vorbild färbt
+//! nicht, siehe Messbericht).
 //!
 //! ## Kennzeichnung
 //! * **(B)** belegt (Handbuch / veröffentlichte Schaltungsdaten),
@@ -40,7 +40,10 @@ pub enum Detektor {
 pub enum Knie {
     /// Der Regler „Knie“ (0 … 1) bestimmt die Breite: `weg(knie) · KNIE_MAX_DB`.
     Regler(Weg),
-    /// Ratio-gekoppeltes Knie (`VCA Bus`, SSL-G-Geist): weich bei 2:1 (~14 dB bei Knie 0,5) →
+    /// Wie `Regler(Weg::Linear)`, aber nie schmäler als diese Breite in dB (Stil „Klar“: das
+    /// Vorbild hat auch bei Knie 0 ein weiches Knie von ~7,5 dB).
+    ReglerMin(f64),
+    /// Ratio-gekoppeltes Knie (SSL-G-Geist): weich bei 2:1 (~14 dB bei Knie 0,5) →
     /// hart bei 10:1 (~2 dB bei Knie 0,5); der Knie-Regler skaliert weiter von 0 (hart) bis 1.
     RatioGekoppelt,
     /// Festes Knie dieser Breite in dB, der Regler wirkt nicht.
@@ -56,13 +59,16 @@ pub enum Weg {
     Glocke,
     /// „Sanft logarithmisch“ (M), nur für die Ratio: `R' = 1 + 20 · ln(1 + (R − 1) / 20)`.
     Log,
+    /// Stil „Gesang“ (M), nur für die Ratio: `R' = 1 + 8 · (R − 1)`. Zusammen mit dem breiten
+    /// festen Knie trifft das die gemessene Kennlinie des Vorbilds bei 4:1 und 10:1 auf 0,34 dB.
+    Gesang,
 }
 
 impl Weg {
     pub fn normiert(self, n: f64) -> f64 {
         let n = n.clamp(0.0, 1.0);
         match self {
-            Weg::Linear | Weg::Log => n,
+            Weg::Linear | Weg::Log | Weg::Gesang => n,
             Weg::Glocke => n + 0.5 * (std::f64::consts::TAU * n).sin() / std::f64::consts::TAU,
         }
     }
@@ -118,9 +124,13 @@ pub const AUTO_RELEASE: ReleaseForm = ReleaseForm { anteil: 1.0, schnell: 0.5, l
 pub enum ReleaseArt {
     /// Ein- oder zweistufiger Halter ([`ZweiStufen`])
     Standard(ReleaseForm),
-    /// Physikalische T4B-Optozelle ([`crate::bausteine::huellkurve::OptoZelle`]) mit 50/50-Abfall
-    /// und Ladungsgedächtnis (bleibt auch bei Auto-Release aktiv!).
-    OptoZelle,
+    /// Optozelle ([`crate::bausteine::huellkurve::OptoZelle`]) mit weichem S-Attack. Mit
+    /// `gedaechtnis` das zweistufige T4B-Release (tiefe Haftstellen, länger nach langer Last),
+    /// ohne nur der schnelle, exponentielle Zweig (Stil „Opto“ nach Messung OSY-62).
+    OptoZelle { gedaechtnis: bool },
+    /// Konkaves, beschleunigendes Release (`1 − (t / T)²`): hält kurz oben und zieht dann
+    /// spürbar hoch (Stil „Pumpen“ nach Messung OSY-62: `tau_r2 ≈ 0,91`, 0 % nach ~1,15 · T).
+    Pumpen { faktor: f64, auto_faktor: f64 },
 }
 
 /// Filterkontur im internen Detektorweg (hinter dem benutzerseitigen Sidechain-Filter).
@@ -130,6 +140,8 @@ pub enum DetektorVoicing {
     Durchlass,
     /// Tiefen-Shelf zweiter Ordnung (Butterworth)
     TiefenShelf { hz: f64, db: f64 },
+    /// Tiefen-Shelf erster Ordnung: breite Neigung (Mittenfrequenz `hz`, Tiefen um `db`)
+    TiefenShelf1 { hz: f64, db: f64 },
     /// Höhen-Shelf zweiter Ordnung (z. B. R37-Präsenz-Emphasis bei Opto)
     HoehenShelf { hz: f64, db: f64 },
     /// Glocke zweiter Ordnung (z. B. Mitten-Fokus bei FET)
@@ -138,8 +150,8 @@ pub enum DetektorVoicing {
     Hochpass { hz: f64 },
 }
 
-/// Subtiles Signalweg-Voicing eines Schaltungstyps (Option A: `Klar Digital` ist Durchlass,
-/// die 6 Analog-Typen bringen ihre Übertrager-/Schaltungs-Kontur ab Einschalten mit;
+/// Subtiles Signalweg-Voicing eines Schaltungstyps (`DURCHLASS` ruht ohne Rechenkosten;
+/// als Baustein für Stile mit Übertrager-/Schaltungs-Kontur, derzeit von keinem Stil genutzt;
 /// 0 Samples Latenz, Stille exakt `0.0`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SignalVoicing {
@@ -242,6 +254,12 @@ pub struct Schaltung {
     pub typ: KompTyp,
     pub topologie: Topologie,
     pub detektor: Detektor,
+    /// Bei Spitzenwert-Messung: Anteil der Spitze an der Detektorleistung, der Rest ist das
+    /// RMS-Mittel (`P = a · Spitze² + (1 − a) · RMS²`). 1 = reine Spitze; ein Sinus misst
+    /// dann `10 · log10(a + (1 − a) / 2)` dB unter seiner Spitze.
+    pub spitze_anteil: f64,
+    /// Zeitkonstante des RMS-Mittels in ms, das bei `spitze_anteil < 1` beigemischt wird
+    pub mittel_ms: f64,
     pub knie: Knie,
     pub ratio: Weg,
     pub grenze: Grenze,
@@ -252,6 +270,9 @@ pub struct Schaltung {
     pub auto_release: ReleaseForm,
     /// Haltezeit in ms (gleitendes Maximum)
     pub halten_ms: f64,
+    /// Verzweigte Ballistik: Der Attack glättet nur das Ansteigen der Pegelminderung, das Release
+    /// folgt allein dem Halter (sonst entkoppelt: der Attack-Tiefpass wirkt auch im Release).
+    pub verzweigt: bool,
     /// Internes Detektor-Voicing
     pub detektor_voicing: DetektorVoicing,
     /// Subtiles Signalweg-Voicing (Option A: `Digital` = Durchlass)
@@ -260,263 +281,198 @@ pub struct Schaltung {
     pub klirr: Klirr,
 }
 
+/// Grenze aller Stile: 60 dB wie die größte Range des Vorbilds, hart (Messung OSY-62).
+const GRENZE_60: Grenze = Grenze { db: 60.0, exponent: 0.0, weich: 0.0 };
+
+/// Release-Form mit Übergang (Aufladen der langsamen Stufe) über das Dreifache des Reglers,
+/// 100 ms … 2 s: nach 30 ms Last ist sie kaum geladen, nach 2 s voll.
+const fn zweistufig(schnell: f64, langsam: f64) -> ReleaseForm {
+    ReleaseForm { anteil: 1.0, schnell, langsam, uebergang: 3.0, uebergang_ms: (100.0, 2000.0) }
+}
+
+/// Einstufiges Release mit `faktor` · Regler.
+const fn einstufig(faktor: f64) -> ReleaseForm {
+    ReleaseForm { anteil: 0.0, schnell: faktor, langsam: faktor, uebergang: 1.0, uebergang_ms: (50.0, 1000.0) }
+}
+
 /// Die Tabelle, in der Reihenfolge von [`KompTyp::ALLE`].
-pub static SCHALTUNGEN: [Schaltung; 7] = [
-    // 0. Klar Digital: 100 % klinisch neutral, bei Ratio 1:1 bitgleich, THD < −140 dB.
+///
+/// Alle Zahlen **(M)**: Black-Box-Messung des Vorbilds am Messplatz (Audio rein, Audio raus,
+/// `tools/messplatz/proc3_vergleich.py`), Bezug Schwelle −24 dB, 4:1, Knie 0, Attack 10 ms,
+/// Release 100 ms, Sprung −40 → −6 dBFS. Die Zielwerte stehen je Zeile im Kommentar, die
+/// erreichten in `docs/messungen/geraete/kompressor/proc3-vergleich.md`.
+///
+/// Das Vorbild färbt in keinem Stil (Signalweg bei 1:1 neutral, Obertöne nur aus der Regelung
+/// selbst); darum haben alle Stile `SignalVoicing::DURCHLASS` und `Klirr::KEINER`. Färbung gibt
+/// es über die Stufe „Verzerrung“.
+pub static SCHALTUNGEN: [Schaltung; 8] = [
+    // 0. Klar (Vorbild „Clean“): Detektor zwischen Spitze und RMS (Sinus misst ~2 dB unter der
+    // Spitze), eigenes Mindestknie ~7,5 dB, Attack t63 5,9 ms, Release 36 ms nach 30 ms bzw.
+    // 66 ms nach 2 s Last (1,8×), Auto 47 / 86 ms. Bei 1:1 bitgleich.
     Schaltung {
-        typ: KompTyp::Digital,
+        typ: KompTyp::Klar,
         topologie: Topologie::Vorwaerts,
         detektor: Detektor::Waehlbar { rms_ms: 20.0 },
-        knie: Knie::Regler(Weg::Glocke),
+        spitze_anteil: 0.26,
+        mittel_ms: 8.0,
+        knie: Knie::ReglerMin(7.5),
         ratio: Weg::Linear,
-        grenze: Grenze { db: 48.0, exponent: 0.15, weich: 0.1 },
-        zeiten: Zeiten::Regler { attack: 1.0, release: 1.0 },
-        release: ReleaseArt::Standard(ReleaseForm::EINFACH),
-        auto_release: AUTO_RELEASE,
-        halten_ms: 15.0,
+        grenze: GRENZE_60,
+        zeiten: Zeiten::Regler { attack: 0.50, release: 1.0 },
+        release: ReleaseArt::Standard(zweistufig(0.18, 0.52)),
+        auto_release: zweistufig(0.30, 0.74),
+        halten_ms: 0.0,
+        verzweigt: false,
         detektor_voicing: DetektorVoicing::Durchlass,
         signal_voicing: SignalVoicing::DURCHLASS,
         klirr: Klirr::KEINER,
     },
-    // 1. VCA Studio (Focusrite-Red-3-Geist): schneller, moderner, druckvoller Feedback-VCA.
-    // Attack ~2–4 ms @ 10 ms / 4:1, weiches 12-dB-Knie, straff H3-betont (H3 > H2 + 6 dB),
-    // leicht offener (+0,75 dB @ 5,5 kHz).
+    // 1. Punch (Vorbild „Punch“): Sinus misst ~1,1 dB unter der Spitze, Knie wie eingestellt,
+    // Attack t63 6,4 ms, Release fest 61 ms (keine Programmabhängigkeit, rein exponentiell),
+    // Auto 45 ms.
     Schaltung {
-        typ: KompTyp::StudioVca,
-        topologie: Topologie::Rueckwaerts,
-        detektor: Detektor::Spitze,
-        knie: Knie::Fest(12.0),
-        ratio: Weg::Glocke,
-        grenze: Grenze { db: 36.0, exponent: 1.35, weich: 0.2 },
-        zeiten: Zeiten::Regler { attack: 1.10, release: 0.52 },
-        release: ReleaseArt::Standard(ReleaseForm::EINFACH),
-        auto_release: ReleaseForm { anteil: 0.90, schnell: 0.45, langsam: 3.2, uebergang: 2.2, uebergang_ms: (90.0, 1500.0) },
-        halten_ms: 2.2,
-        detektor_voicing: DetektorVoicing::TiefenShelf { hz: 150.0, db: 1.5 },
-        signal_voicing: SignalVoicing {
-            hp_hz: 0.0,
-            lp_hz: 0.0,
-            ton_art: SignalTonArt::HoehenShelf,
-            ton_hz: 5_500.0,
-            ton_db: 0.75,
-            ton_q: 0.707,
-        },
-        klirr: Klirr {
-            h2_grund: 0.0003,
-            h2_fest: 0.0002,
-            h2_je_db: 0.00018,
-            h2_max: 0.005,
-            h3_grund: 0.0014,
-            fest: 0.0012,
-            je_db: 0.00095,
-            einsatz_je_db: 0.0,
-            h5: 0.25,
-            max: 0.025,
-            pegel_einfluss: 0.35,
-            fluss_hz: 200.0,
-            fluss_db: 2.2,
-            hoehen_daempfung_hz: 13_000.0,
-        },
-    },
-    // 2. FET Studio (1176 Blackface D/E): ultra-schneller Transienten-Snap (< 1 ms @ 10 ms / 4:1),
-    // kurzes Halten 0,8 ms, deutlich H2 + H3 (~−34/−36 dBc), straffer Sub-Cut 30 Hz + Präsenz @ 3,2 kHz.
-    Schaltung {
-        typ: KompTyp::StudioFet,
-        topologie: Topologie::Rueckwaerts,
-        detektor: Detektor::Spitze,
-        knie: Knie::Fest(6.0),
-        ratio: Weg::Linear,
-        grenze: Grenze { db: 26.0, exponent: 0.6, weich: 0.2 },
-        zeiten: Zeiten::FetRegler { attack_faktor: 0.18, release: 0.58 },
-        release: ReleaseArt::Standard(ReleaseForm::EINFACH),
-        auto_release: ReleaseForm { anteil: 0.85, schnell: 0.35, langsam: 2.8, uebergang: 1.8, uebergang_ms: (60.0, 1200.0) },
-        halten_ms: 0.9,
-        detektor_voicing: DetektorVoicing::Glocke { hz: 2_600.0, db: 1.4, q: 0.80 },
-        signal_voicing: SignalVoicing {
-            hp_hz: 26.0,
-            lp_hz: 0.0,
-            ton_art: SignalTonArt::Glocke,
-            ton_hz: 3_200.0,
-            ton_db: 0.9,
-            ton_q: 0.90,
-        },
-        klirr: Klirr {
-            h2_grund: 0.0025,
-            h2_fest: 0.0020,
-            h2_je_db: 0.0014,
-            h2_max: 0.040,
-            h3_grund: 0.0030,
-            fest: 0.0025,
-            je_db: 0.0018,
-            einsatz_je_db: 0.0,
-            h5: 0.28,
-            max: 0.045,
-            pegel_einfluss: 0.45,
-            fluss_hz: 220.0,
-            fluss_db: 2.8,
-            hoehen_daempfung_hz: 12_000.0,
-        },
-    },
-    // 3. VCA Klassik (dbx-160-Punch): Feed-Forward RMS 28 ms, straffes 3,5-dB-Knie,
-    // markanter Transienten-Durchlass, trockener Punch (+0,8 dB @ 100 Hz), straffe H3 + RMS-Ripple.
-    Schaltung {
-        typ: KompTyp::KlassikVca,
-        topologie: Topologie::Vorwaerts,
-        detektor: Detektor::Rms { rms_ms: 28.0 },
-        knie: Knie::Fest(3.5),
-        ratio: Weg::Linear,
-        grenze: Grenze { db: 44.0, exponent: 0.15, weich: 0.1 },
-        zeiten: Zeiten::Automatik,
-        release: ReleaseArt::Standard(ReleaseForm::EINFACH),
-        auto_release: ReleaseForm::EINFACH,
-        halten_ms: 0.0,
-        detektor_voicing: DetektorVoicing::TiefenShelf { hz: 120.0, db: 1.0 },
-        signal_voicing: SignalVoicing {
-            hp_hz: 0.0,
-            lp_hz: 0.0,
-            ton_art: SignalTonArt::Glocke,
-            ton_hz: 100.0,
-            ton_db: 1.0,
-            ton_q: 0.85,
-        },
-        klirr: Klirr {
-            h2_grund: 0.0005,
-            h2_fest: 0.0003,
-            h2_je_db: 0.00018,
-            h2_max: 0.006,
-            h3_grund: 0.0022,
-            fest: 0.0020,
-            je_db: 0.0011,
-            einsatz_je_db: 0.0,
-            h5: 0.18,
-            max: 0.025,
-            pegel_einfluss: 0.35,
-            fluss_hz: 180.0,
-            fluss_db: 2.2,
-            hoehen_daempfung_hz: 12_500.0,
-        },
-    },
-    // 4. VCA Bus (SSL G-Bus): Feed-Forward Peak, ratio-gekoppeltes Knie (weich bei 2:1 → hart bei 10:1),
-    // echtes SSL-Auto-Release, Sub-HPF im Detektor (~75 Hz, damit Kicks den Mixbus nicht zerdrücken!),
-    // symmetrische H3-Glue-Sättigung (H3 > H2 + 6 dB) mit Bass-Fluss + seidige Air (+0,7 dB @ 10 kHz).
-    Schaltung {
-        typ: KompTyp::BusVca,
+        typ: KompTyp::Punch,
         topologie: Topologie::Vorwaerts,
         detektor: Detektor::Spitze,
-        knie: Knie::RatioGekoppelt,
-        ratio: Weg::Linear,
-        grenze: Grenze { db: 48.0, exponent: 0.0, weich: 0.1 },
-        zeiten: Zeiten::Regler { attack: 0.92, release: 0.80 },
-        release: ReleaseArt::Standard(ReleaseForm::EINFACH),
-        auto_release: ReleaseForm { anteil: 0.94, schnell: 0.38, langsam: 9.5, uebergang: 1.15, uebergang_ms: (75.0, 1400.0) },
-        halten_ms: 2.5,
-        detektor_voicing: DetektorVoicing::Hochpass { hz: 75.0 },
-        signal_voicing: SignalVoicing {
-            hp_hz: 24.0,
-            lp_hz: 0.0,
-            ton_art: SignalTonArt::HoehenShelf,
-            ton_hz: 10_000.0,
-            ton_db: 0.7,
-            ton_q: 0.707,
-        },
-        klirr: Klirr {
-            h2_grund: 0.0008,
-            h2_fest: 0.0020,
-            h2_je_db: 0.00012,
-            h2_max: 0.007,
-            h3_grund: 0.0038,
-            fest: 0.0110,
-            je_db: 0.00055,
-            einsatz_je_db: 0.0,
-            h5: 0.25,
-            max: 0.030,
-            pegel_einfluss: 0.40,
-            fluss_hz: 240.0,
-            fluss_db: 4.0,
-            hoehen_daempfung_hz: 12_000.0,
-        },
-    },
-    // 5. FET Vintage (1176 Blue Stripe / Rev A): rauer, aggressiver Rock-/Parallel-Smash!
-    // Ultra-schnell (< 0,8 ms @ 10 ms / 4:1), aggressives Release, kurzes Halten 0,5 ms,
-    // stärkster Klirr aller 7 Typen (H2 + H3 + H5, THD ∈ [−30, −22] dBc), Mitten-Biss +1,6 dB @ 2 kHz,
-    // HPF 38 Hz + LP 13 kHz.
-    Schaltung {
-        typ: KompTyp::VintageFet,
-        topologie: Topologie::Rueckwaerts,
-        detektor: Detektor::Spitze,
+        spitze_anteil: 0.55,
+        mittel_ms: 6.0,
         knie: Knie::Regler(Weg::Linear),
         ratio: Weg::Linear,
-        grenze: Grenze { db: 19.0, exponent: 0.0, weich: 0.55 },
-        zeiten: Zeiten::FetRegler { attack_faktor: 0.10, release: 0.30 },
-        release: ReleaseArt::Standard(ReleaseForm::EINFACH),
-        auto_release: ReleaseForm { anteil: 0.80, schnell: 0.30, langsam: 3.6, uebergang: 1.5, uebergang_ms: (60.0, 1200.0) },
-        halten_ms: 0.5,
-        detektor_voicing: DetektorVoicing::Glocke { hz: 1_650.0, db: 2.6, q: 0.78 },
-        signal_voicing: SignalVoicing {
-            hp_hz: 42.0,
-            lp_hz: 11_500.0,
-            ton_art: SignalTonArt::Glocke,
-            ton_hz: 2_000.0,
-            ton_db: 1.75,
-            ton_q: 0.82,
-        },
-        klirr: Klirr {
-            h2_grund: 0.0120,
-            h2_fest: 0.0230,
-            h2_je_db: 0.0032,
-            h2_max: 0.085,
-            h3_grund: 0.0100,
-            fest: 0.0190,
-            je_db: 0.0032,
-            einsatz_je_db: 0.0,
-            h5: 0.32,
-            max: 0.075,
-            pegel_einfluss: 0.55,
-            fluss_hz: 280.0,
-            fluss_db: 4.5,
-            hoehen_daempfung_hz: 9_500.0,
-        },
+        grenze: GRENZE_60,
+        zeiten: Zeiten::Regler { attack: 0.58, release: 1.0 },
+        release: ReleaseArt::Standard(einstufig(0.55)),
+        auto_release: einstufig(0.38),
+        halten_ms: 0.0,
+        verzweigt: false,
+        detektor_voicing: DetektorVoicing::Durchlass,
+        signal_voicing: SignalVoicing::DURCHLASS,
+        klirr: Klirr::KEINER,
     },
-    // 6. Opto Röhre (LA-2A-Geist): Feedback + 12 ms RMS-Detektor + physikalische T4B-OptoZelle
-    // (weicher S-Attack > 14 ms @ 10 ms / 4:1, 50/50-Abfall + Gedächtnis-Release, bleibt auch bei
-    // Auto-Release aktiv!), stark H2-dominant (H2 ≥ H3 + 8 dB, H2 ∈ [−36, −26] dBc),
-    // R37-Präsenz-Emphasis im Detektor, warme Tiefmitten (+1,3 dB @ 220 Hz) + seidiger LP 14 kHz.
+    // 2. Klassik (Vorbild „Classic“): rückgekoppelt, festes Knie ~4 dB (Regler wirkt nicht),
+    // Sinus ~1 dB unter der Spitze, Attack t63 7,2 ms mit langem Auslauf (t10–90 32 ms),
+    // Release 71 ms nach 30 ms, 398 ms nach 2 s (5,6×), Auto 74 / 363 ms.
+    Schaltung {
+        typ: KompTyp::Klassik,
+        topologie: Topologie::Rueckwaerts,
+        detektor: Detektor::Spitze,
+        spitze_anteil: 0.59,
+        mittel_ms: 24.0,
+        knie: Knie::Fest(4.0),
+        ratio: Weg::Linear,
+        grenze: GRENZE_60,
+        zeiten: Zeiten::Regler { attack: 2.4, release: 1.0 },
+        release: ReleaseArt::Standard(ReleaseForm { anteil: 1.0, schnell: 0.56, langsam: 3.95, uebergang: 1.5, uebergang_ms: (70.0, 1500.0) }),
+        auto_release: ReleaseForm { anteil: 1.0, schnell: 0.62, langsam: 3.55, uebergang: 1.5, uebergang_ms: (70.0, 1500.0) },
+        halten_ms: 0.0,
+        verzweigt: false,
+        detektor_voicing: DetektorVoicing::Durchlass,
+        signal_voicing: SignalVoicing::DURCHLASS,
+        klirr: Klirr::KEINER,
+    },
+    // 3. Opto (Vorbild „Opto“): Optozelle mit weichem S-Attack (t63 7,7 ms, t10–90 25 ms),
+    // Release 55 ms ohne Gedächtnis (2 s ÷ 30 ms = 1,04), Detektor geneigt: 50 Hz −1,2 dB,
+    // 6 kHz +0,6 dB gegen 1 kHz (Tiefen-Shelf 1. Ordnung, 715 Hz, −1,55 dB).
     Schaltung {
         typ: KompTyp::Opto,
-        topologie: Topologie::Rueckwaerts,
-        detektor: Detektor::Rms { rms_ms: 12.0 },
+        topologie: Topologie::Vorwaerts,
+        detektor: Detektor::Spitze,
+        spitze_anteil: 1.0,
+        mittel_ms: 20.0,
         knie: Knie::Regler(Weg::Linear),
-        ratio: Weg::Log,
-        grenze: Grenze { db: 41.0, exponent: 0.0, weich: 0.3 },
-        zeiten: Zeiten::Regler { attack: 4.8, release: 1.0 },
-        release: ReleaseArt::OptoZelle,
+        ratio: Weg::Linear,
+        grenze: GRENZE_60,
+        zeiten: Zeiten::Regler { attack: 0.70, release: 0.78 },
+        release: ReleaseArt::OptoZelle { gedaechtnis: false },
         auto_release: ReleaseForm::EINFACH,
-        halten_ms: 0.0,
-        detektor_voicing: DetektorVoicing::HoehenShelf { hz: 2_400.0, db: 4.0 },
-        signal_voicing: SignalVoicing {
-            hp_hz: 0.0,
-            lp_hz: 14_000.0,
-            ton_art: SignalTonArt::Glocke,
-            ton_hz: 220.0,
-            ton_db: 1.3,
-            ton_q: 0.70,
-        },
-        klirr: Klirr {
-            h2_grund: 0.0075,
-            h2_fest: 0.0110,
-            h2_je_db: 0.0020,
-            h2_max: 0.065,
-            h3_grund: 0.0014,
-            fest: 0.0024,
-            je_db: 0.00045,
-            einsatz_je_db: 0.0012,
-            h5: 0.20,
-            max: 0.015,
-            pegel_einfluss: 0.50,
-            fluss_hz: 260.0,
-            fluss_db: 4.6,
-            hoehen_daempfung_hz: 9_000.0,
-        },
+        halten_ms: 4.0,
+        verzweigt: false,
+        detektor_voicing: DetektorVoicing::TiefenShelf1 { hz: 715.0, db: -1.55 },
+        signal_voicing: SignalVoicing::DURCHLASS,
+        klirr: Klirr::KEINER,
+    },
+    // 4. Gesang (Vorbild „Vocal“): Knie fest ~43 dB (setzt weit unter der Schwelle ein),
+    // wirksame Ratio 1 + 8 · (R − 1), langsamer Attack (t63 18,7 ms, t10–90 123 ms), Release
+    // 16 ms nach 30 ms, 142 ms nach 2 s (8,9×), Auto 12 / 115 ms.
+    Schaltung {
+        typ: KompTyp::Gesang,
+        topologie: Topologie::Vorwaerts,
+        detektor: Detektor::Spitze,
+        spitze_anteil: 1.0,
+        mittel_ms: 20.0,
+        knie: Knie::Fest(43.0),
+        ratio: Weg::Gesang,
+        grenze: GRENZE_60,
+        zeiten: Zeiten::Regler { attack: 1.9, release: 1.0 },
+        release: ReleaseArt::Standard(ReleaseForm { anteil: 1.0, schnell: 0.10, langsam: 1.4, uebergang: 2.0, uebergang_ms: (80.0, 1800.0) }),
+        auto_release: ReleaseForm { anteil: 1.0, schnell: 0.07, langsam: 1.15, uebergang: 2.0, uebergang_ms: (80.0, 1800.0) },
+        halten_ms: 5.0,
+        verzweigt: true,
+        detektor_voicing: DetektorVoicing::Durchlass,
+        signal_voicing: SignalVoicing::DURCHLASS,
+        klirr: Klirr::KEINER,
+    },
+    // 5. Master (Vorbild „Mastering“): genaue Kennlinie (Spitze, Knie wie eingestellt), Attack
+    // t63 11 ms, Release langsam und ruhig: 196 ms nach 30 ms, 266 ms nach 2 s (1,4×), Auto
+    // 207 / 278 ms, praktisch ohne Regel-Klirr (Haltezeit überbrückt tiefe Töne).
+    Schaltung {
+        typ: KompTyp::Master,
+        topologie: Topologie::Vorwaerts,
+        detektor: Detektor::Spitze,
+        spitze_anteil: 1.0,
+        mittel_ms: 20.0,
+        knie: Knie::Regler(Weg::Linear),
+        ratio: Weg::Linear,
+        grenze: GRENZE_60,
+        zeiten: Zeiten::Regler { attack: 1.05, release: 1.0 },
+        release: ReleaseArt::Standard(zweistufig(1.75, 2.45)),
+        auto_release: zweistufig(1.85, 2.55),
+        halten_ms: 12.0,
+        verzweigt: false,
+        detektor_voicing: DetektorVoicing::Durchlass,
+        signal_voicing: SignalVoicing::DURCHLASS,
+        klirr: Klirr::KEINER,
+    },
+    // 6. Bus (Vorbild „Bus“): genaue Kennlinie, schneller Attack (t63 4,3 ms), Release 59 ms
+    // nach 30 ms, 353 ms nach 2 s (6×), Auto 55 / 354 ms, Detektor mit leicht zurückgenommenem
+    // Bass (50 Hz −0,5 dB: Tiefen-Shelf 1. Ordnung, 150 Hz, −0,3 dB, dazu die Welligkeit bei 50 Hz).
+    Schaltung {
+        typ: KompTyp::Bus,
+        topologie: Topologie::Vorwaerts,
+        detektor: Detektor::Spitze,
+        spitze_anteil: 1.0,
+        mittel_ms: 20.0,
+        knie: Knie::Regler(Weg::Linear),
+        ratio: Weg::Linear,
+        grenze: GRENZE_60,
+        zeiten: Zeiten::Regler { attack: 0.42, release: 1.0 },
+        release: ReleaseArt::Standard(zweistufig(0.55, 3.45)),
+        auto_release: zweistufig(0.50, 3.45),
+        halten_ms: 1.0,
+        verzweigt: false,
+        detektor_voicing: DetektorVoicing::TiefenShelf1 { hz: 150.0, db: -0.3 },
+        signal_voicing: SignalVoicing::DURCHLASS,
+        klirr: Klirr::KEINER,
+    },
+    // 7. Pumpen (Vorbild „Pumping“): genaue Kennlinie, sehr schneller Attack (t63 2,7 ms, bei
+    // Regler 1 ms 0,36 ms), festes Release 87 ms (Auto 99 ms), kaum Regel-Klirr, Detektor-
+    // Hochpass ~9 Hz.
+    Schaltung {
+        typ: KompTyp::Pumpen,
+        topologie: Topologie::Vorwaerts,
+        detektor: Detektor::Spitze,
+        spitze_anteil: 1.0,
+        mittel_ms: 20.0,
+        knie: Knie::Regler(Weg::Linear),
+        ratio: Weg::Linear,
+        grenze: GRENZE_60,
+        zeiten: Zeiten::Regler { attack: 0.26, release: 1.0 },
+        release: ReleaseArt::Pumpen { faktor: 1.05, auto_faktor: 1.20 },
+        auto_release: ReleaseForm::EINFACH,
+        halten_ms: 3.5,
+        verzweigt: false,
+        detektor_voicing: DetektorVoicing::Hochpass { hz: 9.0 },
+        signal_voicing: SignalVoicing::DURCHLASS,
+        klirr: Klirr::KEINER,
     },
 ];
 
@@ -535,6 +491,7 @@ impl Schaltung {
     pub fn knie_db(&self, knee: f64, ratio: f64) -> f64 {
         match self.knie {
             Knie::Regler(weg) => weg.normiert(knee) * KNIE_MAX_DB,
+            Knie::ReglerMin(min) => (knee.clamp(0.0, 1.0) * KNIE_MAX_DB).max(min),
             Knie::RatioGekoppelt => {
                 // SSL-G-Bus: weiches Knie bei 2:1 (Faktor 1,0 → ~14 dB bei knee 0,5),
                 // mittel bei 4:1 (~10 dB), hart bei 10:1+ (Faktor 0,14 → ~2 dB bei knee 0,5).
@@ -556,6 +513,7 @@ impl Schaltung {
                 None => r,
             },
             Weg::Log => 1.0 + 20.0 * (1.0 + (r - 1.0) / 20.0).ln(),
+            Weg::Gesang => 1.0 + 8.0 * (r - 1.0),
         }
     }
 
@@ -604,7 +562,7 @@ impl Schaltung {
 pub fn regler_verfuegbar(typ: KompTyp, param_id: u32) -> bool {
     let s = Schaltung::von(typ);
     match param_id {
-        komp_param::KNEE => matches!(s.knie, Knie::Regler(_) | Knie::RatioGekoppelt),
+        komp_param::KNEE => matches!(s.knie, Knie::Regler(_) | Knie::ReglerMin(_) | Knie::RatioGekoppelt),
         komp_param::ATTACK | komp_param::RELEASE | komp_param::AUTO_RELEASE => matches!(s.zeiten, Zeiten::Regler { .. } | Zeiten::FetRegler { .. }),
         komp_param::MESSART => matches!(s.detektor, Detektor::Waehlbar { .. }),
         id => id < komp_param::ANZAHL,
@@ -619,6 +577,10 @@ mod tests {
     fn tabelle_folgt_der_reihenfolge_der_typen() {
         for t in KompTyp::ALLE {
             assert_eq!(Schaltung::von(t).typ, t);
+            let s = Schaltung::von(t);
+            assert!((0.0..=1.0).contains(&s.spitze_anteil), "{t:?}");
+            // Das Vorbild färbt in keinem Stil
+            assert!(!s.signal_voicing.aktiv() && !s.klirr.aktiv(), "{t:?} färbt");
         }
     }
 
@@ -626,11 +588,11 @@ mod tests {
     fn regler_je_typ() {
         use KompTyp::*;
         for t in KompTyp::ALLE {
-            assert_eq!(regler_verfuegbar(t, komp_param::KNEE), matches!(t, Digital | BusVca | VintageFet | Opto), "{t:?} Knie");
-            assert_eq!(regler_verfuegbar(t, komp_param::ATTACK), t != KlassikVca, "{t:?} Attack");
-            assert_eq!(regler_verfuegbar(t, komp_param::RELEASE), t != KlassikVca);
-            assert_eq!(regler_verfuegbar(t, komp_param::AUTO_RELEASE), t != KlassikVca);
-            assert_eq!(regler_verfuegbar(t, komp_param::MESSART), t == Digital);
+            assert_eq!(regler_verfuegbar(t, komp_param::KNEE), !matches!(t, Klassik | Gesang), "{t:?} Knie");
+            assert!(regler_verfuegbar(t, komp_param::ATTACK), "{t:?} Attack");
+            assert!(regler_verfuegbar(t, komp_param::RELEASE));
+            assert!(regler_verfuegbar(t, komp_param::AUTO_RELEASE));
+            assert_eq!(regler_verfuegbar(t, komp_param::MESSART), t == Klar);
             for id in [komp_param::SCHWELLE, komp_param::RATIO, komp_param::MAKEUP, komp_param::MIX, komp_param::LIMITER, komp_param::SC_FILTER] {
                 assert!(regler_verfuegbar(t, id));
             }
@@ -640,14 +602,10 @@ mod tests {
 
     #[test]
     fn grenzen_wie_gemessen() {
-        let soll = [48.0, 36.0, 26.0, 44.0, 48.0, 19.0, 41.0];
-        for (t, g) in KompTyp::ALLE.into_iter().zip(soll) {
-            assert!((Schaltung::von(t).grenze_db(30.0) - g).abs() < 1e-9, "{t:?}");
+        for t in KompTyp::ALLE {
+            assert_eq!(Schaltung::von(t).grenze_db(30.0), 60.0, "{t:?}");
+            assert_eq!(Schaltung::von(t).grenze_db(1.5), 60.0, "{t:?}");
         }
-        let g = Schaltung::von(KompTyp::StudioVca).grenze_db(1.3);
-        assert!((g - 5.0).abs() < 0.3, "Studio-VCA bei 1,3:1: {g} dB");
-        assert_eq!(Schaltung::von(KompTyp::VintageFet).grenze_db(1.5), 19.0);
-        assert_eq!(Schaltung::von(KompTyp::Digital).grenze_db(1.0), 0.0);
     }
 
     #[test]
@@ -669,30 +627,34 @@ mod tests {
             let mut vor = 1.0;
             for r in [1.4, 2.0, 3.0, 5.0, 8.0, 12.0, 20.0, 30.0] {
                 let w = s.ratio_wirksam(r);
-                assert!(w > vor && w <= 30.0 + 1e-9, "{t:?}: {r} → {w}");
+                assert!(w > vor, "{t:?}: {r} → {w}");
                 vor = w;
             }
             assert!(s.steigung(30.0) <= STEIGUNG_MAX);
         }
-        assert_eq!(Schaltung::von(KompTyp::Digital).ratio_wirksam(4.0), 4.0);
-        let o = Schaltung::von(KompTyp::Opto);
-        assert!((o.ratio_wirksam(2.0) - 2.0).abs() < 0.05 && o.ratio_wirksam(30.0) < 20.0);
+        assert_eq!(Schaltung::von(KompTyp::Klar).ratio_wirksam(4.0), 4.0);
+        // Gesang: 4:1 wirkt wie 25:1 (gemessen ~ 12 … 25:1 im oberen Knie)
+        assert_eq!(Schaltung::von(KompTyp::Gesang).ratio_wirksam(4.0), 25.0);
     }
 
     #[test]
-    fn knie_fest_regler_und_bus_ratio_gekoppelt() {
-        assert_eq!(Schaltung::von(KompTyp::StudioVca).knie_db(0.0, 4.0), 12.0);
-        assert_eq!(Schaltung::von(KompTyp::StudioVca).knie_db(1.0, 4.0), 12.0);
-        assert_eq!(Schaltung::von(KompTyp::KlassikVca).knie_db(0.5, 4.0), 3.5);
-        // BusVca: weich bei 2:1, hart bei 10:1
-        let bus = Schaltung::von(KompTyp::BusVca);
+    fn knie_fest_regler_und_mindestknie() {
+        assert_eq!(Schaltung::von(KompTyp::Klassik).knie_db(0.0, 4.0), 4.0);
+        assert_eq!(Schaltung::von(KompTyp::Klassik).knie_db(1.0, 4.0), 4.0);
+        assert_eq!(Schaltung::von(KompTyp::Gesang).knie_db(0.3, 10.0), 43.0);
+        let klar = Schaltung::von(KompTyp::Klar);
+        assert_eq!(klar.knie_db(0.0, 4.0), 7.5);
+        assert!((klar.knie_db(0.4, 4.0) - 12.0).abs() < 1e-9);
+        assert!((klar.knie_db(1.0, 4.0) - KNIE_MAX_DB).abs() < 1e-9);
+        for t in [KompTyp::Punch, KompTyp::Opto, KompTyp::Master, KompTyp::Bus, KompTyp::Pumpen] {
+            let s = Schaltung::von(t);
+            assert_eq!(s.knie_db(0.0, 4.0), 0.0, "{t:?}");
+            assert!((s.knie_db(0.4, 4.0) - 12.0).abs() < 1e-9, "{t:?}");
+        }
+        // Ratio-gekoppeltes Knie bleibt als Baustein: weich bei 2:1, hart bei 10:1
+        let mut bus = *Schaltung::von(KompTyp::Bus);
+        bus.knie = Knie::RatioGekoppelt;
         assert!((bus.knie_db(0.5, 2.0) - 14.0).abs() < 0.5);
         assert!(bus.knie_db(0.5, 10.0) < 2.5);
-        assert_eq!(bus.knie_db(0.0, 2.0), 0.0);
-        let d = Schaltung::von(KompTyp::Digital);
-        assert_eq!(d.knie_db(0.0, 4.0), 0.0);
-        assert!((d.knie_db(1.0, 4.0) - KNIE_MAX_DB).abs() < 1e-9);
-        assert!((d.knie_db(0.5, 4.0) - 15.0).abs() < 1e-9);
-        assert!(d.knie_db(0.1, 4.0) > 3.0);
     }
 }

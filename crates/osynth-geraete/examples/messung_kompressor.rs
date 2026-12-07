@@ -159,7 +159,7 @@ fn zeiten(a: &mut Ablage) {
     // Digital: Nennwert gegen Messwert über den Reglerweg
     let mut zeilen = Vec::new();
     for (att, rel) in [(1.0, 20.0), (5.0, 50.0), (10.0, 100.0), (20.0, 200.0), (50.0, 500.0), (100.0, 1000.0), (200.0, 2000.0)] {
-        let mut e = einstellung(KompTyp::Digital);
+        let mut e = einstellung(KompTyp::Klar);
         (e.schwelle_db, e.ratio, e.knee, e.attack_ms, e.release_ms) = (-40.0, 4.0, 0.0, att, rel);
         let s = sprung_messen(&e, -60.0, -20.0, (att * 12.0 / 1000.0f64).max(0.5), (rel * 8.0 / 1000.0f64).max(0.5));
         zeilen.push(format!("{att},{rel},{:.3},{:.3},{:.3},{:.3}", s.attack_63, s.attack_10_90, s.release_63, s.release_90_10));
@@ -169,7 +169,7 @@ fn zeiten(a: &mut Ablage) {
     // Klassik-VCA: Zeiten nur aus dem Pegelsprung (Vergleich mit dem Handbuch der Hardware)
     // Beide Pegel liegen über dem Knie (Schwelle −50 dB, unterer Pegel −40 dB RMS), damit die
     // Pegelminderung dem Detektorpegel geradlinig folgt wie beim harten Knie der Hardware.
-    let mut e = einstellung(KompTyp::KlassikVca);
+    let mut e = einstellung(KompTyp::Klassik);
     (e.schwelle_db, e.ratio) = (-50.0, 30.0);
     for sprung in [10.0, 20.0, 30.0] {
         let s = sprung_messen(&e, -37.0, -37.0 + sprung, 1.0, 1.5);
@@ -181,7 +181,7 @@ fn zeiten(a: &mut Ablage) {
         let unten = s.gr[s.gr.len() - 100];
         let (g1, g2) = (unten + 0.8 * (s.gr_ende - unten), unten + 0.2 * (s.gr_ende - unten));
         let (i1, i2) = (erreicht(&s.gr, s.runter + 96, g1, false).unwrap(), erreicht(&s.gr, s.runter + 96, g2, false).unwrap());
-        a.zahl(&format!("klassik_release_db_je_s_sprung_{sprung}"), (g1 - g2) / ((i2 - i1) as f64 / SR) / Schaltung::von(KompTyp::KlassikVca).steigung(30.0));
+        a.zahl(&format!("klassik_release_db_je_s_sprung_{sprung}"), (g1 - g2) / ((i2 - i1) as f64 / SR) / Schaltung::von(KompTyp::Klassik).steigung(30.0));
     }
 }
 
@@ -302,7 +302,7 @@ fn aliasing(a: &mut Ablage) {
     for v in [Verzerrung::Weich, Verzerrung::Hart, Verzerrung::Clip] {
         for hz in [1000.0, 3000.0, 5000.0, 10_000.0] {
             for ueber in [6.0, 12.0] {
-                let mut e = einstellung(KompTyp::Digital);
+                let mut e = einstellung(KompTyp::Klar);
                 (e.ratio, e.verzerrung) = (1.0, v);
                 let kk = linie_bei(hz);
                 let x = sinus(linie_hz(kk), ueber, 4 * N);
@@ -324,7 +324,7 @@ fn aliasing(a: &mut Ablage) {
     a.csv("aliasing_verzerrung.csv", "stufe,hz,ueber_decke_db,thd_db,fremd_db_bis_20k,fremd_db_naiv", &zeilen);
 
     // Sweep 20 Hz bis 20 kHz durch den Clipper: Spektrogramm (Betrag in dB je Zeitfenster)
-    for (name, typ, v, pegel) in [("clip", KompTyp::Digital, Verzerrung::Clip, 9.0), ("digital_a0", KompTyp::Digital, Verzerrung::Aus, -6.0), ("studio_fet_a0", KompTyp::StudioFet, Verzerrung::Aus, -6.0)] {
+    for (name, typ, v, pegel) in [("clip", KompTyp::Klar, Verzerrung::Clip, 9.0), ("digital_a0", KompTyp::Klar, Verzerrung::Aus, -6.0), ("studio_fet_a0", KompTyp::Punch, Verzerrung::Aus, -6.0)] {
         let mut e = einstellung(typ);
         (e.schwelle_db, e.ratio, e.knee, e.attack_ms, e.release_ms, e.verzerrung) = (-30.0, 8.0, 0.0, 0.0, 20.0, v);
         if v != Verzerrung::Aus {
@@ -360,12 +360,12 @@ fn auto_gain(a: &mut Ablage) {
     println!("Auto Gain");
     let mut zeilen = Vec::new();
     for (typ, modus, schwelle, ratio) in [
-        (KompTyp::Digital, AutoGain::NullDb, -10.0, 2.0),
-        (KompTyp::Digital, AutoGain::Minus12Db, -15.0, 3.0),
-        (KompTyp::Digital, AutoGain::NullDb, -24.0, 4.0),
-        (KompTyp::Digital, AutoGain::Minus12Db, -6.0, 4.0),
-        (KompTyp::StudioVca, AutoGain::NullDb, -30.0, 8.0),
-        (KompTyp::VintageFet, AutoGain::NullDb, -50.0, 30.0),
+        (KompTyp::Klar, AutoGain::NullDb, -10.0, 2.0),
+        (KompTyp::Klar, AutoGain::Minus12Db, -15.0, 3.0),
+        (KompTyp::Klar, AutoGain::NullDb, -24.0, 4.0),
+        (KompTyp::Klar, AutoGain::Minus12Db, -6.0, 4.0),
+        (KompTyp::Klassik, AutoGain::NullDb, -30.0, 8.0),
+        (KompTyp::Pumpen, AutoGain::NullDb, -50.0, 30.0),
         (KompTyp::Opto, AutoGain::Minus12Db, -30.0, 4.0),
     ] {
         let mut e = einstellung(typ);
@@ -387,7 +387,7 @@ fn auto_release(a: &mut Ablage) {
     println!("Auto-Release");
     let mut zeilen = Vec::new();
     let mut verlauf = Vec::new();
-    for typ in [KompTyp::Digital, KompTyp::StudioVca, KompTyp::BusVca, KompTyp::Opto] {
+    for typ in [KompTyp::Klar, KompTyp::Klassik, KompTyp::Bus, KompTyp::Opto] {
         for auto in [false, true] {
             for dauer in [0.02, 0.2, 2.0] {
                 let mut e = einstellung(typ);
@@ -395,7 +395,7 @@ fn auto_release(a: &mut Ablage) {
                 let s = sprung_messen(&e, -60.0, -20.0, dauer, 4.0);
                 zeilen.push(format!("{},{},{dauer},{:.2},{:.2}", kurz(typ), auto, s.release_63, s.release_90_10));
                 a.zahl(&format!("release63_ms_{}_auto_{}_dauer_{dauer}", kurz(typ), auto), s.release_63);
-                if typ == KompTyp::Digital || typ == KompTyp::Opto {
+                if typ == KompTyp::Klar || typ == KompTyp::Opto {
                     for (i, g) in s.gr.iter().enumerate().skip(s.runter - 480) {
                         let t = (i as f64 - s.runter as f64) / SR * 1000.0;
                         if t < 1500.0 && i % 48 == 0 {
@@ -434,7 +434,7 @@ fn limiter(a: &mut Ablage) {
                 (0..4 * N).map(|_| (linear(schwelle + 12.0) * z.naechster()) as f32).collect()
             }),
         ] {
-            let mut e = einstellung(KompTyp::Digital);
+            let mut e = einstellung(KompTyp::Klar);
             (e.ratio, e.limiter, e.limiter_schwelle_db) = (1.0, true, schwelle);
             let mut p = Pruefling::neu(&e);
             let y = p.lauf(&signal);
@@ -464,7 +464,7 @@ fn limiter(a: &mut Ablage) {
             (amp * (std::f64::consts::TAU * hz * t).sin()) as f32
         })
         .collect();
-    let mut e = einstellung(KompTyp::Digital);
+    let mut e = einstellung(KompTyp::Klar);
     (e.ratio, e.limiter, e.limiter_schwelle_db) = (1.0, true, 0.0);
     let y = Pruefling::neu(&e).lauf(&x);
     let zeilen: Vec<String> = (0..n).filter(|i| (8000..24_000).contains(i) && i % 2 == 0).map(|i| format!("{:.3},{:.5},{:.5}", i as f64 / SR * 1000.0, x[i], y[i])).collect();
@@ -479,7 +479,7 @@ fn verzerrung(a: &mut Ablage) {
     let mut klirr_z = Vec::new();
     for v in [Verzerrung::Weich, Verzerrung::Hart, Verzerrung::Clip] {
         let name = Verzerrung::NAMEN[v as usize];
-        let mut e = einstellung(KompTyp::Digital);
+        let mut e = einstellung(KompTyp::Klar);
         (e.ratio, e.verzerrung) = (1.0, v);
         // Kennlinie: Spitze eines 100-Hz-Sinus am Ausgang über der Spitze am Eingang
         let mut pegel = -30.0;
@@ -543,7 +543,7 @@ fn mix(a: &mut Ablage) {
                 schlecht = schlecht.max((db(k.grund) - erwartet).abs());
             }
             zeilen.push(format!("{},{},{rest:.1},{rest_trocken:.1},{schlecht:.4}", kurz(typ), Verzerrung::NAMEN[v as usize]));
-            if typ == KompTyp::Digital {
+            if typ == KompTyp::Klar {
                 a.zahl(&format!("mix_rest_dbfs_verzerrung_{}", Verzerrung::NAMEN[v as usize].to_lowercase()), rest);
                 a.zahl(&format!("mix_frequenzgang_abweichung_db_verzerrung_{}", Verzerrung::NAMEN[v as usize].to_lowercase()), schlecht);
             }
@@ -561,7 +561,7 @@ fn sidechain(a: &mut Ablage) {
     let ton = sinus(linie_hz(linie_bei(1000.0)), -30.0, n);
     let still = vec![0.0f32; n];
     let laut = sinus(linie_hz(linie_bei(300.0)), -6.0, n);
-    let mut e = einstellung(KompTyp::Digital);
+    let mut e = einstellung(KompTyp::Klar);
     (e.schwelle_db, e.ratio, e.knee, e.release_ms) = (-20.0, 4.0, 0.0, 200.0);
     // extern: stille Sidechain → keine Minderung; laute Sidechain → Minderung nach der Kennlinie
     let pegel = |y: &[f32]| db(klirr(&y[N..], linie_bei(1000.0)).grund);
@@ -688,7 +688,7 @@ fn fahrten(a: &mut Ablage) {
         ("Ausgang", komp_param::AUSGANG),
     ] {
         for dauer in [0.05, 0.5, 2.0] {
-            let mut e = einstellung(KompTyp::Digital);
+            let mut e = einstellung(KompTyp::Klar);
             (e.schwelle_db, e.ratio, e.attack_ms, e.release_ms) = (-30.0, 4.0, 1.0, 20.0);
             if id == komp_param::MIX {
                 e.makeup_db = 12.0;
@@ -709,7 +709,7 @@ fn fahrten(a: &mut Ablage) {
     }
     a.csv("fahrten.csv", "parameter,dauer_s,groesster_sprung_je_sample_db,sprung_je_block_ohne_glaettung_db,zipper_db", &zeilen);
     // Messgrenze des Zipper-Maßes: derselbe Ton ohne Fahrt
-    let mut e = einstellung(KompTyp::Digital);
+    let mut e = einstellung(KompTyp::Klar);
     (e.schwelle_db, e.ratio) = (-30.0, 4.0);
     let y = Pruefling::neu(&e).lauf(&sinus(1000.0, -12.0, 96_000));
     a.zahl("zipper_messgrenze_db", zipper_db(&y[48_000..], 1000.0, SR, 300.0));
@@ -720,7 +720,7 @@ fn fahrten(a: &mut Ablage) {
     // auf die größte Änderung, die das eingeschwungene Signal vorher und nachher ohnehin hat
     // (0 dB = nichts zu hören; ein hartes Umschalten läge je nach Stelle bei +20 dB und mehr).
     let mut zeilen = Vec::new();
-    let mut e = einstellung(KompTyp::Digital);
+    let mut e = einstellung(KompTyp::Klar);
     (e.schwelle_db, e.ratio, e.attack_ms, e.release_ms) = (-30.0, 4.0, 5.0, 100.0);
     let mut p = Pruefling::neu(&e);
     p.block = 64;
@@ -776,7 +776,7 @@ fn fahrten(a: &mut Ablage) {
 }
 
 fn runde_null(p: &mut Pruefling) -> bool {
-    p.einstellung().typ != KompTyp::Digital
+    p.einstellung().typ != KompTyp::Klar
 }
 
 // --- Denormal-Schutz -----------------------------------------------------------------
@@ -892,5 +892,5 @@ fn leistung(a: &mut Ablage) {
         }
     }
     a.csv("leistung.csv", "typ,fall,ns_je_stereo_sample,prozent_eines_kerns_bei_48k", &zeilen);
-    let _ = Schaltung::von(KompTyp::Digital);
+    let _ = Schaltung::von(KompTyp::Klar);
 }

@@ -461,7 +461,7 @@ impl OptoZelleZeit {
         }
     }
 
-    /// T4B-Optozelle mit einstellbarem Attack/Release (für `OSYNTH Kompressor` / `KompTyp::Opto`).
+    /// T4B-Optozelle mit einstellbarem Attack/Release (für `OSYNTH Kompressor`, Stil `Opto`).
     /// `attack_s` ist die wirksame Attack-Zeitkonstante (inkl. Feedback-Schleife), `release_s`
     /// der Nennwert des Release-Reglers. `auto_release` behält die T4B-Zweistufenkurve bei und
     /// verlängert das Gedächtnis sanfter.

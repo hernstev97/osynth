@@ -1,4 +1,4 @@
-//! Zugesicherte Eigenschaften des Kompressors (OSY-58), jede mit Grenzwert. Die Messwerte dazu
+//! Zugesicherte Eigenschaften des Kompressors (OSY-58, Stile nach Messung OSY-62), jede mit Grenzwert. Die Messwerte dazu
 //! stehen in `docs/messungen/geraete/kompressor/bericht.md`.
 mod kompressor_hilfe;
 
@@ -16,55 +16,61 @@ fn fremd_hoerbar(e: &KompEinstellung, hz: f64, spitze_db: f64) -> (f64, f64) {
     (kl.thd_db(), kl.fremd_db())
 }
 
+/// Zielwerte je Stil aus der Black-Box-Messung des Vorbilds (OSY-62, Schwelle −24 dB, 4:1,
+/// Knie 0, Attack 10 ms, Release 100 ms, Sprung −40 → −6 dBFS): Attack t63, Release t63 nach
+/// 30 ms und nach 2 s Last, Auto-Release t63 nach 30 ms und nach 2 s, alles in ms.
+/// Quelle: `docs/messungen/geraete/kompressor/proc3-vergleich.md`.
+const VORBILD_ZEITEN: [(KompTyp, f64, f64, f64, f64, f64); 8] = [
+    (KompTyp::Klar, 5.9, 36.0, 66.0, 47.0, 86.0),
+    (KompTyp::Punch, 6.4, 61.0, 61.0, 45.0, 44.0),
+    (KompTyp::Klassik, 7.2, 71.0, 398.0, 74.0, 363.0),
+    (KompTyp::Opto, 7.7, 55.0, 57.0, 59.0, 61.0),
+    (KompTyp::Gesang, 18.7, 16.0, 142.0, 12.0, 115.0),
+    (KompTyp::Master, 10.9, 196.0, 266.0, 207.0, 278.0),
+    (KompTyp::Bus, 4.3, 59.0, 353.0, 55.0, 354.0),
+    (KompTyp::Pumpen, 2.7, 87.0, 87.0, 99.0, 99.0),
+];
+
 #[test]
 fn null_test_bei_ratio_1_ist_bitgleich() {
+    // OSY-62: Kein Stil färbt (das Vorbild auch nicht). Ohne Pegelminderung ist jeder Stil
+    // Bit für Bit neutral, Stille bleibt exakt 0.0.
     let x = musik(2 * N, -1.0);
     let stille = vec![0.0f32; 4096];
-    // Option A (OSY-72): Klar Digital ist zu 100 % klinisch neutral & bei Ratio 1:1 bitgleich.
-    for fall in 0..5 {
-        let mut e = einstellung(KompTyp::Digital);
-        let mut signal = x.clone();
-        e.ratio = 1.0;
-        match fall {
-            1 => e.mix = 0.5,
-            2 => e.messart = Messart::Rms,
-            3 => {
-                e.limiter = true;
-                signal.iter_mut().for_each(|v| *v *= 0.8);
+    for typ in KompTyp::ALLE {
+        for fall in 0..5 {
+            let mut e = einstellung(typ);
+            let mut signal = x.clone();
+            e.ratio = 1.0;
+            match fall {
+                1 => e.mix = 0.5,
+                2 => e.messart = Messart::Rms,
+                3 => {
+                    e.limiter = true;
+                    signal.iter_mut().for_each(|v| *v *= 0.8);
+                }
+                4 => {
+                    // weit unter der Schwelle (Gesang: das breite Knie setzt 21,5 dB darunter ein)
+                    if typ == KompTyp::Gesang {
+                        continue;
+                    }
+                    (e.ratio, e.schwelle_db, e.knee) = (8.0, -10.0, 0.2);
+                    signal.iter_mut().for_each(|v| *v *= 0.05);
+                }
+                _ => {}
             }
-            4 => {
-                (e.ratio, e.schwelle_db, e.knee) = (8.0, -10.0, 0.2);
-                signal.iter_mut().for_each(|v| *v *= 0.05);
-            }
-            _ => {}
+            let y = Pruefling::neu(&e).lauf(&signal);
+            assert_eq!(rest_db(&signal, &y), None, "{typ:?} Fall {fall}: Ausgang ungleich Eingang");
         }
-        let y = Pruefling::neu(&e).lauf(&signal);
-        assert_eq!(rest_db(&signal, &y), None, "Digital Fall {fall}: Ausgang ungleich Eingang");
-    }
-    // Die 6 Analog-Typen bringen ihr subtiles Übertrager-/Schaltungs-Voicing + Grund-Wärme ab
-    // Einschalten mit (wie echte Hardware im Insert); Stille bleibt exakt 0.0 (kein Eigenrauschen).
-    for typ in KompTyp::ALLE.into_iter().filter(|t| *t != KompTyp::Digital) {
-        let mut e = einstellung(typ);
-        e.ratio = 1.0;
-        let ys = Pruefling::neu(&e).lauf(&stille);
+        let ys = Pruefling::neu(&einstellung(typ)).lauf(&stille);
         assert!(ys.iter().all(|v| *v == 0.0), "{typ:?}: Stille muss exakt 0.0 bleiben");
-        let y = Pruefling::neu(&e).lauf(&x);
-        assert!(y.iter().all(|v| v.is_finite()), "{typ:?}: Ausgang endlich");
-        // Charakter vorhanden, aber keine Pegel-Explosion (RMS-Abweichung < 2,5 dB bei Ratio 1:1)
-        let d_rms = db(rms(&y) / rms(&x));
-        assert!(d_rms.abs() < 2.5, "{typ:?} Ratio 1:1 RMS-Sprung {d_rms:+.2} dB");
-        assert!(rest_db(&x, &y).is_some(), "{typ:?} bringt Analog-Charakter ab Einschalten mit");
     }
 }
 
 #[test]
 fn statische_kennlinie_entspricht_der_anzeige() {
     for typ in KompTyp::ALLE {
-        // 1-kHz-Voicing-Versatz bei Ratio 1:1 messen (Digital = exakt 0,000 dB)
-        let mut e_flach = einstellung(typ);
-        e_flach.ratio = 1.0;
-        let voicing_1k = kennlinie_messen(&e_flach, -24.0) + 24.0;
-        // 1-kHz-Detektor-Versatz des Typs aus der Detektorkurve (Digital = exakt 0,000 dB)
+        // 1-kHz-Versatz des Detektors (Mischung aus Spitze und RMS, Detektor-Voicing)
         let mut e_det = einstellung(typ);
         (e_det.schwelle_db, e_det.ratio, e_det.knee, e_det.attack_ms, e_det.release_ms) = (-30.0, 4.0, 0.0, 5.0, 200.0);
         let det_1k = {
@@ -74,170 +80,144 @@ fn statische_kennlinie_entspricht_der_anzeige() {
             p.lauf(&x);
             p.geteilt.anzeige.detektor_db.lesen() as f64 - detektor_pegel(&e_det, -10.0)
         };
-        if typ == KompTyp::Digital {
-            assert!(voicing_1k.abs() < 1e-4 && det_1k.abs() < 0.02);
+        if !matches!(Schaltung::von(typ).detektor_voicing, osynth_geraete::kompressor::schaltung::DetektorVoicing::TiefenShelf1 { .. }) {
+            assert!(det_1k.abs() < 0.1, "{typ:?}: Detektor bei 1 kHz {det_1k:.3} dB neben der Rechnung");
         }
         for (schwelle, ratio, knee) in [(-30.0, 4.0, 0.3), (-20.0, 8.0, 0.0), (-30.0, 2.0, 1.0)] {
             let mut e = einstellung(typ);
             (e.schwelle_db, e.ratio, e.knee, e.attack_ms, e.release_ms) = (schwelle, ratio, knee, 5.0, 200.0);
             for pegel in [-48.0, -36.0, -27.0, -18.0, -9.0, 0.0] {
-                let ist = kennlinie_messen(&e, pegel) - voicing_1k;
+                let ist = kennlinie_messen(&e, pegel);
                 let det = detektor_pegel(&e, pegel) + det_1k;
                 let soll = pegel - (det - kennlinie_db(&e, det));
-                let tol = if typ == KompTyp::Digital { 0.05 } else { 0.20 };
+                let tol = if Schaltung::von(typ).spitze_anteil < 1.0 { 0.25 } else { 0.06 };
                 assert!((ist - soll).abs() < tol, "{typ:?} T {schwelle} R {ratio} K {knee} bei {pegel} dB: {ist:.3} statt {soll:.3}");
             }
         }
     }
-    // Rechenbeispiel aus dem Handbuch des Vorbilds: −20 dB, 4:1, Spitze −16 dB → −19 dB
-    let mut e = einstellung(KompTyp::Digital);
+    // Rechenbeispiel aus dem Handbuch: −20 dB, 4:1, Spitze −16 dB → −19 dB (Stil mit genauer Kennlinie)
+    let mut e = einstellung(KompTyp::Master);
     (e.schwelle_db, e.ratio, e.knee, e.release_ms) = (-20.0, 4.0, 0.0, 200.0);
     assert!((kennlinie_messen(&e, -16.0) + 19.0).abs() < 0.02);
 }
 
 #[test]
-fn reduktionsgrenzen_je_typ() {
-    // tiefste Schwelle, 30:1, Ton 20 dB über Vollaussteuerung am Detektor
-    for (typ, grenze) in KompTyp::ALLE.into_iter().zip([48.0, 36.0, 26.0, 44.0, 48.0, 19.0, 41.0]) {
-        let mut e_flach = einstellung(typ);
-        e_flach.ratio = 1.0;
-        let voicing_1k = kennlinie_messen(&e_flach, -24.0) + 24.0;
+fn kennlinie_trifft_das_vorbild() {
+    // Pegelminderung eines 1-kHz-Sinus bei Schwelle −24 dB, 4:1, Knie 0 (Messung am Vorbild)
+    let soll: [(KompTyp, [f64; 3]); 8] = [
+        (KompTyp::Klar, [3.1, 11.6, 16.1]),
+        (KompTyp::Punch, [3.9, 12.5, 17.0]),
+        (KompTyp::Klassik, [3.3, 12.6, 17.4]),
+        (KompTyp::Opto, [3.9, 12.9, 17.3]),
+        (KompTyp::Gesang, [8.5, 18.1, 23.6]),
+        (KompTyp::Master, [4.5, 13.5, 18.0]),
+        (KompTyp::Bus, [4.5, 13.5, 18.0]),
+        (KompTyp::Pumpen, [4.5, 13.5, 18.0]),
+    ];
+    for (typ, gr) in soll {
         let mut e = einstellung(typ);
-        (e.schwelle_db, e.ratio, e.knee, e.eingang_db, e.release_ms) = (-50.0, 30.0, 0.0, 30.0, 200.0);
-        let minderung = -10.0 + 30.0 - (kennlinie_messen(&e, -10.0) - voicing_1k);
-        assert!(minderung <= grenze + 0.15 && minderung > grenze - 1.2, "{typ:?}: größte Minderung {minderung:.2} statt {grenze}");
+        (e.schwelle_db, e.ratio, e.knee, e.attack_ms, e.release_ms) = (-24.0, 4.0, 0.0, 10.0, 100.0);
+        for (pegel, g) in [-18.0, -6.0, 0.0].into_iter().zip(gr) {
+            let ist = pegel - kennlinie_messen(&e, pegel);
+            assert!((ist - g).abs() < 0.8, "{typ:?} bei {pegel} dBFS: {ist:.2} dB statt {g} dB (Vorbild)");
+        }
     }
-    // Studio-VCA: bei 1,3:1 bleibt die Minderung bei etwa 5 dB stehen
-    let mut e = einstellung(KompTyp::StudioVca);
-    (e.schwelle_db, e.ratio, e.eingang_db, e.release_ms) = (-50.0, 1.3, 30.0, 200.0);
-    let minderung = 20.0 - kennlinie_messen(&e, -10.0);
-    assert!((minderung - 5.0).abs() < 0.6, "Studio-VCA bei 1,3:1: {minderung:.2} dB");
 }
 
 #[test]
-fn zeiten_des_digital_typs_entsprechen_den_reglern() {
-    // Attack: Nennwert = Zeit bis 63 %. Release: Haltezeit (15 ms) plus Nennwert bis 37 %.
-    for (att, rel) in [(1.0, 20.0), (10.0, 100.0), (50.0, 500.0)] {
-        let mut e = einstellung(KompTyp::Digital);
-        (e.schwelle_db, e.ratio, e.knee, e.attack_ms, e.release_ms) = (-40.0, 4.0, 0.0, att, rel);
-        let s = sprung_messen(&e, -60.0, -20.0, (att * 12.0 / 1000.0f64).max(0.3), (rel * 6.0 / 1000.0f64).max(0.3));
-        // (der Einsatz des Testtons schwingt im Detektor leicht über; das klingt mit dem
-        // Release ab und ist bei langem Release am Ende des Tons noch nicht ganz weg)
-        assert!((s.gr_ende - 15.0).abs() < 0.1, "Minderung {:.3}", s.gr_ende);
-        assert!((s.attack_63 - att).abs() < 0.06 * att + 0.15, "Attack {att} ms: gemessen {:.2}", s.attack_63);
-        assert!((s.release_63 - (rel + 15.0)).abs() < 0.06 * rel + 1.0, "Release {rel} ms: gemessen {:.2}", s.release_63);
-        assert!(s.gr_max - s.gr_ende < 0.3, "Überschwingen {:.2} dB", s.gr_max - s.gr_ende);
+fn reduktionsgrenzen_je_typ() {
+    // tiefste Schwelle, 30:1, Ton 20 dB über Vollaussteuerung: Grenze 60 dB wie die Range des Vorbilds
+    for typ in KompTyp::ALLE {
+        let mut e = einstellung(typ);
+        (e.schwelle_db, e.ratio, e.knee, e.eingang_db, e.release_ms) = (-50.0, 30.0, 0.0, 30.0, 200.0);
+        let minderung = -10.0 + 30.0 - kennlinie_messen(&e, -10.0);
+        assert!(minderung <= 60.15 && minderung > 58.8, "{typ:?}: größte Minderung {minderung:.2} statt 60");
     }
-    // Attack 0 ms: die volle Minderung liegt nach spätestens einem Viertel Millisekunde an
-    let mut e = einstellung(KompTyp::Digital);
+}
+
+#[test]
+fn zeiten_je_stil_wie_beim_vorbild() {
+    for (typ, attack, kurz, lang, auto_kurz, auto_lang) in VORBILD_ZEITEN {
+        let messen = |auto: bool, dauer: f64| {
+            let mut e = einstellung(typ);
+            (e.schwelle_db, e.ratio, e.knee, e.attack_ms, e.release_ms, e.auto_release) = (-24.0, 4.0, 0.0, 10.0, 100.0, auto);
+            sprung_messen(&e, -40.0, -6.0, dauer, 2.5)
+        };
+        let (k, l, ak, al) = (messen(false, 0.03), messen(false, 2.0), messen(true, 0.03), messen(true, 2.0));
+        println!(
+            "{typ:?}: Attack {:.1} ({attack}) | Release {:.0}/{:.0} ({kurz}/{lang}) | Auto {:.0}/{:.0} ({auto_kurz}/{auto_lang})",
+            l.attack_63, k.release_63, l.release_63, ak.release_63, al.release_63
+        );
+        let nah = |ist: f64, soll: f64, was: &str| assert!((ist - soll).abs() <= 0.25 * soll + 1.0, "{typ:?} {was}: {ist:.1} ms statt {soll} ms (Vorbild)");
+        nah(l.attack_63, attack, "Attack");
+        nah(k.release_63, kurz, "Release nach 30 ms");
+        nah(l.release_63, lang, "Release nach 2 s");
+        nah(ak.release_63, auto_kurz, "Auto-Release nach 30 ms");
+        nah(al.release_63, auto_lang, "Auto-Release nach 2 s");
+        assert!(l.gr_max - l.gr_ende < 0.3, "{typ:?}: Überschwingen {:.2} dB", l.gr_max - l.gr_ende);
+        // Programmabhängigkeit wie beim Vorbild: lang ÷ kurz innerhalb ±35 %
+        let (q_ist, q_soll) = (l.release_63 / k.release_63, lang / kurz);
+        assert!((q_ist / q_soll - 1.0).abs() < 0.35, "{typ:?}: Programmabhängigkeit {q_ist:.2}× statt {q_soll:.2}×");
+    }
+    // Attack 0 ms beim schnellsten Stil: die volle Minderung liegt nach spätestens einer Viertel Millisekunde an
+    let mut e = einstellung(KompTyp::Pumpen);
     (e.schwelle_db, e.ratio, e.knee, e.attack_ms) = (-40.0, 4.0, 0.0, 0.0);
     let s = sprung_messen(&e, -60.0, -20.0, 0.3, 0.5);
     assert!(s.attack_63 < 0.25, "Attack 0: {:.3} ms", s.attack_63);
 }
 
 #[test]
-fn klassik_vca_hat_die_zeiten_des_leistungsmittels() {
-    // OSY-72: dbx-160-Punch mit 28-ms-RMS-Leistungsmittel und straffem 3,5-dB-Knie.
-    // Rechnerisch: Attack 12,6 / 5,4 / 2,2 ms für 10 / 20 / 30 dB Sprung, Release 155 dB/s.
-    let mut e = einstellung(KompTyp::KlassikVca);
-    (e.schwelle_db, e.ratio) = (-50.0, 30.0);
-    for (sprung, soll) in [(10.0, 12.6), (20.0, 5.4), (30.0, 2.2)] {
-        let s = sprung_messen(&e, -37.0, -37.0 + sprung, 0.6, 0.6);
-        assert!((s.attack_63 - soll).abs() < 1.2, "Sprung {sprung} dB: {:.2} ms statt {soll}", s.attack_63);
-    }
-    let s = sprung_messen(&e, -100.0, -17.0, 0.6, 1.0);
-    let (g1, g2) = (0.8 * s.gr_ende, 0.3 * s.gr_ende);
-    let (i1, i2) = (erreicht(&s.gr, s.runter + 96, g1, false).unwrap(), erreicht(&s.gr, s.runter + 96, g2, false).unwrap());
-    let rate = (g1 - g2) / ((i2 - i1) as f64 / SR) / Schaltung::von(KompTyp::KlassikVca).steigung(30.0);
-    assert!((rate - 155.0).abs() < 14.0, "Release-Rate {rate:.1} dB/s");
-    // die Zeitregler wirken bei diesem Typ nicht
-    let x = musik(N, -3.0);
-    let mut e = einstellung(KompTyp::KlassikVca);
-    (e.schwelle_db, e.ratio) = (-30.0, 4.0);
-    let a = Pruefling::neu(&e).lauf(&x);
-    (e.attack_ms, e.release_ms, e.auto_release, e.knee, e.messart) = (150.0, 3000.0, true, 0.0, Messart::Peak);
-    let b = Pruefling::neu(&e).lauf(&x);
-    assert_eq!(rest_db(&a, &b), None, "Attack, Release, Auto, Knie und Messart wirken beim Klassik-VCA nicht");
-    assert!(!regler_verfuegbar(KompTyp::KlassikVca, komp_param::ATTACK));
-}
-
-#[test]
-fn feedback_typen_regeln_mit_hoeherer_ratio_schneller_ein() {
+fn feedback_stil_regelt_mit_hoeherer_ratio_schneller_ein() {
     let attack = |typ: KompTyp, ratio: f64| {
         let mut e = einstellung(typ);
         (e.schwelle_db, e.ratio, e.knee, e.attack_ms, e.release_ms) = (-40.0, ratio, 0.0, 20.0, 100.0);
         sprung_messen(&e, -60.0, -20.0, 0.5, 0.5).attack_63
     };
-    for typ in [KompTyp::StudioVca, KompTyp::StudioFet, KompTyp::VintageFet, KompTyp::Opto] {
-        let (langsam, schnell) = (attack(typ, 2.0), attack(typ, 20.0));
-        assert!(schnell < 0.4 * langsam, "{typ:?}: Attack bei 2:1 {langsam:.2} ms, bei 20:1 {schnell:.2} ms");
-    }
+    // Klassik ist rückgekoppelt
+    let (langsam, schnell) = (attack(KompTyp::Klassik, 2.0), attack(KompTyp::Klassik, 20.0));
+    assert!(schnell < 0.4 * langsam, "Klassik: Attack bei 2:1 {langsam:.2} ms, bei 20:1 {schnell:.2} ms");
     // Feed-forward: unabhängig von der Ratio
-    for typ in [KompTyp::Digital, KompTyp::BusVca] {
+    for typ in [KompTyp::Master, KompTyp::Bus, KompTyp::Pumpen, KompTyp::Punch] {
         let (a, b) = (attack(typ, 2.0), attack(typ, 20.0));
         assert!((a - b).abs() < 0.1 * a, "{typ:?}: Attack bei 2:1 {a:.2} ms, bei 20:1 {b:.2} ms");
     }
-    // die FET-Typen sind bei gleichem Nennwert deutlich schneller als die VCA-Typen
-    assert!(attack(KompTyp::StudioFet, 4.0) < 0.5 * attack(KompTyp::StudioVca, 4.0));
-    assert!(attack(KompTyp::StudioVca, 4.0) < attack(KompTyp::BusVca, 4.0));
+    // Reihenfolge beim Vorbild: Pumpen < Bus < Klar < Master < Gesang
+    let r = [KompTyp::Pumpen, KompTyp::Bus, KompTyp::Klar, KompTyp::Master, KompTyp::Gesang].map(|t| attack(t, 4.0));
+    assert!(r.windows(2).all(|w| w[0] < w[1]), "Attack-Reihenfolge {r:?}");
 }
 
 #[test]
-fn digital_typ_ist_sauber() {
-    // 10 dB Minderung, übliche Zeiten: Klirr und Fremdanteile weit unter der Hörbarkeit
-    for hz in [100.0, 1000.0, 5000.0, 10_000.0] {
-        for (att, rel) in [(10.0, 100.0), (0.0, 5.0)] {
-            let mut e = einstellung(KompTyp::Digital);
-            (e.schwelle_db, e.ratio, e.knee, e.attack_ms, e.release_ms) = (-36.0, 8.0, 0.2, att, rel);
-            let k = klirr_messen(&e, hz, pegel_fuer_minderung(&e, 10.0));
-            assert!(k.thd_db() < -120.0, "{hz} Hz, Attack {att}, Release {rel}: THD {:.1} dB", k.thd_db());
-            assert!(k.fremd_db() < -100.0, "{hz} Hz, Attack {att}, Release {rel}: Fremdanteile {:.1} dB", k.fremd_db());
-        }
+fn regelklirr_je_stil_wie_beim_vorbild() {
+    // Das Vorbild färbt nicht: Obertöne entstehen nur aus der Regelung selbst (Welligkeit der
+    // Pegelminderung), symmetrisch, also ungerade. Messung: −10 dBFS, Schwelle −26 dB, 4:1.
+    let messen = |typ: KompTyp, hz: f64| {
+        let mut e = einstellung(typ);
+        (e.schwelle_db, e.ratio, e.knee, e.attack_ms, e.release_ms) = (-26.0, 4.0, 0.0, 10.0, 100.0);
+        klirr_messen(&e, hz, -10.0)
+    };
+    for typ in KompTyp::ALLE {
+        let k100 = messen(typ, 100.0);
+        let k1 = messen(typ, 1000.0);
+        println!("{typ:?}: THD 100 Hz {:.1} dB, 1 kHz {:.1} dB (H2 {:.1}, H3 {:.1})", k100.thd_db(), k1.thd_db(), k1.h_db(2), k1.h_db(3));
+        // keine geraden Obertöne aus der Regelung, tiefe Töne wellen stärker als hohe
+        assert!(k100.h_db(2) < k100.h_db(3) - 20.0, "{typ:?}: H2 {:.1} gegen H3 {:.1} bei 100 Hz", k100.h_db(2), k100.h_db(3));
+        assert!(k100.thd_db() >= k1.thd_db() - 1.0, "{typ:?}: 100 Hz {:.1} sauberer als 1 kHz {:.1}", k100.thd_db(), k1.thd_db());
+        assert!(k100.thd_db() < -35.0, "{typ:?}: THD 100 Hz {:.1} dB", k100.thd_db());
     }
-    // Bedingungen der Messung am Vorbild: 40 Hz bei −12 dB, −20 dB, 2:1, Attack 0, Release 5 ms
-    let mut e = einstellung(KompTyp::Digital);
-    (e.schwelle_db, e.ratio, e.attack_ms, e.release_ms) = (-20.0, 2.0, 0.0, 5.0);
-    let k = klirr_messen(&e, 40.0, -12.0);
-    assert!(k.thd_db() < -120.0, "40 Hz: THD {:.1} dB", k.thd_db());
-    // RMS
-    e.messart = Messart::Rms;
-    (e.schwelle_db, e.ratio, e.attack_ms, e.release_ms) = (-36.0, 8.0, 10.0, 100.0);
+    // Master und Pumpen sind beim Vorbild praktisch frei von Regel-Klirr, Klar/Punch/Klassik wellen bei 100 Hz
+    assert!(messen(KompTyp::Master, 100.0).thd_db() < -120.0);
+    assert!(messen(KompTyp::Master, 1000.0).thd_db() < -120.0);
+    assert!(messen(KompTyp::Pumpen, 100.0).thd_db() < -70.0);
+    for typ in [KompTyp::Klar, KompTyp::Punch, KompTyp::Klassik] {
+        let t = messen(typ, 100.0).thd_db();
+        assert!((-75.0..-40.0).contains(&t), "{typ:?}: THD 100 Hz {t:.1} dB (Vorbild −40 … −41 dB)");
+    }
+    // Klar mit RMS-Messung: sauber
+    let mut e = einstellung(KompTyp::Klar);
+    (e.messart, e.schwelle_db, e.ratio, e.attack_ms, e.release_ms) = (Messart::Rms, -36.0, 8.0, 10.0, 100.0);
     for hz in [1000.0, 10_000.0, 15_000.0] {
         let k = klirr_messen(&e, hz, -10.0);
-        assert!(k.thd_db() < -100.0 && k.fremd_db() < -100.0, "RMS {hz} Hz: THD {:.1}, fremd {:.1}", k.thd_db(), k.fremd_db());
-    }
-}
-
-#[test]
-fn faerbung_je_typ_charaktergrenzen_und_h2_h3_profil() {
-    // OSY-72: Digital bleibt absolut rein (THD < −140 dB, H2 = 0);
-    // die 6 Analog-Typen erzeugen ihre eigenen H2+H3+H5-Profile inkl. Bass-Fluss.
-    let messen_8db = |typ: KompTyp, hz: f64| {
-        let mut e = einstellung(typ);
-        (e.schwelle_db, e.ratio, e.knee, e.attack_ms, e.release_ms) = (-30.0, 6.0, 0.2, 10.0, 100.0);
-        klirr_messen(&e, hz, pegel_fuer_minderung(&e, 8.0))
-    };
-    let dig = messen_8db(KompTyp::Digital, 1000.0);
-    assert!(dig.thd_db() < -140.0 && dig.h_db(2) < -140.0, "Digital: THD {:.1}, H2 {:.1}", dig.thd_db(), dig.h_db(2));
-
-    let opto = messen_8db(KompTyp::Opto, 1000.0);
-    assert!(opto.h_db(2) > opto.h_db(3) + 8.0, "Opto H2 ({:.1}) muss ≥ 8 dB über H3 ({:.1}) liegen", opto.h_db(2), opto.h_db(3));
-    assert!(opto.h_db(2) > -36.0 && opto.h_db(2) < -24.0, "Opto H2={:.1} dBc", opto.h_db(2));
-
-    let vfet = messen_8db(KompTyp::VintageFet, 1000.0);
-    assert!(vfet.thd_db() > -30.0 && vfet.thd_db() < -20.0, "VintageFet THD={:.1} dBc", vfet.thd_db());
-    assert!(vfet.h_db(2) > -34.0 && vfet.h_db(3) > -34.0, "VintageFet H2={:.1}, H3={:.1}", vfet.h_db(2), vfet.h_db(3));
-
-    for typ in [KompTyp::BusVca, KompTyp::StudioVca] {
-        let k = messen_8db(typ, 1000.0);
-        assert!(k.h_db(3) > k.h_db(2) + 6.0, "{typ:?}: H3 ({:.1}) muss ≥ 6 dB über H2 ({:.1}) liegen", k.h_db(3), k.h_db(2));
-    }
-
-    // Bass-Fluss: 100 Hz erzeugt bei Opto, VintageFet und BusVca spürbar mehr Klirr als 1 kHz
-    for typ in [KompTyp::Opto, KompTyp::VintageFet, KompTyp::BusVca] {
-        let k1k = messen_8db(typ, 1000.0);
-        let k100 = messen_8db(typ, 100.0);
-        assert!(k100.thd_db() > k1k.thd_db() + 3.0, "{typ:?} Bass-Fluss: 100 Hz {:.1} vs 1 kHz {:.1}", k100.thd_db(), k1k.thd_db());
+        assert!(k.thd_db() < -90.0 && k.fremd_db() < -100.0, "RMS {hz} Hz: THD {:.1}, fremd {:.1}", k.thd_db(), k.fremd_db());
     }
 }
 
@@ -249,8 +229,7 @@ fn regelung_erzeugt_kaum_aliasing() {
             let mut e = einstellung(typ);
             (e.schwelle_db, e.ratio, e.knee, e.attack_ms, e.release_ms) = (-30.0, 8.0, 0.0, 0.0, 5.0);
             let (_, fremd) = fremd_hoerbar(&e, hz, -6.0);
-            let grenze = if typ == KompTyp::Digital { -100.0 } else { -72.0 };
-            assert!(fremd < grenze, "{typ:?} bei {hz} Hz: Fremdanteile {fremd:.1} dB");
+            assert!(fremd < -72.0, "{typ:?} bei {hz} Hz: Fremdanteile {fremd:.1} dB");
         }
     }
 }
@@ -258,7 +237,7 @@ fn regelung_erzeugt_kaum_aliasing() {
 #[test]
 fn auto_gain_nach_der_formel() {
     for (modus, schwelle, ratio, soll) in [(AutoGain::NullDb, -10.0, 2.0, 5.0), (AutoGain::Minus12Db, -15.0, 3.0, 2.0), (AutoGain::NullDb, -24.0, 4.0, 18.0), (AutoGain::Minus12Db, -6.0, 4.0, 0.0)] {
-        let mut e = einstellung(KompTyp::Digital);
+        let mut e = einstellung(KompTyp::Master);
         (e.schwelle_db, e.ratio, e.auto_gain, e.knee) = (schwelle, ratio, modus, 0.0);
         assert!((auto_gain_db(&e) - soll).abs() < 1e-9);
         // gemessen an einem leisen Ton unter der Schwelle
@@ -272,26 +251,11 @@ fn auto_gain_nach_der_formel() {
         }
     }
     // Make-up und Auto Gain addieren sich
-    let mut e = einstellung(KompTyp::Digital);
+    let mut e = einstellung(KompTyp::Master);
     (e.schwelle_db, e.ratio, e.auto_gain, e.makeup_db) = (-10.0, 2.0, AutoGain::NullDb, 3.0);
     assert!((kennlinie_messen(&e, -70.0) + 70.0 - 8.0).abs() < 0.01);
 }
 
-#[test]
-fn auto_release_loest_nach_kurzen_spitzen_schneller_und_nach_langen_langsamer() {
-    for typ in [KompTyp::Digital, KompTyp::StudioVca, KompTyp::BusVca, KompTyp::VintageFet] {
-        let release = |auto: bool, dauer: f64| {
-            let mut e = einstellung(typ);
-            (e.schwelle_db, e.ratio, e.knee, e.attack_ms, e.release_ms, e.auto_release) = (-40.0, 4.0, 0.0, 1.0, 100.0, auto);
-            sprung_messen(&e, -60.0, -20.0, dauer, 2.5).release_63
-        };
-        let (fest_kurz, fest_lang) = (release(false, 0.02), release(false, 2.0));
-        let (auto_kurz, auto_lang) = (release(true, 0.02), release(true, 2.0));
-        assert!((fest_kurz - fest_lang).abs() < 0.1 * fest_lang, "{typ:?}: ohne Automatik hängt das Release nicht von der Dauer ab ({fest_kurz:.1} / {fest_lang:.1})");
-        assert!(auto_kurz < 0.75 * fest_kurz, "{typ:?}: nach kurzer Spitze {auto_kurz:.1} ms gegen {fest_kurz:.1} ms");
-        assert!(auto_lang > 2.0 * fest_lang, "{typ:?}: nach langer Kompression {auto_lang:.1} ms gegen {fest_lang:.1} ms");
-    }
-}
 
 #[test]
 fn limiter_haelt_jedes_sample_unter_der_schwelle() {
@@ -301,7 +265,7 @@ fn limiter_haelt_jedes_sample_unter_der_schwelle() {
             (0..N).map(|_| (linear(schwelle + 12.0) * z.naechster()) as f32).collect()
         };
         for (name, signal) in [("Musik", musik(2 * N, schwelle + 12.0)), ("Rauschen", rauschen), ("Sinus 11 kHz", sinus(11_025.0, schwelle + 6.0, N)), ("Sinus 60 Hz", sinus(60.0, schwelle + 9.0, N))] {
-            let mut e = einstellung(KompTyp::Digital);
+            let mut e = einstellung(KompTyp::Master);
             (e.ratio, e.limiter, e.limiter_schwelle_db) = (1.0, true, schwelle);
             let mut p = Pruefling::neu(&e);
             let y = p.lauf(&signal);
@@ -312,7 +276,7 @@ fn limiter_haelt_jedes_sample_unter_der_schwelle() {
         }
     }
     // anhaltender Ton: der Limiter regelt, ohne zu verzerren
-    let mut e = einstellung(KompTyp::Digital);
+    let mut e = einstellung(KompTyp::Master);
     (e.ratio, e.limiter) = (1.0, true);
     for hz in [50.0, 1000.0] {
         let k = klirr_messen(&e, hz, 6.0);
@@ -329,7 +293,7 @@ fn limiter_haelt_jedes_sample_unter_der_schwelle() {
 fn verzerrung_pegel_decke_und_sauberkeit() {
     let bis = (20_000.0 * N as f64 / SR) as usize;
     for (v, vor) in [(Verzerrung::Weich, 3.0), (Verzerrung::Hart, 1.5), (Verzerrung::Clip, 0.0)] {
-        let mut e = einstellung(KompTyp::Digital);
+        let mut e = einstellung(KompTyp::Master);
         (e.ratio, e.verzerrung) = (1.0, v);
         // weit unter der Decke: nur der Zusatzpegel, Frequenzgang flach bis 20 kHz, kein Klirr
         for hz in [30.0, 1000.0, 10_000.0, 20_000.0] {
@@ -353,7 +317,7 @@ fn verzerrung_pegel_decke_und_sauberkeit() {
         }
     }
     // „Clip“ lässt alles unter 0 dBFS unberührt (bis auf die Laufzeit der Filter)
-    let mut e = einstellung(KompTyp::Digital);
+    let mut e = einstellung(KompTyp::Master);
     (e.ratio, e.verzerrung) = (1.0, Verzerrung::Clip);
     let k = klirr_messen(&e, 1000.0, -0.5);
     assert!((db(k.grund) + 0.5).abs() < 0.005 && k.thd_db() < -110.0, "knapp unter der Decke: {:.4} dB, THD {:.1}", db(k.grund), k.thd_db());
@@ -380,7 +344,7 @@ fn mix_ist_phasenstarr() {
         }
     }
     // kein Kammfilter: Ratio 1, Mix 50 %, Verzerrung an → Frequenzgang flach
-    let mut e = einstellung(KompTyp::Digital);
+    let mut e = einstellung(KompTyp::Master);
     (e.ratio, e.mix, e.verzerrung) = (1.0, 0.5, Verzerrung::Clip);
     for hz in [50.0, 2000.0, 10_000.0, 16_000.0, 20_000.0] {
         let k = klirr_messen(&e, hz, -24.0);
@@ -395,7 +359,7 @@ fn sidechain_extern_filter_und_abhoeren() {
     let ton = sinus(linie_hz(k1), -30.0, n);
     let still = vec![0.0f32; n];
     let laut = sinus(300.0, -6.0, n);
-    let mut e = einstellung(KompTyp::Digital);
+    let mut e = einstellung(KompTyp::Master);
     (e.schwelle_db, e.ratio, e.knee, e.release_ms) = (-20.0, 4.0, 0.0, 200.0);
     let pegel = |y: &[f32], k: usize| db(klirr(&y[N..], k).grund);
     // stille Sidechain: nichts passiert, auch wenn das eigene Signal laut wäre
@@ -444,7 +408,7 @@ fn erkennung_max_und_summe() {
     let gegen: Vec<f32> = x.iter().map(|v| -v).collect();
     let still = vec![0.0f32; n];
     let minderung = |erk: Erkennung, r: &[f32]| {
-        let mut e = einstellung(KompTyp::Digital);
+        let mut e = einstellung(KompTyp::Master);
         (e.schwelle_db, e.ratio, e.knee, e.release_ms, e.erkennung) = (-20.0, 4.0, 0.0, 200.0, erk);
         let (y, yr) = Pruefling::neu(&e).lauf_stereo(&x, r, None);
         // beide Kanäle bekommen denselben Faktor
@@ -494,7 +458,7 @@ fn parameterfahrten_ohne_zipper() {
         ("Ausgang", komp_param::AUSGANG),
         ("Limiter Schwelle", komp_param::LIMITER_SCHWELLE),
     ] {
-        let mut e = einstellung(KompTyp::Digital);
+        let mut e = einstellung(KompTyp::Master);
         (e.schwelle_db, e.ratio, e.attack_ms, e.release_ms) = (-30.0, 4.0, 1.0, 20.0);
         match id {
             komp_param::MIX => e.makeup_db = 12.0,
@@ -514,7 +478,7 @@ fn parameterfahrten_ohne_zipper() {
 fn umschalten_ohne_knacken() {
     // Knack-Maß: größte Änderung des Ausgangs zwischen zwei Samples in den 100 ms nach dem
     // Umschalten, bezogen auf die größte Änderung des eingeschwungenen Signals davor und danach
-    let mut e = einstellung(KompTyp::Digital);
+    let mut e = einstellung(KompTyp::Klar);
     (e.schwelle_db, e.ratio, e.attack_ms, e.release_ms) = (-30.0, 4.0, 5.0, 100.0);
     let mut p = Pruefling::neu(&e);
     p.block = 64;
@@ -533,7 +497,7 @@ fn umschalten_ohne_knacken() {
             assert!(k < 1.0, "Wechsel auf {typ:?}: Knack-Maß {k:.2} dB");
         }
         // auch quer (nicht nur der Reihe nach)
-        for typ in [KompTyp::Opto, KompTyp::Digital, KompTyp::VintageFet, KompTyp::KlassikVca, KompTyp::StudioFet, KompTyp::Digital] {
+        for typ in [KompTyp::Opto, KompTyp::Master, KompTyp::Pumpen, KompTyp::Klassik, KompTyp::Gesang, KompTyp::Klar] {
             let k = knack(&mut p, komp_param::TYP, typ as u8 as f64);
             assert!(k < 1.0, "Wechsel auf {typ:?}: Knack-Maß {k:.2} dB");
         }
@@ -593,7 +557,7 @@ fn stille_laesst_nichts_zurueck() {
 
 #[test]
 fn nan_am_eingang_vergiftet_den_kompressor_nicht() {
-    let mut e = einstellung(KompTyp::StudioFet);
+    let mut e = einstellung(KompTyp::Punch);
     (e.schwelle_db, e.limiter, e.sc_filter) = (-30.0, true, true);
     let mut p = Pruefling::neu(&e);
     let mut x = sinus(1000.0, -6.0, 4800);
@@ -613,34 +577,26 @@ fn latenz_ist_null() {
             assert_eq!(osynth_geraete::latenz(&EigenGeraet::Kompressor(e.clone()), SR), 0);
             assert_eq!(Pruefling::neu(&e).inst.latenz(), 0);
         }
-        // ein Impuls kommt im selben Sample an (0 Samples Latenz): bei Digital bitgleich,
-        // bei den 6 Analog-Typen liegt die Spitze unverändert auf Sample 7 und davor exakt 0.
+        // ein Impuls kommt im selben Sample an (0 Samples Latenz): bei jedem Stil bitgleich
+        // (kein Stil färbt, OSY-62).
         let mut e = einstellung(typ);
         let mut x = vec![0.0f32; 512];
         x[7] = 0.001;
         let y = Pruefling::neu(&e).lauf(&x);
-        if typ == KompTyp::Digital {
-            assert_eq!(rest_db(&x, &y), None, "Digital: Impuls unverändert an derselben Stelle");
-        } else {
-            let wo = y.iter().enumerate().fold((0, 0.0f32), |(wi, wv), (i, v)| if v.abs() > wv { (i, v.abs()) } else { (wi, wv) }).0;
-            assert_eq!(wo, 7, "{typ:?}: Impuls-Spitze unverändert an Sample 7");
-            assert!(y[..7].iter().all(|v| *v == 0.0), "{typ:?}: nichts vor dem Impuls");
-        }
+        assert_eq!(rest_db(&x, &y), None, "{typ:?}: Impuls unverändert an derselben Stelle");
         (e.schwelle_db, e.ratio, e.attack_ms) = (-30.0, 8.0, 0.0);
         x[7] = 0.9;
         let y = Pruefling::neu(&e).lauf(&x);
         let wo = y.iter().enumerate().fold((0, 0.0f32), |(wi, wv), (i, v)| if v.abs() > wv { (i, v.abs()) } else { (wi, wv) }).0;
         assert_eq!(wo, 7, "{typ:?}: Impuls an derselben Stelle");
         assert!(y[..7].iter().all(|v| *v == 0.0), "{typ:?}: nichts vor dem Impuls");
-        if typ == KompTyp::Digital {
-            assert!(y.iter().enumerate().all(|(i, v)| i == 7 || (v.abs() as f64) < 1.0e-9), "Digital: nichts nach dem Impuls");
-        }
+        assert!(y.iter().enumerate().all(|(i, v)| i == 7 || (v.abs() as f64) < 1.0e-9), "{typ:?}: nichts nach dem Impuls");
     }
 }
 
 #[test]
 fn anzeige_minderung_und_detektor() {
-    let mut e = einstellung(KompTyp::Digital);
+    let mut e = einstellung(KompTyp::Master);
     (e.schwelle_db, e.ratio, e.knee, e.release_ms) = (-20.0, 4.0, 0.0, 200.0);
     let mut p = Pruefling::neu(&e);
     let az = &p.geteilt.clone().anzeige;
@@ -649,7 +605,8 @@ fn anzeige_minderung_und_detektor() {
     assert!((az.minderung_db.lesen() - 9.0).abs() < 0.05, "Minderung im Augenblick {}", az.minderung_db.lesen());
     assert!((az.detektor_db.lesen() + 8.0).abs() < 0.05, "Detektorpegel {}", az.detektor_db.lesen());
     assert!((az.minderung_max_db.tauschen(0.0) - 9.0).abs() < 0.2);
-    // RMS: der Detektor zeigt den Effektivwert
+    // RMS (nur im Stil Klar wählbar): der Detektor zeigt den Effektivwert
+    p.setzen(komp_param::TYP, KompTyp::Klar as u8 as f64);
     p.setzen(komp_param::MESSART, 1.0);
     p.lauf(&sinus(1000.0, -8.0, 48_000));
     assert!((az.detektor_db.lesen() + 11.01).abs() < 0.05, "RMS-Pegel {}", az.detektor_db.lesen());
@@ -664,7 +621,7 @@ fn anzeige_minderung_und_detektor() {
 #[test]
 fn einrasten_zuruecksetzen_und_blockgroesse() {
     // neue Instanz: die Werte gelten ab dem ersten Sample (keine Fahrt vom Standard aus)
-    let mut e = einstellung(KompTyp::Digital);
+    let mut e = einstellung(KompTyp::Master);
     (e.ratio, e.makeup_db, e.ausgang_db, e.eingang_db) = (1.0, 6.0, -3.0, 2.0);
     let y = Pruefling::neu(&e).lauf(&[0.1; 16]);
     for v in &y {
@@ -672,7 +629,7 @@ fn einrasten_zuruecksetzen_und_blockgroesse() {
     }
     // Blockgröße: dasselbe Ergebnis, Bit für Bit
     let x = musik(24_000, -3.0);
-    for typ in [KompTyp::Digital, KompTyp::StudioFet, KompTyp::Opto] {
+    for typ in [KompTyp::Master, KompTyp::Punch, KompTyp::Opto] {
         let mut e = einstellung(typ);
         (e.schwelle_db, e.ratio, e.limiter, e.verzerrung, e.mix, e.sc_filter) = (-30.0, 6.0, true, Verzerrung::Hart, 0.8, true);
         let mut bezug: Option<Vec<f32>> = None;
@@ -688,7 +645,7 @@ fn einrasten_zuruecksetzen_und_blockgroesse() {
         }
     }
     // zuruecksetzen: der Zustand ist weg, die Einstellungen bleiben
-    let mut e = einstellung(KompTyp::Digital);
+    let mut e = einstellung(KompTyp::Master);
     (e.schwelle_db, e.ratio, e.release_ms, e.makeup_db) = (-30.0, 8.0, 5000.0, 3.0);
     let mut p = Pruefling::neu(&e);
     p.lauf(&sinus(1000.0, 0.0, 48_000));
@@ -701,7 +658,7 @@ fn einrasten_zuruecksetzen_und_blockgroesse() {
 #[test]
 fn andere_abtastraten() {
     for sr in [44_100.0, 96_000.0] {
-        for typ in [KompTyp::Digital, KompTyp::StudioVca, KompTyp::KlassikVca] {
+        for typ in [KompTyp::Master, KompTyp::Klassik, KompTyp::Punch] {
             let mut e_flach = einstellung(typ);
             e_flach.ratio = 1.0;
             let x_f = sinus_bei(1000.0, -24.0, (1.0 * sr) as usize, sr);
@@ -716,11 +673,11 @@ fn andere_abtastraten() {
             let ist = db(anteil(&teil[..(0.4 * sr) as usize], 1000.0, sr)) - voicing_1k;
             let det = detektor_pegel(&e, -10.0);
             let soll = -10.0 - (det - kennlinie_db(&e, det));
-            let tol = if typ == KompTyp::Digital { 0.05 } else { 0.25 };
+            let tol = if typ == KompTyp::Master { 0.05 } else { 0.25 };
             assert!((ist - soll).abs() < tol, "{typ:?} bei {sr} Hz: {ist:.3} statt {soll:.3}");
         }
         // Zeiten hängen nicht von der Abtastrate ab: Gleichsignal-Sprung, Attack 10 ms
-        let mut e = einstellung(KompTyp::Digital);
+        let mut e = einstellung(KompTyp::Master);
         (e.schwelle_db, e.ratio, e.knee, e.attack_ms, e.release_ms) = (-40.0, 4.0, 0.0, 10.0, 100.0);
         let n = (0.2 * sr) as usize;
         let x: Vec<f32> = (0..2 * n).map(|i| if i < n { 0.001 } else { 0.1 }).collect();
@@ -739,7 +696,7 @@ fn andere_abtastraten() {
 fn regler_ohne_wirkung_aendern_nichts() {
     let x = musik(N, -3.0);
     // Knie bei festen Knien
-    for typ in [KompTyp::StudioVca, KompTyp::StudioFet, KompTyp::KlassikVca] {
+    for typ in [KompTyp::Klassik, KompTyp::Gesang] {
         let mut e = einstellung(typ);
         (e.schwelle_db, e.ratio, e.knee) = (-30.0, 4.0, 0.0);
         let a = Pruefling::neu(&e).lauf(&x);
@@ -748,19 +705,19 @@ fn regler_ohne_wirkung_aendern_nichts() {
         assert_eq!(rest_db(&a, &b), None, "{typ:?}: Knie wirkt nicht");
         assert!(!regler_verfuegbar(typ, komp_param::KNEE));
     }
-    // Messart bei allen außer Digital
+    // Messart bei allen außer Klar
     for typ in KompTyp::ALLE {
         let mut e = einstellung(typ);
         (e.schwelle_db, e.ratio) = (-30.0, 4.0);
         let a = Pruefling::neu(&e).lauf(&x);
         e.messart = Messart::Rms;
         let b = Pruefling::neu(&e).lauf(&x);
-        assert_eq!(rest_db(&a, &b).is_none(), typ != KompTyp::Digital, "{typ:?}: Messart");
-        assert_eq!(regler_verfuegbar(typ, komp_param::MESSART), typ == KompTyp::Digital);
+        assert_eq!(rest_db(&a, &b).is_none(), typ != KompTyp::Klar, "{typ:?}: Messart");
+        assert_eq!(regler_verfuegbar(typ, komp_param::MESSART), typ == KompTyp::Klar);
     }
     // Gain des Sidechain-Filters wirkt nur bei Glocke und Höhen-Shelf
     for typ in ScFilterTyp::ALLE {
-        let mut e = einstellung(KompTyp::Digital);
+        let mut e = einstellung(KompTyp::Master);
         (e.schwelle_db, e.ratio, e.sc_filter, e.sc_filter_typ, e.sc_frequenz) = (-30.0, 4.0, true, typ, 800.0);
         let a = Pruefling::neu(&e).lauf(&x);
         e.sc_gain_db = 12.0;

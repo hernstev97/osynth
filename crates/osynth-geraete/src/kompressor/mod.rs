@@ -1,9 +1,9 @@
-//! Kompressor (OSY-58) mit sieben Schaltungstypen, Limiter, Verzerrung, Mix, Auto Gain,
-//! Auto-Release und Sidechain-Filter.
+//! Kompressor (OSY-58, Stile nach Messung OSY-62) mit acht Stilen, Limiter, Verzerrung, Mix,
+//! Auto Gain, Auto-Release und Sidechain-Filter.
 //!
 //! | Datei | Inhalt |
 //! |---|---|
-//! | [`schaltung`] | die sieben Typen als Tabelle (die Stelle zum Nachjustieren), welche Regler je Typ wirken |
+//! | [`schaltung`] | die acht Stile als Tabelle (die Stelle zum Nachjustieren), welche Regler je Typ wirken |
 //! | [`kennlinie`] | statische Kennlinie (Schwelle, Ratio, Knie, Reduktionsgrenze), Auto Gain |
 //! | `kern` | der Signalweg: Detektor, Ballistik, Faktor, Färbung, Make-up, Verzerrung, Mix, Limiter |
 //! | [`faerbung`] | ungerade Harmonische der Typen als Zusatz zum unveränderten Signal |
@@ -86,8 +86,8 @@ mod tests {
                 }
             }
         }
-        // die Grenzen werden mit 30:1 und tiefster Schwelle erreicht (Vorbild: 48/36/26/44/48/19/41 dB)
-        for (typ, soll) in KompTyp::ALLE.into_iter().zip([48.0, 36.0, 26.0, 44.0, 48.0, 19.0, 41.0]) {
+        // die Grenze (60 dB wie die größte Range des Vorbilds) wird mit 30:1 und tiefster Schwelle erreicht
+        for (typ, soll) in KompTyp::ALLE.into_iter().zip([60.0; 8]) {
             let e = KompEinstellung { typ, schwelle_db: -50.0, ratio: 30.0, knee: 0.0, ..Default::default() };
             let g = minderung_db(&e, 30.0);
             assert!(g <= soll && g > soll - 3.0, "{typ:?}: größte Minderung {g} statt {soll}");

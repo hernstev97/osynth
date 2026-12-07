@@ -233,7 +233,13 @@ mod tests {
         e = KompEinstellung { schwelle_db: -24.0, ratio: 4.0, auto_gain: AutoGain::NullDb, ..Default::default() };
         assert!((auto_gain_db(&e) - 18.0).abs() < 1e-12);
         // begrenzt auf die Reduktionsgrenze des Typs
-        e = KompEinstellung { typ: KompTyp::VintageFet, schwelle_db: -50.0, ratio: 30.0, auto_gain: AutoGain::NullDb, ..Default::default() };
-        assert_eq!(auto_gain_db(&e), 19.0);
+        e = KompEinstellung { typ: KompTyp::Pumpen, schwelle_db: -50.0, ratio: 30.0, auto_gain: AutoGain::NullDb, ..Default::default() };
+        assert!((auto_gain_db(&e) - 50.0 * (1.0 - 1.0 / 30.0)).abs() < 1e-12);
+        // begrenzt auf die Reduktionsgrenze des Stils (60 dB)
+        e.auto_gain = AutoGain::NullDb;
+        e.schwelle_db = -50.0;
+        let mut f = e.clone();
+        f.ratio = 30.0;
+        assert!(auto_gain_db(&f) <= 60.0);
     }
 }

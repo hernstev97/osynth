@@ -1,7 +1,7 @@
 //! Oberfläche des Kompressors (OSY-58).
 //!
 //! * [`fenster`]: das große Fenster als Frontplatte eines Rack-Geräts (Bausteine in [`rack`]).
-//!   Aufteilung wie beim Vorbild: oben die sieben Schaltungstypen und der Umschalter
+//!   Aufteilung wie beim Vorbild: oben die acht Stile (OSY-62) und der Umschalter
 //!   „Sidechain | Ausgang“, links Eingangs-Meter und Eingang, in der Mitte das Anzeigefeld
 //!   (Zeiger oder Kurve) und darunter die Regler, rechts Limiter, Verzerrung und Mix bzw. die
 //!   Seite „Sidechain“, ganz rechts Ausgangs-Meter und Ausgang. Der Inhalt skaliert mit dem
@@ -9,8 +9,8 @@
 //! * [`kurz`]: die flache Kurzfassung für die Geräte-Kette (Version F).
 //!
 //! Wo was steht:
-//! * Beschriftungen: [`texte`]. Namen der Schaltungstypen: `KompTyp::NAMEN_ZEILEN` im Modell.
-//! * Welcher Typ welche Regler hat: [`TYP_REGLER`] (Paket K bestätigt oder ändert die Tabelle).
+//! * Beschriftungen: [`texte`]. Namen der Stile: `KompTyp::NAMEN_ZEILEN` im Modell.
+//! * Welcher Stil welche Regler hat: [`TYP_REGLER`] (folgt der Tabelle der Schaltungen).
 //! * Lage aller Teile in Grundmaßen: [`lage`].
 //! * Farben: [`rack::Palette`].
 //!
@@ -44,7 +44,7 @@ pub const MINDESTGROESSE: egui::Vec2 = egui::vec2(720.0, 471.0);
 // ---------------------------------------------------------------------------
 
 /// Beschriftungen der Frontplatte. **Die eine Stelle für die Texte** (die Namen der
-/// Schaltungstypen stehen im Modell: `KompTyp::NAMEN_ZEILEN`).
+/// Stile stehen im Modell: `KompTyp::NAMEN_ZEILEN`).
 pub mod texte {
     use osynth_modell::komp_param::*;
 
@@ -93,19 +93,21 @@ pub mod texte {
     pub const MESSART_STUFEN: [&str; 2] = ["Peak", "RMS"];
     pub const FILTER: &str = "Filter";
     pub const ABHOEREN: &str = "Abhören";
-    /// Hinweis an gedimmten Reglern; `{}` = Name des Schaltungstyps
+    /// Hinweis an gedimmten Reglern; `{}` = Name des Stils
     pub const FEST: &str = "Bei „{}“ fest eingestellt";
-    pub const NUR_DIGITAL: &str = "Nur bei „{}“ wählbar";
+    pub const NUR_BEI: &str = "Nur bei „{}“ wählbar";
     pub const GAIN_NUR: &str = "Gain wirkt nur bei Glocke und Höhen-Shelf";
     /// Kurzfassung in der Geräte-Kette
-    pub const KURZ_TYP: &str = "Schaltung";
+    pub const KURZ_TYP: &str = "Stil";
+    /// Schnellwahl in der Kurzfassung: Aufschrift und Stil
+    pub const SCHNELLWAHL: [(&str, osynth_modell::KompTyp); 3] = [("KLAR", osynth_modell::KompTyp::Klar), ("OPTO", osynth_modell::KompTyp::Opto), ("BUS", osynth_modell::KompTyp::Bus)];
 }
 
 // ---------------------------------------------------------------------------
 // Typ → verfügbare Regler
 // ---------------------------------------------------------------------------
 
-/// Welche Regler ein Schaltungstyp hat. Fehlende Regler sind gedimmt und nicht bedienbar.
+/// Welche Regler ein Stil hat. Fehlende Regler sind gedimmt und nicht bedienbar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TypRegler {
     /// Knie einstellbar
@@ -118,18 +120,18 @@ pub struct TypRegler {
     pub messart: bool,
 }
 
-/// **Typ → verfügbare Regler.** Quelle: Recherche `logic-kompressor.md`, Abschnitt 1.6
-/// (Messung Dritter). Annahme: Der Typ ohne Attack und Release (VCA Klassik, vollautomatische
-/// Zeiten) hat auch keine Taste „Auto“; die Recherche belegt das nicht. Paket K (DSP) bestätigt
-/// oder ändert diese Tabelle.
-pub const TYP_REGLER: [(KompTyp, TypRegler); 7] = [
-    (KompTyp::Digital, TypRegler { knie: true, zeiten: true, auto_release: true, messart: true }),
-    (KompTyp::StudioVca, TypRegler { knie: false, zeiten: true, auto_release: true, messart: false }),
-    (KompTyp::StudioFet, TypRegler { knie: false, zeiten: true, auto_release: true, messart: false }),
-    (KompTyp::KlassikVca, TypRegler { knie: false, zeiten: false, auto_release: false, messart: false }),
-    (KompTyp::BusVca, TypRegler { knie: true, zeiten: true, auto_release: true, messart: false }),
-    (KompTyp::VintageFet, TypRegler { knie: true, zeiten: true, auto_release: true, messart: false }),
+/// **Stil → verfügbare Regler** (OSY-62). Grundlage ist die Messung am Vorbild: Bei „Klassik“
+/// und „Gesang“ ändert der Knie-Regler die Kennlinie nicht (festes Knie), alle anderen Regler
+/// wirken bei jedem Stil. Peak/RMS ist nur bei „Klar“ wählbar.
+pub const TYP_REGLER: [(KompTyp, TypRegler); 8] = [
+    (KompTyp::Klar, TypRegler { knie: true, zeiten: true, auto_release: true, messart: true }),
+    (KompTyp::Punch, TypRegler { knie: true, zeiten: true, auto_release: true, messart: false }),
+    (KompTyp::Klassik, TypRegler { knie: false, zeiten: true, auto_release: true, messart: false }),
     (KompTyp::Opto, TypRegler { knie: true, zeiten: true, auto_release: true, messart: false }),
+    (KompTyp::Gesang, TypRegler { knie: false, zeiten: true, auto_release: true, messart: false }),
+    (KompTyp::Master, TypRegler { knie: true, zeiten: true, auto_release: true, messart: false }),
+    (KompTyp::Bus, TypRegler { knie: true, zeiten: true, auto_release: true, messart: false }),
+    (KompTyp::Pumpen, TypRegler { knie: true, zeiten: true, auto_release: true, messart: false }),
 ];
 
 /// Maßgeblich ist das Gerät selbst (`osynth_geraete::kompressor::regler_verfuegbar`, Tabelle
@@ -153,7 +155,7 @@ pub fn verfuegbar(e: &KompEinstellung, id: u32) -> Result<(), String> {
         KNEE if !t.knie => fest(),
         ATTACK | RELEASE if !t.zeiten => fest(),
         AUTO_RELEASE if !t.auto_release => fest(),
-        MESSART if !t.messart => Err(texte::NUR_DIGITAL.replace("{}", KompTyp::Digital.name())),
+        MESSART if !t.messart => Err(texte::NUR_BEI.replace("{}", KompTyp::Klar.name())),
         SC_GAIN if !matches!(e.sc_filter_typ, ScFilterTyp::Glocke | ScFilterTyp::HoehenRegal) => Err(texte::GAIN_NUR.to_string()),
         _ => Ok(()),
     }
@@ -499,8 +501,8 @@ struct Eingabe {
 
 fn poti_art_fuer_typ(typ: KompTyp) -> PotiArt {
     match typ {
-        KompTyp::StudioVca | KompTyp::KlassikVca | KompTyp::BusVca => PotiArt::BakelitMassiv,
-        KompTyp::Opto | KompTyp::StudioFet | KompTyp::VintageFet | KompTyp::Digital => PotiArt::BakelitGeriffelt,
+        KompTyp::Klassik | KompTyp::Gesang | KompTyp::Bus | KompTyp::Master => PotiArt::BakelitMassiv,
+        KompTyp::Opto | KompTyp::Punch | KompTyp::Pumpen | KompTyp::Klar => PotiArt::BakelitGeriffelt,
     }
 }
 
@@ -1054,7 +1056,7 @@ fn glatt(t: f32) -> f32 {
 }
 
 /// Inhalt des großen Fensters: füllt `ui.available_rect_before_wrap()`.
-/// Die farbige 1:1-Frontplatte wechselt live mit dem gewählten Schaltungstyp (`e.typ`).
+/// Die farbige 1:1-Frontplatte wechselt live mit dem gewählten Stil (`e.typ`).
 pub fn fenster(ui: &mut Ui, e: &mut KompEinstellung, u: &Umfeld) {
     let rect = ui.available_rect_before_wrap();
     ui.allocate_rect(rect, Sense::hover());
@@ -1092,8 +1094,8 @@ pub fn fenster(ui: &mut Ui, e: &mut KompEinstellung, u: &Umfeld) {
 pub const KURZ_HOEHE: f32 = 236.0;
 
 /// Kurzfassung in der Geräte-Kette (OSY-118 + Master-Studie): farbige 1:1-Frontplatte
-/// (wechselt live mit `e.typ` über alle 7 Schaltungen), warm glühbirnen-hinterleuchtetes
-/// Glas-Analog-VU, rotes Glas-Juwel-Pilot-Licht, 6 Bakelit-Potis, VCA/OPTO/FET-Schnellwahl
+/// (wechselt live mit `e.typ` über alle 8 Stile), warm glühbirnen-hinterleuchtetes
+/// Glas-Analog-VU, rotes Glas-Juwel-Pilot-Licht, 6 Bakelit-Potis, KLAR/OPTO/BUS-Schnellwahl
 /// und Hardware-Schalterzeile.
 pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut KompEinstellung, u: &Umfeld) {
     use komp_param::*;
@@ -1116,7 +1118,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut KompEinstellung, u: &Umfeld) {
     let gap = if eng { 4.0 } else { 6.0 };
     let mut y = innen.top();
 
-    // 2. Kopfzeile: links Schaltungs-Auswahl + VCA/OPTO/FET + rotes Juwel, rechts beleuchtetes Glas-VU
+    // 2. Kopfzeile: links Stil-Auswahl + KLAR/OPTO/BUS + rotes Juwel, rechts beleuchtetes Glas-VU
     let oben_h = if eng { 42.0 } else { 58.0 };
     {
         let links_b = ((innen.width() - gap) * 0.45).clamp(146.0, 178.0);
@@ -1125,12 +1127,12 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut KompEinstellung, u: &Umfeld) {
         let alle_namen: Vec<&str> = KompTyp::ALLE.iter().map(|t| t.name()).collect();
         let wahl_h = if eng { 19.0 } else { 24.0 };
         let wahl_r = Rect::from_min_size(pos2(innen.left(), y), vec2(links_b, wahl_h));
-        if let Some(i) = analog_rack::schaltung_auswahl(ui, wahl_r, id.with("typ"), "Kette Schaltung", &alle_namen, typ_jetzt, &stil) {
+        if let Some(i) = analog_rack::schaltung_auswahl(ui, wahl_r, id.with("typ"), "Kette Stil", &alle_namen, typ_jetzt, &stil) {
             setzen(e, TYP, i as f64);
             super::bedient(&ctx, &ui.interact(wahl_r, id.with("typ-auto"), Sense::hover()), u.plugin_id, TYP, gezeigt, param(TYP).normiert(i as f64));
         }
 
-        // Darunter: rotes Glas-Juwel-Pilot-Licht + 1-Klick-Hardware-Tabs VCA | OPTO | FET
+        // Darunter: rotes Glas-Juwel-Pilot-Licht + 1-Klick-Schnellwahl KLAR | OPTO | BUS
         let sub_y = wahl_r.bottom() + if eng { 3.0 } else { 6.0 };
         let sub_h = (y + oben_h - sub_y).max(17.0);
         let lampe_c = pos2(innen.left() + 10.0, sub_y + sub_h * 0.5);
@@ -1138,14 +1140,8 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut KompEinstellung, u: &Umfeld) {
         let tabs_l = innen.left() + 24.0;
         let tabs_b = (links_b - 24.0).max(96.0);
         let tab_w = (tabs_b - 4.0) / 3.0;
-        for (ti, (kurz_lbl, ziel_typ, aktiv_match)) in [
-            ("VCA", KompTyp::StudioVca, matches!(e.typ, KompTyp::StudioVca | KompTyp::KlassikVca | KompTyp::BusVca)),
-            ("OPTO", KompTyp::Opto, e.typ == KompTyp::Opto),
-            ("FET", KompTyp::StudioFet, matches!(e.typ, KompTyp::StudioFet | KompTyp::VintageFet)),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        for (ti, (kurz_lbl, ziel_typ)) in texte::SCHNELLWAHL.into_iter().enumerate() {
+            let aktiv_match = e.typ == ziel_typ;
             let tr = Rect::from_min_size(pos2(tabs_l + ti as f32 * (tab_w + 2.0), sub_y), vec2(tab_w, sub_h));
             let hilfe = format!("Schnellwahl {kurz_lbl}");
             let r = analog_rack::metall_knopf(ui, tr, id.with(("schnell", ti)), kurz_lbl, &hilfe, aktiv_match, &stil);
@@ -1318,15 +1314,19 @@ mod tests {
                 assert!(verfuegbar(&e, id).is_ok(), "Digital: {id}");
             }
         }
-        e.typ = KompTyp::KlassikVca;
-        for id in [komp_param::KNEE, komp_param::ATTACK, komp_param::RELEASE, komp_param::AUTO_RELEASE, komp_param::MESSART] {
+        e.typ = KompTyp::Klassik;
+        for id in [komp_param::KNEE, komp_param::MESSART] {
             assert!(verfuegbar(&e, id).is_err(), "Klassik: {id}");
         }
-        assert!(verfuegbar(&e, komp_param::SCHWELLE).is_ok());
-        assert!(verfuegbar(&e, komp_param::KNEE).unwrap_err().contains("VCA Klassik"));
-        e.typ = KompTyp::StudioFet;
+        for id in [komp_param::SCHWELLE, komp_param::ATTACK, komp_param::RELEASE, komp_param::AUTO_RELEASE] {
+            assert!(verfuegbar(&e, id).is_ok(), "Klassik: {id}");
+        }
+        assert!(verfuegbar(&e, komp_param::KNEE).unwrap_err().contains("Klassik"));
+        assert!(verfuegbar(&e, komp_param::MESSART).unwrap_err().contains("„Klar“"));
+        e.typ = KompTyp::Gesang;
         assert!(verfuegbar(&e, komp_param::KNEE).is_err());
         assert!(verfuegbar(&e, komp_param::ATTACK).is_ok());
+        e.typ = KompTyp::Punch;
         // Gain des Sidechain-Filters nur bei Glocke und Höhen-Shelf
         assert!(verfuegbar(&e, komp_param::SC_GAIN).is_err());
         e.sc_filter_typ = ScFilterTyp::Glocke;

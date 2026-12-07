@@ -77,7 +77,7 @@ fn eq_ueberlebt_nan_und_inf_auf_eingang_und_sidechain() {
 #[test]
 fn kompressor_kein_dc_pumpen_durch_still_reset() {
     let mut g = EigenArt::Kompressor.standard();
-    assert!(g.setzen(komp_param::TYP, KompTyp::Digital as u8 as f64));
+    assert!(g.setzen(komp_param::TYP, KompTyp::Klar as u8 as f64));
     assert!(g.setzen(komp_param::SCHWELLE, -40.0));
     assert!(g.setzen(komp_param::RATIO, 8.0));
     assert!(g.setzen(komp_param::SC_FILTER, 1.0));
@@ -157,7 +157,7 @@ fn faerbung_kein_pegelfehler_auf_leisem_ton_nach_transient() {
                 abw_db.abs() < 0.3,
                 "{typ:?} ({freq} Hz): Färbung verschiebt Pegel nach Transient um {abw_db:+.2} dB (Grenze ±0,3 dB)"
             );
-            if typ == KompTyp::Digital {
+            if typ == KompTyp::Klar {
                 let rms_ideal = amp as f64 / std::f64::consts::SQRT_2;
                 let dig_db = 20.0 * (rms_ist / rms_ideal).log10();
                 assert!(dig_db.abs() < 0.01, "Digital ({freq} Hz) weicht um {dig_db:+.4} dB vom Ideal ab");

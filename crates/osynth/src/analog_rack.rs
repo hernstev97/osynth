@@ -262,6 +262,22 @@ impl PlattenStil {
         ist_hell: false,
     };
 
+    /// OSY-62 Kompressor-Stil „Master“: Nachtblau-Graphit, gebürstet, mit kühlem Silber-Akzent.
+    pub const MASTER_NACHTBLAU: PlattenStil = PlattenStil {
+        oben: rgb(0x2f3b52),
+        mitte: rgb(0x232d40),
+        unten: rgb(0x18202e),
+        textur: TexturArt::Buerst,
+        tinte: rgb(0xeef1f6),
+        tinte_sub: rgba(0xeef1f6, 190),
+        akzent: rgb(0xb9c7dc),
+        gravur_linie: Some(rgb(0x8fa3c2)),
+        schild_bg: rgb(0x111722),
+        schild_fg: rgb(0xeef1f6),
+        vu_metall_rahmen: true,
+        ist_hell: false,
+    };
+
     /// OSY-109 Transient-Shaper: Petrolblau / Stahlblau mit dunklem Typenschild
     pub const PETROLBLAU: PlattenStil = PlattenStil {
         oben: rgb(0x4e8699),
@@ -312,16 +328,18 @@ impl PlattenStil {
         ist_hell: false,
     };
 
-    /// Passende farbige 1:1-Frontplatte für jeden der 7 Schaltungstypen des Kompressors.
+    /// Passende farbige 1:1-Frontplatte für jeden der 8 Stile des Kompressors (OSY-62). Die alten
+    /// Platten bleiben bei dem Stil, in den ihre Schaltung per Serde-Alias lädt.
     pub fn fuer_komp_typ(typ: KompTyp) -> PlattenStil {
         match typ {
-            KompTyp::StudioVca => PlattenStil::KARMESIN,
-            KompTyp::KlassikVca => PlattenStil::WEINROT,
-            KompTyp::BusVca => PlattenStil::BUS_ANTHRAZIT,
+            KompTyp::Klar => PlattenStil::TITAN_DIGITAL,
+            KompTyp::Punch => PlattenStil::FET_STAHL,
+            KompTyp::Klassik => PlattenStil::KARMESIN,
             KompTyp::Opto => PlattenStil::OPTO_SILBER,
-            KompTyp::StudioFet => PlattenStil::FET_STAHL,
-            KompTyp::VintageFet => PlattenStil::VINTAGE_FET,
-            KompTyp::Digital => PlattenStil::TITAN_DIGITAL,
+            KompTyp::Gesang => PlattenStil::WEINROT,
+            KompTyp::Master => PlattenStil::MASTER_NACHTBLAU,
+            KompTyp::Bus => PlattenStil::BUS_ANTHRAZIT,
+            KompTyp::Pumpen => PlattenStil::VINTAGE_FET,
         }
     }
 }
@@ -1800,10 +1818,15 @@ mod tests {
     }
 
     #[test]
-    fn alle_sieben_kompressor_typen_haben_eigene_frontplatte() {
-        let s_vca = PlattenStil::fuer_komp_typ(KompTyp::StudioVca);
+    fn alle_acht_kompressor_stile_haben_eigene_frontplatte() {
+        for (i, a) in KompTyp::ALLE.into_iter().enumerate() {
+            for b in &KompTyp::ALLE[i + 1..] {
+                assert_ne!(PlattenStil::fuer_komp_typ(a).mitte, PlattenStil::fuer_komp_typ(*b).mitte, "{a:?} und {b:?} teilen sich die Platte");
+            }
+        }
+        let s_vca = PlattenStil::fuer_komp_typ(KompTyp::Klassik);
         let s_opto = PlattenStil::fuer_komp_typ(KompTyp::Opto);
-        let s_fet = PlattenStil::fuer_komp_typ(KompTyp::StudioFet);
+        let s_fet = PlattenStil::fuer_komp_typ(KompTyp::Punch);
         assert_ne!(s_vca.mitte, s_opto.mitte);
         assert_ne!(s_vca.mitte, s_fet.mitte);
         assert!(s_opto.ist_hell && s_opto.gravur_linie.is_some());
