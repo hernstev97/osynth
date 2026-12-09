@@ -405,6 +405,175 @@ impl ZweiStufen {
     }
 }
 
+/// Zeit- und Gedächtnisparameter für [`OptoZelle`] (physikalisches T4B-Optozellenmodell:
+/// Elektrolumineszenz-Panel + CdS-Fotowiderstand mit flachen und tiefen Haftstellen).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OptoZelleZeit {
+    /// 1. Pol des S-förmigen Attacks (EL-Panel-Nachleuchten beim Anstieg)
+    pub a_el_auf: f64,
+    /// Schnelles Abdimmen des EL-Panels bei Signalabfall
+    pub a_el_ab: f64,
+    /// 2. Pol des S-förmigen Attacks (CdS-Ladungsträgeraufbau)
+    pub a_attack: f64,
+    /// Schnelles Release der flachen CdS-Haftstellen (~40–80 ms für die erste Hälfte)
+    pub a_rel_schnell: f64,
+    /// Aufladezeitkonstante der tiefen Haftstellen (Gedächtnis bei anhaltender Last)
+    pub a_lade: f64,
+    /// Stationärer Anteil der tiefen Haftstellen (~0,27 → 50 % Abfall in ~60 ms, Rest langsam)
+    pub anteil_langsam: f64,
+    /// Kürzeste langsame Release-Zeitkonstante in Sekunden (bei leerem Gedächtnis)
+    pub tau_lang_min_s: f64,
+    /// Längste langsame Release-Zeitkonstante in Sekunden (bei vollem Gedächtnis)
+    pub tau_lang_max_s: f64,
+    /// Gedächtnis-Aufladekoeffizient (Dauer × Kompressionstiefe)
+    pub a_mem_auf: f64,
+    /// Gedächtnis-Abklingkoeffizient
+    pub a_mem_ab: f64,
+    /// Bezugs-Kompressionstiefe in dB für volle Gedächtnis-Skalierung
+    pub bezug_db: f64,
+    /// Programmskalierung des Attacks bei starken Transienten (0 = aus, ~0,03 = LA-2A-typisch)
+    pub sprung_beschleunigung: f64,
+    /// Kehrwert der Abtastrate `1 / fs`
+    pub inv_sr: f64,
+}
+
+impl OptoZelleZeit {
+    /// Authentische T4B-Optozelle (LA-2A-Klasse): weicher S-Attack ~10 ms, erste ~50 % Release in
+    /// ~55–65 ms, langsamer Gedächtnis-Nachlauf 0,45–2,6 s proportional zu Dauer × Tiefe.
+    pub fn t4b(abtastrate: f64) -> OptoZelleZeit {
+        let sr = abtastrate.max(1.0);
+        let tau_a = 0.010;
+        let tau_schnell = 0.055;
+        OptoZelleZeit {
+            a_el_auf: koeff(0.35 * tau_a, sr),
+            a_el_ab: koeff(0.15 * tau_schnell, sr),
+            a_attack: koeff(0.70 * tau_a, sr),
+            a_rel_schnell: koeff(tau_schnell, sr),
+            a_lade: koeff(0.45, sr),
+            anteil_langsam: 0.27,
+            tau_lang_min_s: 0.45,
+            tau_lang_max_s: 2.60,
+            a_mem_auf: koeff(0.75, sr),
+            a_mem_ab: koeff(3.0, sr),
+            bezug_db: 10.0,
+            sprung_beschleunigung: 0.025,
+            inv_sr: 1.0 / sr,
+        }
+    }
+
+    /// T4B-Optozelle mit einstellbarem Attack/Release (für `OSYNTH Kompressor`, Stil `Opto`).
+    /// `attack_s` ist die wirksame Attack-Zeitkonstante (inkl. Feedback-Schleife), `release_s`
+    /// der Nennwert des Release-Reglers. `auto_release` behält die T4B-Zweistufenkurve bei und
+    /// verlängert das Gedächtnis sanfter.
+    pub fn aus_zeiten(attack_s: f64, release_s: f64, auto_release: bool, abtastrate: f64) -> OptoZelleZeit {
+        let sr = abtastrate.max(1.0);
+        let tau_a = attack_s.max(0.0);
+        let tau_r = release_s.max(0.005);
+        let tau_schnell = (0.55 * tau_r).clamp(0.012, 0.450);
+        let auto_fak = if auto_release { 1.45 } else { 1.0 };
+        OptoZelleZeit {
+            a_el_auf: koeff(0.35 * tau_a, sr),
+            a_el_ab: koeff(0.15 * tau_schnell, sr),
+            a_attack: koeff(0.70 * tau_a, sr),
+            a_rel_schnell: koeff(tau_schnell, sr),
+            a_lade: koeff((4.5 * tau_r).clamp(0.18, 1.5), sr),
+            anteil_langsam: if auto_release { 0.30 } else { 0.27 },
+            tau_lang_min_s: (4.5 * tau_r).clamp(0.18, 1.8) * auto_fak,
+            tau_lang_max_s: (24.0 * tau_r).clamp(0.70, 4.2) * auto_fak,
+            a_mem_auf: koeff(0.75, sr),
+            a_mem_ab: koeff((18.0 * tau_r).clamp(0.6, 2.5), sr),
+            bezug_db: 10.0,
+            sprung_beschleunigung: 0.0,
+            inv_sr: 1.0 / sr,
+        }
+    }
+}
+
+/// Physikalisches T4B-Optozellenmodell: gekoppeltes 2-Zustands-Release (flache + tiefe
+/// CdS-Haftstellen) mit Ladungsgedächtnis (Dauer × Tiefe) und weichem S-förmigem Attack.
+///
+/// * Stationär gilt exakt `schnell + langsam == x` (null statischer Kennlinienfehler).
+/// * Nach kurzen Impulsen (~30 ms) sind die tiefen Haftstellen kaum geladen → schnelles Release.
+/// * Nach anhaltender Kompression (~2,5 s) fällt die erste Hälfte schnell (~40–80 ms), der Rest
+///   klingt gedächtnisabhängig über 0,5–4 s aus (nicht-exponentiell, `tau_r2 < 0,90`).
+/// * Bei Stille rasten alle Zustände sauber unter [`RUHE`] auf exakt `0.0` ein.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OptoZelle {
+    /// EL-Panel-Leuchtdichte (1. Pol des S-förmigen Attacks)
+    pub el: f64,
+    /// Flache CdS-Haftstellen (schneller Anteil)
+    pub schnell: f64,
+    /// Tiefe CdS-Haftstellen (langsamer Gedächtnis-Nachlauf)
+    pub langsam: f64,
+    /// Ladungsgedächtnis (0 … 1,5), proportional zu Dauer × Kompressionstiefe
+    pub gedaechtnis: f64,
+}
+
+impl OptoZelle {
+    /// Ein Sample durch die Optozelle rechnen (`x >= 0`, typisch Pegelminderung in dB).
+    #[inline]
+    pub fn schritt(&mut self, x: f64, z: &OptoZelleZeit) -> f64 {
+        let x = x.max(0.0);
+        // 1. EL-Panel (1. Pol des weichen S-förmigen Attacks; optional leicht programmabhängig)
+        let ae = if x > self.el {
+            if z.sprung_beschleunigung > 0.0 && z.a_el_auf > 0.0 {
+                let beschl = 1.0 + z.sprung_beschleunigung * (x - self.el).min(24.0);
+                // a^beschl schnell genähert ohne powf im Normalbereich: 1 - (1 - a) * beschl
+                (1.0 - (1.0 - z.a_el_auf) * beschl).clamp(0.0, z.a_el_auf)
+            } else {
+                z.a_el_auf
+            }
+        } else {
+            z.a_el_ab
+        };
+        self.el = x + ae * (self.el - x);
+        if self.el < RUHE {
+            self.el = 0.0;
+        }
+
+        // 2. Ladungsgedächtnis (Dauer × Kompressionstiefe)
+        let mem_ziel = (self.el / z.bezug_db.max(1.0)).min(1.5);
+        let am = if mem_ziel > self.gedaechtnis { z.a_mem_auf } else { z.a_mem_ab };
+        self.gedaechtnis = mem_ziel + am * (self.gedaechtnis - mem_ziel);
+        if self.gedaechtnis < RUHE {
+            self.gedaechtnis = 0.0;
+        }
+
+        // 3. Tiefe Haftstellen (langsamer Gedächtnis-Zweig)
+        let ziel_langsam = z.anteil_langsam * self.el;
+        if ziel_langsam > self.langsam {
+            self.langsam = ziel_langsam + z.a_lade * (self.langsam - ziel_langsam);
+        } else {
+            let tau_lang = z.tau_lang_min_s + self.gedaechtnis.min(1.0) * (z.tau_lang_max_s - z.tau_lang_min_s);
+            let inv = z.inv_sr / tau_lang.max(1.0e-4);
+            let a_lang = if inv < 0.01 { 1.0 - inv + 0.5 * inv * inv } else { (-inv).exp() };
+            self.langsam = ziel_langsam + a_lang * (self.langsam - ziel_langsam);
+        }
+        if self.langsam < RUHE {
+            self.langsam = 0.0;
+        }
+
+        // 4. Flache Haftstellen (schneller Zweig: folgt `el - langsam`, sodass `schnell + langsam == el` stationär!)
+        let ziel_schnell = (self.el - self.langsam).max(0.0);
+        let af = if ziel_schnell > self.schnell { z.a_attack } else { z.a_rel_schnell };
+        self.schnell = ziel_schnell + af * (self.schnell - ziel_schnell);
+        if self.schnell < RUHE {
+            self.schnell = 0.0;
+        }
+
+        self.schnell + self.langsam
+    }
+
+    #[inline]
+    pub fn wert(&self) -> f64 {
+        self.schnell + self.langsam
+    }
+
+    pub fn zuruecksetzen(&mut self) {
+        *self = OptoZelle::default();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -746,5 +915,65 @@ mod tests {
         assert_eq!(d.y, 0.0);
         assert_eq!(s.wert(), 0.0);
         assert_eq!(m.leistung(), 0.0);
+    }
+
+    #[test]
+    fn optozelle_t4b_hat_50_50_abfall_gedaechtnis_und_r2_unter_090() {
+        let z = OptoZelleZeit::t4b(SR);
+        let messen = |dauer_s: f64, tiefe_db: f64| -> (f64, f64, f64, f64) {
+            let mut o = OptoZelle::default();
+            let mut anstieg = Vec::new();
+            for _ in 0..(dauer_s * SR) as usize {
+                anstieg.push(o.schritt(tiefe_db, &z));
+            }
+            let peak = *anstieg.last().unwrap();
+            let t63_a = anstieg.iter().position(|&v| v >= 0.632 * peak).unwrap_or(0) as f64 / SR;
+            let n_off = (5.0 * SR) as usize;
+            let mut abfall = Vec::with_capacity(n_off);
+            for i in 0..n_off {
+                abfall.push((i as f64 / SR, o.schritt(0.0, &z) / peak.max(1e-9)));
+            }
+            let t10 = abfall.iter().find(|(_, y)| *y <= 0.9).map(|(t, _)| *t).unwrap();
+            let t50 = abfall.iter().find(|(_, y)| *y <= 0.5).map(|(t, _)| *t).unwrap();
+            let t90 = abfall.iter().find(|(_, y)| *y <= 0.1).map(|(t, _)| *t).unwrap();
+            let pts: Vec<(f64, f64)> = abfall
+                .iter()
+                .filter(|(t, y)| *t >= t10 && *t <= t90 && *y > 1e-9)
+                .step_by(48)
+                .map(|(t, y)| (*t, y.ln()))
+                .collect();
+            let n = pts.len() as f64;
+            let tm = pts.iter().map(|p| p.0).sum::<f64>() / n;
+            let lm = pts.iter().map(|p| p.1).sum::<f64>() / n;
+            let (mut stt, mut stl, mut sll) = (0.0, 0.0, 0.0);
+            for (t, l) in &pts {
+                stt += (t - tm) * (t - tm);
+                stl += (t - tm) * (l - lm);
+                sll += (l - lm) * (l - lm);
+            }
+            let m = stl / stt;
+            let rest: f64 = pts.iter().map(|(t, l)| (l - lm - m * (t - tm)).powi(2)).sum();
+            let r2 = 1.0 - rest / sll;
+            (t63_a, t50, t90 - t10, r2)
+        };
+        let (_, t50_kurz, t90_10_kurz, _) = messen(0.030, 10.0);
+        let (att_lang, t50_lang, t90_10_lang, r2_lang) = messen(2.500, 10.0);
+        // S-förmiger Attack um ~10 ms
+        assert!(att_lang > 0.005 && att_lang < 0.018, "Attack {att_lang:.4} s");
+        // 50/50-Abfall: erste Hälfte in 40–85 ms
+        assert!(t50_lang > 0.040 && t50_lang < 0.090, "t50 lang {t50_lang:.4} s (kurz {t50_kurz:.4} s)");
+        // Gedächtnis-Release ≥ 3× länger nach 2,5 s Last vs. 30 ms Impuls
+        assert!(
+            t90_10_lang >= 3.0 * t90_10_kurz,
+            "Gedächtnis-Faktor {:.2}× (lang {t90_10_lang:.3} s vs kurz {t90_10_kurz:.3} s)",
+            t90_10_lang / t90_10_kurz
+        );
+        // Nicht-exponentiell: einpoliger Fit R² < 0,90
+        assert!(r2_lang < 0.90, "T4B tau_r2 = {r2_lang:.4} muss < 0.90 sein");
+        // Stille rastet auf exakt 0.0 ein
+        let mut o = OptoZelle::default();
+        for _ in 0..4800 {
+            assert_eq!(o.schritt(0.0, &z), 0.0);
+        }
     }
 }

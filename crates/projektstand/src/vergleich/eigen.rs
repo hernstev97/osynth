@@ -170,7 +170,7 @@ mod tests {
         neu.setzen(komp_param::RATIO, 4.0);
         neu.setzen(komp_param::TYP, 6.0);
         let t = vergleiche(&alt, &neu);
-        assert_eq!(t.geaendert, vec!["Schaltung Klar Digital → Opto Röhre", "Ratio 2,0:1 → 4,0:1"]);
+        assert_eq!(t.geaendert, vec!["Stil Klar → Opto", "Ratio 2,0:1 → 4,0:1"]);
         let mut ansicht = alt.clone();
         if let EigenGeraet::Kompressor(k) = &mut ansicht {
             k.anzeige = osynth_modell::KompAnzeige::Kurve;
@@ -337,5 +337,39 @@ mod tests {
         assert!(t.geaendert.iter().any(|z| z.contains("3 dB/Okt")), "{:?}", t.geaendert);
         assert!(t.geaendert.iter().any(|z| z.contains("−6 LUFS")), "{:?}", t.geaendert);
         assert_eq!(vergleiche(&alt, &alt), Texte::default());
+    }
+
+    /// OSY-231 Opto-2A und OSY-232 Passiv-EQ 1A: Änderungen erscheinen lesbar beim Namen.
+    #[test]
+    fn opto2a_und_passiv_eq1a_klartext_vergleich() {
+        use osynth_modell::{
+            Opto2aModus, Opto2aStereoModus, PassivHighFreq, PassivKanalModus, PassivLowFreq,
+            PassivRoehreModus, opto2a_param as op, passiv_eq1a_param as pp,
+        };
+        let alt_o = EigenArt::Opto2a.standard();
+        let mut neu_o = alt_o.clone();
+        neu_o.setzen(op::PEAK_REDUCTION, 62.0);
+        neu_o.setzen(op::MODUS, Opto2aModus::Limit as u8 as f64);
+        neu_o.setzen(op::STEREO_MODUS, Opto2aStereoModus::DualMono as u8 as f64);
+        let to = vergleiche(&alt_o, &neu_o);
+        assert!(to.geaendert.iter().any(|z| z.contains("Peak Reduction") && z.contains("62,00")), "{:?}", to.geaendert);
+        assert!(to.geaendert.iter().any(|z| z.contains("Komp → Limit")), "{:?}", to.geaendert);
+        assert!(to.geaendert.iter().any(|z| z.contains("Stereo-Link → Dual-Mono")), "{:?}", to.geaendert);
+        assert_eq!(vergleiche(&alt_o, &alt_o), Texte::default());
+
+        let alt_p = EigenArt::PassivEq1a.standard();
+        let mut neu_p = alt_p.clone();
+        neu_p.setzen(pp::LOW_FREQ, PassivLowFreq::Hz30 as u8 as f64);
+        neu_p.setzen(pp::LOW_BOOST, 6.0);
+        neu_p.setzen(pp::LOW_ATTEN, 5.0);
+        neu_p.setzen(pp::HIGH_FREQ, PassivHighFreq::Khz16 as u8 as f64);
+        neu_p.setzen(pp::ROEHRE, PassivRoehreModus::Heiss as u8 as f64);
+        neu_p.setzen(pp::KANAL, PassivKanalModus::Seite as u8 as f64);
+        let tp = vergleiche(&alt_p, &neu_p);
+        assert!(tp.geaendert.iter().any(|z| z.contains("60 Hz → 30 Hz")), "{:?}", tp.geaendert);
+        assert!(tp.geaendert.iter().any(|z| z.contains("16 kHz")), "{:?}", tp.geaendert);
+        assert!(tp.geaendert.iter().any(|z| z.contains("Warm → Heiß")), "{:?}", tp.geaendert);
+        assert!(tp.geaendert.iter().any(|z| z.contains("Stereo → Seite (S)")), "{:?}", tp.geaendert);
+        assert_eq!(vergleiche(&alt_p, &alt_p), Texte::default());
     }
 }

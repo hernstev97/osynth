@@ -5,20 +5,20 @@
 //! 2. 0-Hz-Idle-Repaints: Dot-Matrix, alle 3 farbigen Analog-Module (Clipper, Kompressor,
 //!    Transient-Shaper) und die digitalen A-Line-Module fordern im Stillstand keine Neuzeichnungen an.
 //! 3. Live-Umschaltung `Nacht-Alu` ↔ `Alu-Hell`, Live-Frontplattenwechsel im Kompressor
-//!    (`StudioVca` → `Opto` → `StudioFet`) und gemessene UI-Framezeiten im gemischten A+B-Rack.
+//!    (`Klassik` → `Opto` → `Punch`) und gemessene UI-Framezeiten im gemischten A+B-Rack.
 use eframe::egui::{self, Event, Modifiers, PointerButton, Rect, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use osynth::analog_rack;
 use osynth::app::{App, Start};
 use osynth::dotmatrix::{self, LedFarbe};
-use osynth::eigen::{Umfeld, analyse, aufab, chorus, clipper, delay, eq, flanger, kompressor, lfo, limiter, modular, phaser, reverb, transient, werkzeug};
+use osynth::eigen::{Umfeld, analyse, aufab, chorus, clipper, delay, eq, flanger, kompressor, lfo, limiter, modular, opto2a, passiv_eq1a, phaser, reverb, transient, werkzeug};
 use osynth::theme::{self, OberflaechenThema};
 use osynth::zustand::UntenReiter;
 use osynth_modell::{
     AnalyseEinstellung, AufAbEinstellung, ChorusEinstellung, ClipEinstellung, DelayEinstellung, EigenGeraet, EqEinstellung,
-    FlangerEinstellung, KompEinstellung, KompTyp, LfoEinstellung, LimiterEinstellung, ModularEinstellung, PhaserEinstellung,
-    ReverbEinstellung, ReverbModus, TransientEinstellung, WerkzeugEinstellung,
+    FlangerEinstellung, KompEinstellung, KompTyp, LfoEinstellung, LimiterEinstellung, ModularEinstellung, Opto2aEinstellung,
+    PassivEq1aEinstellung, PhaserEinstellung, ReverbEinstellung, ReverbModus, TransientEinstellung, WerkzeugEinstellung,
 };
 use std::time::Instant;
 
@@ -67,10 +67,12 @@ fn null_hz_idle_repaints_fuer_alle_neuen_module_in_beiden_themes() {
         pha: PhaserEinstellung,
         ana: AnalyseEinstellung,
         modu: ModularEinstellung,
+        opto: Opto2aEinstellung,
+        peq: PassivEq1aEinstellung,
     }
     let mut z = AlleModule {
         eq: EqEinstellung::default(),
-        komp: KompEinstellung { typ: KompTyp::StudioVca, ..Default::default() },
+        komp: KompEinstellung { typ: KompTyp::Klassik, ..Default::default() },
         clip: ClipEinstellung::default(),
         tran: TransientEinstellung::default(),
         ott: AufAbEinstellung::default(),
@@ -85,11 +87,13 @@ fn null_hz_idle_repaints_fuer_alle_neuen_module_in_beiden_themes() {
         pha: PhaserEinstellung::default(),
         ana: AnalyseEinstellung::default(),
         modu: ModularEinstellung::default(),
+        opto: Opto2aEinstellung::default(),
+        peq: PassivEq1aEinstellung::default(),
     };
 
     for thema in [OberflaechenThema::NachtAlu, OberflaechenThema::AluHell] {
         let mut h = Harness::builder()
-            .with_size(vec2(2460.0, 1340.0))
+            .with_size(vec2(2460.0, 1600.0))
             .with_step_dt(1.0 / 60.0)
             .with_context_setup(move |ctx| {
                 theme::einrichten(ctx);
@@ -124,6 +128,8 @@ fn null_hz_idle_repaints_fuer_alle_neuen_module_in_beiden_themes() {
                     let an_b = analyse::kurz_breite(&st.ana);
                     analyse::kurz(ui, Rect::from_min_size(pos2(1810.0, 1020.0), vec2(an_b, 236.0)), &mut st.ana, &u("an1"));
                     modular::kurz(ui, Rect::from_min_size(pos2(1810.0, 770.0), vec2(modular::KURZ_BREITE, 236.0)), &mut st.modu, &u("mo1"));
+                    opto2a::kurz(ui, Rect::from_min_size(pos2(10.0, 1270.0), vec2(opto2a::KURZ_BREITE, 236.0)), &mut st.opto, &u("op1"));
+                    passiv_eq1a::kurz(ui, Rect::from_min_size(pos2(460.0, 1270.0), vec2(passiv_eq1a::KURZ_BREITE, 236.0)), &mut st.peq, &u("pe1"));
                 },
                 AlleModule {
                     eq: z.eq.clone(),
@@ -142,6 +148,8 @@ fn null_hz_idle_repaints_fuer_alle_neuen_module_in_beiden_themes() {
                     pha: z.pha.clone(),
                     ana: z.ana.clone(),
                     modu: z.modu.clone(),
+                    opto: z.opto.clone(),
+                    peq: z.peq.clone(),
                 },
             );
         h.run_steps(6);
@@ -193,7 +201,7 @@ fn dual_theme_live_umschalten_und_framezeiten_im_gemischten_rack() {
     h.run_steps(4);
     assert_eq!(theme::thema(), OberflaechenThema::AluHell, "Kopfzeilen-Schalter muss live auf Alu-Hell wechseln");
 
-    // Live-Frontplattenwechsel im Kompressor-Modul (VCA Karmesin -> OPTO Silber)
+    // Live-Frontplattenwechsel im Kompressor-Modul (Klassik Karmesin -> Opto Silber)
     let opto = h.query_all_by_label("Schnellwahl OPTO").last().expect("OPTO Schnellwahl fehlt").rect().center();
     h.event(Event::PointerMoved(opto));
     h.event(Event::PointerButton { pos: opto, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });

@@ -84,6 +84,19 @@ pub use crate::modular::{
     ModulInstanz, ModulKategorie, ModularEinstellung, ModularStimmen, PatchKabel, modular_param,
     modular_werks_preset,
 };
+/// OSYNTH Opto-2A (OSY-231): Röhren-Opto-Leveler mit T4B-Gedächtnis-Zelle & R37-Emphasis
+pub use crate::opto2a::{
+    OPTO2A_KENNUNG, OPTO2A_NAME, OPTO2A_WERKS_GRUPPEN, OPTO2A_WERKS_PRESETS, Opto2aEinstellung,
+    Opto2aModus, Opto2aStereoModus, Opto2aVuModus, Opto2aWerksPresetInfo, opto2a_param,
+    opto2a_werks_preset,
+};
+/// OSYNTH Passiv-EQ 1A (OSY-232): Passiver LC/RC-Programm-EQ mit Röhren-/Übertrager-Aufholstufe
+pub use crate::passiv_eq1a::{
+    PASSIV_EQ1A_KENNUNG, PASSIV_EQ1A_NAME, PASSIV_EQ1A_WERKS_GRUPPEN, PASSIV_EQ1A_WERKS_PRESETS,
+    PassivAttenFreq, PassivEq1aEinstellung, PassivEq1aWerksPresetInfo, PassivHighFreq,
+    PassivKanalModus, PassivLowFreq, PassivRoehreModus, passiv_eq1a_param,
+    passiv_eq1a_werks_preset,
+};
 /// `Plugin::hersteller` der eigenen Geräte
 pub const EIGEN_HERSTELLER: &str = "OSYNTH";
 
@@ -129,6 +142,10 @@ pub enum EigenGeraet {
     Analyse(Box<AnalyseEinstellung>),
     /// OSYNTH Modular (OSY-233, Welle 1)
     Modular(Box<ModularEinstellung>),
+    /// OSYNTH Opto-2A (OSY-231)
+    Opto2a(Box<Opto2aEinstellung>),
+    /// OSYNTH Passiv-EQ 1A (OSY-232)
+    PassivEq1a(Box<PassivEq1aEinstellung>),
     /// Vorwärtskompatibler Bypass-Platzhalter (verlustfrei)
     Unbekannt(Box<UnbekanntesEigenGeraet>),
 }
@@ -158,6 +175,10 @@ enum EigenGeraetBekannt {
     Analyse(Box<AnalyseEinstellung>),
     #[serde(alias = "osynth_modular")]
     Modular(Box<ModularEinstellung>),
+    #[serde(alias = "opto_2a")]
+    Opto2a(Box<Opto2aEinstellung>),
+    #[serde(alias = "passiv_eq")]
+    PassivEq1a(Box<PassivEq1aEinstellung>),
 }
 
 #[derive(Serialize)]
@@ -180,6 +201,8 @@ enum EigenGeraetRef<'a> {
     Phaser(&'a PhaserEinstellung),
     Analyse(&'a AnalyseEinstellung),
     Modular(&'a ModularEinstellung),
+    Opto2a(&'a Opto2aEinstellung),
+    PassivEq1a(&'a PassivEq1aEinstellung),
 }
 
 impl Serialize for EigenGeraet {
@@ -202,6 +225,8 @@ impl Serialize for EigenGeraet {
             EigenGeraet::Phaser(v) => EigenGeraetRef::Phaser(v).serialize(serializer),
             EigenGeraet::Analyse(v) => EigenGeraetRef::Analyse(v).serialize(serializer),
             EigenGeraet::Modular(v) => EigenGeraetRef::Modular(v).serialize(serializer),
+            EigenGeraet::Opto2a(v) => EigenGeraetRef::Opto2a(v).serialize(serializer),
+            EigenGeraet::PassivEq1a(v) => EigenGeraetRef::PassivEq1a(v).serialize(serializer),
             EigenGeraet::Unbekannt(u) => u.roh.serialize(serializer),
         }
     }
@@ -239,6 +264,8 @@ impl<'de> Deserialize<'de> for EigenGeraet {
             Ok(EigenGeraetBekannt::Phaser(v)) => Ok(EigenGeraet::Phaser(v)),
             Ok(EigenGeraetBekannt::Analyse(v)) => Ok(EigenGeraet::Analyse(v)),
             Ok(EigenGeraetBekannt::Modular(v)) => Ok(EigenGeraet::Modular(v)),
+            Ok(EigenGeraetBekannt::Opto2a(v)) => Ok(EigenGeraet::Opto2a(v)),
+            Ok(EigenGeraetBekannt::PassivEq1a(v)) => Ok(EigenGeraet::PassivEq1a(v)),
             Err(err) => Ok(EigenGeraet::Unbekannt(Box::new(UnbekanntesEigenGeraet {
                 art,
                 roh: val,
@@ -279,10 +306,14 @@ pub enum EigenArt {
     Analyse,
     /// Modular: Analoger Eurorack-Synthesizer mit freien Patchkabeln (OSY-233)
     Modular,
+    /// Opto-2A: Röhren-Opto-Leveler mit T4B-Gedächtnis-Zelle & R37-Emphasis (OSY-231)
+    Opto2a,
+    /// Passiv-EQ 1A: Passiver LC/RC-Programm-EQ mit Röhren-/Übertrager-Stufe (OSY-232)
+    PassivEq1a,
 }
 
 impl EigenArt {
-    pub const ALLE: [EigenArt; 17] = [
+    pub const ALLE: [EigenArt; 19] = [
         EigenArt::KanalEq,
         EigenArt::Kompressor,
         EigenArt::Werkzeug,
@@ -300,6 +331,8 @@ impl EigenArt {
         EigenArt::Phaser,
         EigenArt::Analyse,
         EigenArt::Modular,
+        EigenArt::Opto2a,
+        EigenArt::PassivEq1a,
     ];
 
     /// Ist dieses eigene Gerät ein Instrument (nimmt MIDI an, sitzt vorn auf einer MIDI-Spur)?
@@ -331,6 +364,8 @@ impl EigenArt {
             EigenArt::Phaser => PHASER_KENNUNG,
             EigenArt::Analyse => ANALYSE_KENNUNG,
             EigenArt::Modular => MODULAR_KENNUNG,
+            EigenArt::Opto2a => OPTO2A_KENNUNG,
+            EigenArt::PassivEq1a => PASSIV_EQ1A_KENNUNG,
         }
     }
 
@@ -361,6 +396,8 @@ impl EigenArt {
             EigenArt::Phaser => PHASER_NAME,
             EigenArt::Analyse => ANALYSE_NAME,
             EigenArt::Modular => MODULAR_NAME,
+            EigenArt::Opto2a => OPTO2A_NAME,
+            EigenArt::PassivEq1a => PASSIV_EQ1A_NAME,
         }
     }
 
@@ -384,6 +421,8 @@ impl EigenArt {
             EigenArt::Phaser => EigenGeraet::Phaser(Box::new(PhaserEinstellung::default())),
             EigenArt::Analyse => EigenGeraet::Analyse(Box::new(AnalyseEinstellung::default())),
             EigenArt::Modular => EigenGeraet::Modular(Box::new(ModularEinstellung::default())),
+            EigenArt::Opto2a => EigenGeraet::Opto2a(Box::new(Opto2aEinstellung::default())),
+            EigenArt::PassivEq1a => EigenGeraet::PassivEq1a(Box::new(PassivEq1aEinstellung::default())),
         }
     }
 
@@ -407,6 +446,8 @@ impl EigenArt {
             EigenArt::Phaser => phaser_param::ANZAHL,
             EigenArt::Analyse => analyse_param::ANZAHL,
             EigenArt::Modular => modular_param::ANZAHL,
+            EigenArt::Opto2a => opto2a_param::ANZAHL,
+            EigenArt::PassivEq1a => passiv_eq1a_param::ANZAHL,
         }
     }
 }
@@ -432,6 +473,8 @@ impl EigenGeraet {
             EigenGeraet::Phaser(_) => Some(EigenArt::Phaser),
             EigenGeraet::Analyse(_) => Some(EigenArt::Analyse),
             EigenGeraet::Modular(_) => Some(EigenArt::Modular),
+            EigenGeraet::Opto2a(_) => Some(EigenArt::Opto2a),
+            EigenGeraet::PassivEq1a(_) => Some(EigenArt::PassivEq1a),
             EigenGeraet::Unbekannt(_) => None,
         }
     }
@@ -469,6 +512,8 @@ impl EigenGeraet {
             EigenGeraet::Phaser(p) => p.wert(id),
             EigenGeraet::Analyse(a) => a.wert(id),
             EigenGeraet::Modular(m) => m.wert(id),
+            EigenGeraet::Opto2a(o) => o.wert(id),
+            EigenGeraet::PassivEq1a(p) => p.wert(id),
             EigenGeraet::Unbekannt(_) => None,
         }
     }
@@ -498,6 +543,8 @@ impl EigenGeraet {
             EigenGeraet::Phaser(p) => p.setzen(id, w),
             EigenGeraet::Analyse(a) => a.setzen(id, w),
             EigenGeraet::Modular(m) => m.setzen(id, w),
+            EigenGeraet::Opto2a(o) => o.setzen(id, w),
+            EigenGeraet::PassivEq1a(p) => p.setzen(id, w),
             EigenGeraet::Unbekannt(_) => return false,
         }
         true
@@ -547,7 +594,9 @@ impl EigenGeraet {
                 | EigenGeraet::Flanger(_)
                 | EigenGeraet::Phaser(_)
                 | EigenGeraet::Analyse(_)
-                | EigenGeraet::Modular(_) => true,
+                | EigenGeraet::Modular(_)
+                | EigenGeraet::Opto2a(_)
+                | EigenGeraet::PassivEq1a(_) => true,
                 EigenGeraet::Unbekannt(_) => false,
             })
             .filter_map(|id| Some(ParamBeschreibung { id, name: param_name(art, id)?, bereich: param_bereich(art, id)? }))
@@ -750,6 +799,8 @@ pub fn param_bereich(art: EigenArt, id: u32) -> Option<ParamBereich> {
         EigenArt::Phaser => phaser_param::bereich(id),
         EigenArt::Analyse => analyse_param::bereich(id),
         EigenArt::Modular => modular_param::bereich(id),
+        EigenArt::Opto2a => opto2a_param::bereich(id),
+        EigenArt::PassivEq1a => passiv_eq1a_param::bereich(id),
     }
 }
 
@@ -789,6 +840,8 @@ pub fn param_name(art: EigenArt, id: u32) -> Option<String> {
         EigenArt::Phaser => phaser_param::name(id).map(str::to_string),
         EigenArt::Analyse => analyse_param::name(id).map(str::to_string),
         EigenArt::Modular => modular_param::name(id).map(str::to_string),
+        EigenArt::Opto2a => opto2a_param::name(id).map(str::to_string),
+        EigenArt::PassivEq1a => passiv_eq1a_param::name(id).map(str::to_string),
     }
 }
 
@@ -2034,36 +2087,66 @@ pub mod eq_param {
 // Kompressor
 // ---------------------------------------------------------------------------
 
-/// Schaltungstyp des Kompressors. Eigene Namen (keine von Apple); die Reihenfolge ist die der
-/// Knöpfe am Gerät. Die Vorbilder aus der Recherche stehen in `docs/geraete-recherche/`.
+/// Stil des Kompressors (OSY-62). Eigene Namen; die Reihenfolge ist die der Tasten am Gerät.
+/// Die Stile sind an Black-Box-Messungen eines modernen Studio-Kompressors ausgerichtet
+/// (`docs/messungen/geraete/kompressor/proc3-vergleich.md`).
+///
+/// **Rückwärtskompatibilität:** Projekte vor OSY-62 speichern die sieben Schaltungen nach
+/// Logic-Vorbild. Die Serde-Aliase laden jede davon in den nächstliegenden Stil:
+///
+/// | alt (JSON) | neu |
+/// |---|---|
+/// | `digital` (Klar Digital) | `klar` |
+/// | `studio_vca` (VCA Studio, rückgekoppelt) | `klassik` |
+/// | `studio_fet` (FET Studio) | `punch` |
+/// | `klassik_vca` (VCA Klassik, dbx-160-Punch) | `punch` |
+/// | `bus_vca` (VCA Bus) | `bus` |
+/// | `vintage_fet` (FET Vintage, aggressiv) | `pumpen` |
+/// | `opto` (Opto Röhre) | `opto` |
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum KompTyp {
-    /// sauber und neutral, ohne Färbung
+    /// neutral und durchsichtig, Allzweck
     #[default]
-    Digital,
-    /// VCA, klar und schnell
-    StudioVca,
-    /// FET, schnell und druckvoll
-    StudioFet,
-    /// VCA mit hartem Knie und festen, programmabhängigen Zeiten
-    KlassikVca,
-    /// VCA als Bus-Kompressor
-    BusVca,
-    /// FET, älter und dunkler
-    VintageFet,
-    /// Opto mit Röhrenstufe, weich und träge
+    #[serde(alias = "digital")]
+    Klar,
+    /// knackig, hartes Knie, kurzes festes Release
+    #[serde(alias = "studio_fet", alias = "klassik_vca")]
+    Punch,
+    /// rückgekoppelt, festes Knie, stark programmabhängiges Release
+    #[serde(alias = "studio_vca")]
+    Klassik,
+    /// Optozelle: weicher Einsatz, Detektor hört die Höhen etwas lauter
     Opto,
+    /// sehr breites Knie mit hoher wirksamer Ratio, langsamer Attack, Release folgt dem Programm
+    Gesang,
+    /// genaue Kennlinie, langes, ruhiges Release, verzerrungsfrei
+    Master,
+    /// schneller Attack, programmabhängiges Release, Bass im Detektor leicht zurückgenommen
+    #[serde(alias = "bus_vca")]
+    Bus,
+    /// sehr schneller Attack, festes Release: hörbares Atmen
+    #[serde(alias = "vintage_fet")]
+    Pumpen,
 }
 
 impl KompTyp {
-    pub const ALLE: [KompTyp; 7] =
-        [KompTyp::Digital, KompTyp::StudioVca, KompTyp::StudioFet, KompTyp::KlassikVca, KompTyp::BusVca, KompTyp::VintageFet, KompTyp::Opto];
-    /// Namen der Knöpfe am Gerät: erste Zeile, zweite Zeile. **Die eine Stelle für die Namen.**
-    pub const NAMEN_ZEILEN: [(&'static str, &'static str); 7] =
-        [("Klar", "Digital"), ("VCA", "Studio"), ("FET", "Studio"), ("VCA", "Klassik"), ("VCA", "Bus"), ("FET", "Vintage"), ("Opto", "Röhre")];
+    pub const ALLE: [KompTyp; 8] =
+        [KompTyp::Klar, KompTyp::Punch, KompTyp::Klassik, KompTyp::Opto, KompTyp::Gesang, KompTyp::Master, KompTyp::Bus, KompTyp::Pumpen];
+    /// Namen der Tasten am Gerät: erste Zeile (Stil), zweite Zeile (Charakter). **Die eine
+    /// Stelle für die Namen.**
+    pub const NAMEN_ZEILEN: [(&'static str, &'static str); 8] = [
+        ("Klar", "Neutral"),
+        ("Punch", "Knackig"),
+        ("Klassik", "Feedback"),
+        ("Opto", "Weich"),
+        ("Gesang", "Vocal"),
+        ("Master", "Summe"),
+        ("Bus", "Kleber"),
+        ("Pumpen", "Atmen"),
+    ];
     /// Namen in einer Zeile (Parameterlisten, Automation, Versionsvergleich)
-    pub const NAMEN: [&'static str; 7] = ["Klar Digital", "VCA Studio", "FET Studio", "VCA Klassik", "VCA Bus", "FET Vintage", "Opto Röhre"];
+    pub const NAMEN: [&'static str; 8] = ["Klar", "Punch", "Klassik", "Opto", "Gesang", "Master", "Bus", "Pumpen"];
 
     pub fn name(self) -> &'static str {
         KompTyp::NAMEN[self as usize]
@@ -2219,7 +2302,7 @@ pub struct KompEinstellung {
 impl Default for KompEinstellung {
     fn default() -> Self {
         KompEinstellung {
-            typ: KompTyp::Digital,
+            typ: KompTyp::Klar,
             schwelle_db: -20.0,
             ratio: 2.0,
             makeup_db: 0.0,
@@ -2419,7 +2502,7 @@ pub mod komp_param {
 
     pub fn name(id: u32) -> Option<&'static str> {
         Some(match id {
-            TYP => "Schaltung",
+            TYP => "Stil",
             SCHWELLE => "Schwelle",
             RATIO => "Ratio",
             MAKEUP => "Make-up",
@@ -4123,6 +4206,35 @@ mod tests {
         // fehlende Felder: Werkseinstellung
         let k: EigenGeraet = serde_json::from_str(r#"{"art":"kompressor","ratio":8.0}"#).unwrap();
         assert_eq!(k, EigenGeraet::Kompressor(KompEinstellung { ratio: 8.0, ..Default::default() }));
+    }
+
+    /// OSY-62: Projekte mit den sieben alten Schaltungen (vor der Umbenennung) laden in den
+    /// nächstliegenden neuen Stil; gespeichert wird danach der neue Name.
+    #[test]
+    fn alte_kompressor_schaltungen_laden_in_neue_stile() {
+        for (alt, neu, json_neu) in [
+            ("digital", KompTyp::Klar, "klar"),
+            ("studio_vca", KompTyp::Klassik, "klassik"),
+            ("studio_fet", KompTyp::Punch, "punch"),
+            ("klassik_vca", KompTyp::Punch, "punch"),
+            ("bus_vca", KompTyp::Bus, "bus"),
+            ("vintage_fet", KompTyp::Pumpen, "pumpen"),
+            ("opto", KompTyp::Opto, "opto"),
+        ] {
+            let j = format!(r#"{{"art":"kompressor","typ":"{alt}","schwelle_db":-17.9,"ratio":2.8}}"#);
+            let g: EigenGeraet = serde_json::from_str(&j).unwrap_or_else(|e| panic!("{alt}: {e}"));
+            let EigenGeraet::Kompressor(k) = &g else { panic!("{alt}: kein Kompressor, sondern {g:?}") };
+            assert_eq!((k.typ, k.schwelle_db, k.ratio), (neu, -17.9, 2.8), "{alt}");
+            let wieder = serde_json::to_string(&g).unwrap();
+            assert!(wieder.contains(&format!(r#""typ":"{json_neu}""#)), "{alt}: {wieder}");
+        }
+        // jeder neue Stil kommt unverändert zurück
+        for t in KompTyp::ALLE {
+            let g = EigenGeraet::Kompressor(KompEinstellung { typ: t, ..Default::default() });
+            assert_eq!(serde_json::from_str::<EigenGeraet>(&serde_json::to_string(&g).unwrap()).unwrap(), g);
+        }
+        assert_eq!(KompTyp::NAMEN.len(), KompTyp::ALLE.len());
+        assert_eq!(KompTyp::NAMEN_ZEILEN.len(), KompTyp::ALLE.len());
     }
 
     #[test]

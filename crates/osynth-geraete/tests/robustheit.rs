@@ -77,7 +77,7 @@ fn eq_ueberlebt_nan_und_inf_auf_eingang_und_sidechain() {
 #[test]
 fn kompressor_kein_dc_pumpen_durch_still_reset() {
     let mut g = EigenArt::Kompressor.standard();
-    assert!(g.setzen(komp_param::TYP, KompTyp::Digital as u8 as f64));
+    assert!(g.setzen(komp_param::TYP, KompTyp::Klar as u8 as f64));
     assert!(g.setzen(komp_param::SCHWELLE, -40.0));
     assert!(g.setzen(komp_param::RATIO, 8.0));
     assert!(g.setzen(komp_param::SC_FILTER, 1.0));
@@ -133,24 +133,35 @@ fn faerbung_kein_pegelfehler_auf_leisem_ton_nach_transient() {
             }
 
             // 2) Direkt danach 0,3 s leiser Sinus (-30 dBFS ≈ 0,0316): darf nicht durch den
-            // linearen Chebyshev-Rest (-3·h3 + 5·h5) um >0,3 dB angehoben/abgesenkt werden
+            // linearen Chebyshev-Rest (-3·h3 + 5·h5) gegenüber dem eingeschwungenen Pegel
+            // (ohne vorangegangenen Transienten; Option-A-Signal-Voicing herausgerechnet)
+            // um >0,3 dB angehoben/abgesenkt werden.
             let amp = 0.0316f32;
             let n_leise = 14400;
             let mut l2: Vec<f32> = (0..n_leise).map(|i| (std::f64::consts::TAU * freq * i as f64 / SR).sin() as f32 * amp).collect();
             let mut r2 = l2.clone();
+            let mut l_ref = l2.clone();
+            let mut r_ref = r2.clone();
+            let mut inst_ref = Instanz::neu(Geteilt::neu(&g), SR, 256);
             for c in 0..n_leise / 256 {
                 let a = c * 256;
                 inst.prozess(&mut l2[a..a + 256], &mut r2[a..a + 256], None);
+                inst_ref.prozess(&mut l_ref[a..a + 256], &mut r_ref[a..a + 256], None);
             }
-            // Nach 100 ms muss der Pegel des leisen Tons sehr nah an `amp` liegen (kein +15%-Kammfilter)
-            let rms_soll = amp as f64 / std::f64::consts::SQRT_2;
-            let ausschnitt = &l2[4800..];
-            let rms_ist = (ausschnitt.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>() / ausschnitt.len() as f64).sqrt();
+            // Nach 100 ms muss der Pegel des leisen Tons sehr nah am ungestörten Referenz-Pegel liegen
+            let rms_of = |s: &[f32]| (s.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>() / s.len() as f64).sqrt();
+            let rms_soll = rms_of(&l_ref[4800..]);
+            let rms_ist = rms_of(&l2[4800..]);
             let abw_db = 20.0 * (rms_ist / rms_soll).log10();
             assert!(
                 abw_db.abs() < 0.3,
                 "{typ:?} ({freq} Hz): Färbung verschiebt Pegel nach Transient um {abw_db:+.2} dB (Grenze ±0,3 dB)"
             );
+            if typ == KompTyp::Klar {
+                let rms_ideal = amp as f64 / std::f64::consts::SQRT_2;
+                let dig_db = 20.0 * (rms_ist / rms_ideal).log10();
+                assert!(dig_db.abs() < 0.01, "Digital ({freq} Hz) weicht um {dig_db:+.4} dB vom Ideal ab");
+            }
         }
     }
 }
@@ -342,5 +353,57 @@ fn analyse_ueberlebt_nan_und_inf() {
         assert!(l2.iter().any(|x| x.abs() > 0.05), "Analyse {abhoeren:?}: nach NaN stumm");
         assert!(geteilt.anzeige.analyse.korrelation.lesen().is_finite());
         assert!(geteilt.anzeige.analyse.balance.lesen().is_finite());
+    }
+}
+
+#[test]
+fn opto2a_und_passiv_eq1a_ueberleben_nan_und_inf() {
+    let ton = |n: usize| -> Vec<f32> {
+        (0..n).map(|i| (std::f64::consts::TAU * 330.0 * i as f64 / SR).sin() as f32 * 0.35).collect()
+    };
+    let faelle = [
+        EigenGeraet::Opto2a(Box::new(Opto2aEinstellung {
+            peak_reduction: 65.0,
+            gain_db: 6.0,
+            modus: Opto2aModus::Limit,
+            stereo_modus: Opto2aStereoModus::DualMono,
+            waerme: 0.85,
+            ..Default::default()
+        })),
+        EigenGeraet::PassivEq1a(Box::new(PassivEq1aEinstellung {
+            low_boost: 6.0,
+            low_atten: 5.0,
+            high_boost: 5.0,
+            high_atten: 3.0,
+            roehre: PassivRoehreModus::Heiss,
+            kanal: PassivKanalModus::Seite,
+            ..Default::default()
+        })),
+    ];
+    for g in faelle {
+        let geteilt = Geteilt::neu(&g);
+        let mut inst = Instanz::neu(geteilt.clone(), SR, 256);
+        for fall in 0..3 {
+            let mut l = ton(256);
+            let mut r = ton(256).into_iter().map(|x| -x * 0.5).collect::<Vec<_>>();
+            match fall {
+                0 => l[13] = f32::NAN,
+                1 => {
+                    l[7] = f32::INFINITY;
+                    r[88] = f32::NEG_INFINITY;
+                }
+                _ => {
+                    l.fill(f32::NAN);
+                    r.fill(f32::INFINITY);
+                }
+            }
+            inst.prozess(&mut l, &mut r, None);
+            assert!(l.iter().chain(&r).all(|x| x.is_finite()), "{:?}: NaN/Inf durchgelassen", g.art());
+        }
+        let mut l2 = ton(256);
+        let mut r2: Vec<f32> = ton(256).into_iter().map(|x| -x * 0.5).collect();
+        inst.prozess(&mut l2, &mut r2, None);
+        assert!(l2.iter().chain(&r2).all(|x| x.is_finite()), "{:?}: nach NaN vergiftet", g.art());
+        assert!(l2.iter().any(|x| x.abs() > 0.05), "{:?}: nach NaN stumm", g.art());
     }
 }

@@ -66,9 +66,11 @@ fn eq_und_kompressor_wirken_und_ueberstehen_den_neustart() {
     let ist_eq = spitze_db(&mit_eq) - spitze_db(&ohne);
     assert!((ist_eq - soll_eq).abs() < 0.05, "der EQ senkt um {ist_eq} dB statt {soll_eq} dB");
 
-    // Kompressor dahinter: Schwelle −40 dB, 4:1, hartes Knie. Am Eingang liegen −18 dB an.
+    // Kompressor dahinter: Stil „Master“ (reine Spitzenmessung, genaue Kennlinie),
+    // Schwelle −40 dB, 4:1, hartes Knie. Am Eingang liegen −18 dB an.
     let k = s.projekt.spuren[0].kanal.eigenes_geraet_hinzufuegen(EigenArt::Kompressor);
     let e = k.eigen.as_mut().unwrap();
+    assert!(e.setzen(komp_param::TYP, KompTyp::Master as u8 as f64));
     assert!(e.setzen(komp_param::SCHWELLE, -40.0) && e.setzen(komp_param::RATIO, 4.0) && e.setzen(komp_param::KNEE, 0.0) && e.setzen(komp_param::ATTACK, 5.0) && e.setzen(komp_param::RELEASE, 50.0));
     let EigenGeraet::Kompressor(komp) = e.clone() else { unreachable!() };
     let mit_beiden = exportieren(&s, &tmp.path().join("beide.wav"));

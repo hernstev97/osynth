@@ -5,10 +5,10 @@
 //! `… -- <ordner> <breite> <hoehe> <ppp> <szene>` (Breite und Höhe in Punkten).
 //!
 //! Szenen: `ausgang` (Seite „Ausgang“, Zeiger mit Pegelminderung), `kurve` (Kennlinie und
-//! Verlauf), `sidechain` (Seite „Sidechain“), `gedimmt` (Typ „VCA Klassik“: Knie, Attack,
-//! Release und Auto gedimmt), `ruhe` (ohne Engine: Anzeigen in Ruhe), `umgangen`,
+//! Verlauf), `sidechain` (Seite „Sidechain“), `gedimmt` (Stil „Gesang“: Knie gedimmt),
+//! `ruhe` (ohne Engine: Anzeigen in Ruhe), `umgangen`,
 //! `wert` (Maus über „Schwelle“: Wert statt Aufdruck), `alternative` (Farbwelt „Blaugrau“),
-//! `kurz` (Kurzfassung der Geräte-Kette allein). Mit der echten App (Engine ohne Audio-Gerät):
+//! `kurz` (Kurzfassung der Geräte-Kette allein). Zusatz `-hell` wählt `Alu-Hell`. Mit der echten App (Engine ohne Audio-Gerät):
 //! `app-fenster`, `app-kurve`, `app-sidechain` (Fenster offen über der Oberfläche, unten die
 //! Geräte-Kette mit der Kurzfassung) und `app-kette` (nur die Kette).
 //! Die Anzeigen füttert ein selbst angelegtes `Geteilt` (keine Engine, nie hörbar).
@@ -37,7 +37,7 @@ struct Szene {
 
 fn einstellung(szene: &str) -> KompEinstellung {
     let mut e = KompEinstellung {
-        typ: KompTyp::StudioVca,
+        typ: KompTyp::Klassik,
         schwelle_db: -24.0,
         ratio: 4.0,
         makeup_db: 6.0,
@@ -53,21 +53,26 @@ fn einstellung(szene: &str) -> KompEinstellung {
     };
     match szene.trim_start_matches("app-") {
         "kurve" => {
-            e.typ = KompTyp::Digital;
+            e.typ = KompTyp::Klar;
             e.anzeige = KompAnzeige::Kurve;
             e.knee = 0.5;
         }
         "sidechain" => {
-            e.typ = KompTyp::Digital;
+            e.typ = KompTyp::Klar;
             e.seite = KompSeite::Sidechain;
             e.sc_filter = true;
             e.sc_filter_typ = ScFilterTyp::Hochpass;
             e.sc_frequenz = 120.0;
         }
-        "gedimmt" => e.typ = KompTyp::KlassikVca,
+        "gedimmt" => e.typ = KompTyp::Gesang,
+        "master" => {
+            e.typ = KompTyp::Master;
+            e.anzeige = KompAnzeige::Kurve;
+            e.knee = 0.25;
+        }
         "ruhe" => e = KompEinstellung::default(),
         "ausgang" | "wert" | "alternative" | "umgangen" | "fenster" | "kette" => {
-            e.typ = KompTyp::Digital;
+            e.typ = KompTyp::Klar;
             e.makeup_db = 12.0;
             e.limiter_schwelle_db = -8.0;
         }
@@ -111,8 +116,11 @@ fn bild(aus: &Path, b: f32, h: f32, ppp: f32, szene: &str) {
     if szene.starts_with("app-") {
         return app_bild(aus, b, h, ppp, szene);
     }
-    let kern = szene.to_string();
-    let e = einstellung(szene);
+    let hell = szene.ends_with("-hell");
+    let kern = szene.strip_suffix("-hell").unwrap_or(szene).to_string();
+    let thema = if hell { theme::OberflaechenThema::AluHell } else { theme::OberflaechenThema::NachtAlu };
+    theme::thema_setzen_ohne_ctx(thema);
+    let e = einstellung(&kern);
     let geteilt = (kern != "ruhe").then(|| Geteilt::neu(&EigenGeraet::Kompressor(e.clone())));
     let zustand = Szene { e, geteilt, sidechain: kern == "sidechain", umgangen: kern == "umgangen", kurz: kern == "kurz" };
     let alternative = kern == "alternative";
@@ -122,6 +130,7 @@ fn bild(aus: &Path, b: f32, h: f32, ppp: f32, szene: &str) {
         .with_step_dt(1.0 / 60.0)
         .with_context_setup(move |ctx| {
             theme::einrichten(ctx);
+            theme::thema_setzen(ctx, thema);
             if alternative {
                 rack::palette_setzen(ctx, rack::Palette::BLAUGRAU);
             }
@@ -272,6 +281,7 @@ fn main() {
     bild(&aus, 2259.0, 1271.0, 1.7, "app-kette");
     bild(&aus, 1920.0, 1080.0, 1.0, "app-kette");
     // Kurzfassung der Geräte-Kette
-    bild(&aus, 310.0, 330.0, 1.7, "kurz");
-    bild(&aus, 310.0, 330.0, 1.0, "kurz");
+    let kb = kompressor::KURZ_BREITE + 16.0;
+    bild(&aus, kb, 330.0, 1.7, "kurz");
+    bild(&aus, kb, 330.0, 1.0, "kurz");
 }

@@ -848,6 +848,9 @@ pub mod phaser;
 pub mod analyse;
 // OSY-233: OSYNTH Modular (Analoger Eurorack-Synthesizer, Welle 1)
 pub mod modular;
+// OSY-231 & OSY-232: Analog-Rack Welle 1 (Opto-2A & Passiv-EQ 1A)
+pub mod opto2a;
+pub mod passiv_eq1a;
 pub use modular::{
     LFO_SYNC_NAMEN, LFO_WELLE_NAMEN, MODULAR_KABEL_FARBEN, MODULAR_KENNUNG, MODULAR_MAX_KABEL,
     MODULAR_MAX_MODULE, MODULAR_MAX_PARAMS, MODULAR_MAX_PORTS, MODULAR_MAX_STIMMEN, MODULAR_NAME,
@@ -861,6 +864,17 @@ pub use analyse::{
     GoniometerModus, GoniometerTrail, LautheitZiel, OszilloskopKanal, OszilloskopModus,
     OszilloskopTeilung, SpektrogrammQuelle, SpektrumAbfall, SpektrumFft, SpektrumGlaettung,
     SpektrumKanal, SpektrumNeigung, analyse_param, analyse_werks_preset,
+};
+pub use opto2a::{
+    OPTO2A_KENNUNG, OPTO2A_NAME, OPTO2A_WERKS_GRUPPEN, OPTO2A_WERKS_PRESETS, Opto2aEinstellung,
+    Opto2aModus, Opto2aStereoModus, Opto2aVuModus, Opto2aWerksPresetInfo, opto2a_param,
+    opto2a_werks_preset,
+};
+pub use passiv_eq1a::{
+    PASSIV_EQ1A_KENNUNG, PASSIV_EQ1A_NAME, PASSIV_EQ1A_WERKS_GRUPPEN, PASSIV_EQ1A_WERKS_PRESETS,
+    PassivAttenFreq, PassivEq1aEinstellung, PassivEq1aWerksPresetInfo, PassivHighFreq,
+    PassivKanalModus, PassivLowFreq, PassivRoehreModus, passiv_eq1a_param,
+    passiv_eq1a_werks_preset,
 };
 pub use modulation::ModNote;
 pub use chorus::{

@@ -119,7 +119,7 @@ fn kompressor_mindert_und_nennt_seine_parameter() {
     assert_eq!(k.parameter().unwrap().len(), komp_param::ANZAHL as usize);
     k.parameter_setzen_text(komp_param::SCHWELLE, "-30 dB").unwrap();
     k.parameter_setzen_text(komp_param::RATIO, "4:1").unwrap();
-    k.parameter_setzen_text(komp_param::TYP, "Klar Digital").unwrap();
+    k.parameter_setzen_text(komp_param::TYP, "Klar").unwrap();
     assert_eq!(k.info().parameter[1].text, "4,0:1");
     k.neu_starten().unwrap();
     // Sinus bei −6 dBFS, 24 dB über der Schwelle: deutlich leiser, aber nicht still

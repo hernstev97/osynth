@@ -144,6 +144,8 @@ mod modulation;
 mod analyse_szenen;
 #[path = "ansicht_teile/modular.rs"]
 mod modular_szenen;
+#[path = "ansicht_teile/analog_rack.rs"]
+mod analog_rack_szenen;
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
@@ -199,6 +201,10 @@ fn main() {
     // Auftrag 0315: OSYNTH Modular (OSY-233, Welle 1): Analoger Eurorack-Synthesizer
     if modular_szenen::dabei(&szene) {
         return modular_szenen::bild(&aus, b, h, ppp, &szene);
+    }
+    // Auftrag 0310: Analog-Rack Welle 1 (OSYNTH Opto-2A OSY-231 & Passiv-EQ 1A OSY-232)
+    if analog_rack_szenen::dabei(&szene) {
+        return analog_rack_szenen::bild(&aus, b, h, ppp, &szene);
     }
     // Arrangement und Pianoroll mit der Demo (Engine ohne Audio-Gerät, nie hörbar)
     let bild_demo = std::env::var_os("OSYNTH_BILD_DEMO").is_some() && (szene.starts_with("einstellungen") || szene.starts_with("bibliothek"));

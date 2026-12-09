@@ -331,7 +331,7 @@ fn main() {
     // 7. Kompressor (4x OS intern), Clipper (8x OS), Transient, AufAb, LfoTool, Werkzeug
     {
         let mut k = KompEinstellung::default();
-        k.typ = KompTyp::StudioFet;
+        k.typ = KompTyp::Punch;
         k.schwelle_db = -18.0;
         let g = Geteilt::neu(&EigenGeraet::Kompressor(k));
         summe_aktiv += messen_instanz("Kompressor · FET (4x OS)", Instanz::neu(g, SR, BLOCK), &sig_l, &sig_r, true, true, MESS_BLOECKE).0;

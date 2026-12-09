@@ -118,11 +118,11 @@ impl Palette {
         schacht: rgb(0x0b0d10),
     };
 
-    /// Farbige 1:1-Hardware-Palette für jeden der 7 Schaltungstypen des OSY-58 Kompressors.
+    /// Farbige 1:1-Hardware-Palette für jeden der 8 Stile des Kompressors (OSY-58, Stile OSY-62).
     pub fn fuer_komp_typ(typ: KompTyp) -> Palette {
         match typ {
-            KompTyp::StudioVca => Palette {
-                name: "Karmesinrot · VCA",
+            KompTyp::Klassik => Palette {
+                name: "Karmesinrot · Klassik",
                 hinter: rgb(0x120a0b),
                 platte_oben: rgb(0xc2272f),
                 platte_unten: rgb(0x761015),
@@ -143,8 +143,8 @@ impl Palette {
                 tinte: rgb(0x241e16),
                 schacht: rgb(0x120b0c),
             },
-            KompTyp::KlassikVca => Palette {
-                name: "Weinrot · Klassik VCA",
+            KompTyp::Gesang => Palette {
+                name: "Weinrot · Gesang",
                 hinter: rgb(0x10080a),
                 platte_oben: rgb(0x75222c),
                 platte_unten: rgb(0x3c0e14),
@@ -165,8 +165,8 @@ impl Palette {
                 tinte: rgb(0x241e16),
                 schacht: rgb(0x110a0c),
             },
-            KompTyp::BusVca => Palette {
-                name: "Brit-Anthrazit · Bus VCA",
+            KompTyp::Bus => Palette {
+                name: "Anthrazit · Bus",
                 hinter: rgb(0x0c0e12),
                 platte_oben: rgb(0x323842),
                 platte_unten: rgb(0x181c23),
@@ -188,7 +188,7 @@ impl Palette {
                 schacht: rgb(0x0c0e12),
             },
             KompTyp::Opto => Palette {
-                name: "Vintage-Silber · Opto",
+                name: "Silber · Opto",
                 hinter: rgb(0x14161a),
                 platte_oben: rgb(0xd7d9d4),
                 platte_unten: rgb(0xa5a8a2),
@@ -209,8 +209,8 @@ impl Palette {
                 tinte: rgb(0x231e18),
                 schacht: rgb(0x16181d),
             },
-            KompTyp::StudioFet => Palette {
-                name: "Anthrazit-Stahl · FET",
+            KompTyp::Punch => Palette {
+                name: "Anthrazit-Stahl · Punch",
                 hinter: rgb(0x0d0f13),
                 platte_oben: rgb(0x383d48),
                 platte_unten: rgb(0x1b1e25),
@@ -231,8 +231,8 @@ impl Palette {
                 tinte: rgb(0x231e18),
                 schacht: rgb(0x0c0e12),
             },
-            KompTyp::VintageFet => Palette {
-                name: "Schwarz-Stahl · Vintage FET",
+            KompTyp::Pumpen => Palette {
+                name: "Schwarz-Stahl · Pumpen",
                 hinter: rgb(0x090a0d),
                 platte_oben: rgb(0x272a31),
                 platte_unten: rgb(0x121418),
@@ -253,8 +253,30 @@ impl Palette {
                 tinte: rgb(0x231e18),
                 schacht: rgb(0x0a0b0e),
             },
-            KompTyp::Digital => Palette {
-                name: "Titan-Alu · Digital",
+            KompTyp::Master => Palette {
+                name: "Nachtblau · Master",
+                hinter: rgb(0x0b0f17),
+                platte_oben: rgb(0x2f3b52),
+                platte_unten: rgb(0x18202e),
+                buerste: 1.0,
+                druck: rgb(0xeef1f6),
+                druck_2: rgb(0xb9c7dc),
+                druck_matt: rgb(0x65728a),
+                kappe_hell: rgb(0x3e4452),
+                kappe_dunkel: rgb(0x141820),
+                sockel: rgb(0x12161e),
+                strich: rgb(0xfaf7ef),
+                taste_oben: rgb(0x3a4760),
+                taste_unten: rgb(0x232c3e),
+                leuchte: rgb(0x9fd0ff),
+                rot: rgb(0xff453a),
+                anzeige_hell: rgb(0xfff4c4),
+                anzeige_dunkel: rgb(0xd8b468),
+                tinte: rgb(0x231e18),
+                schacht: rgb(0x0b0f17),
+            },
+            KompTyp::Klar => Palette {
+                name: "Titan-Alu · Klar",
                 hinter: rgb(0x0e1116),
                 platte_oben: rgb(0x434a57),
                 platte_unten: rgb(0x252a33),

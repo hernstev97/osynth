@@ -58,6 +58,10 @@ pub mod modular;
 pub mod multiband;
 // OSY-139: OSYNTH Phaser (2/4/6/8/12 Stufen & Endlos-Barberpole)
 pub mod phaser;
+// OSY-231: OSYNTH Opto-2A (Röhren-Opto-Leveler mit T4B-Gedächtnis-Zelle & R37-Emphasis)
+pub mod opto2a;
+// OSY-232: OSYNTH Passiv-EQ 1A (Gekoppelter passiver RC/LC-Programm-EQ mit Röhrenstufe)
+pub mod passiv_eq1a;
 // OSY-124: OSYNTH Raumhall (Flaggschiff-Reverb)
 pub mod reverb;
 pub mod sampler;
@@ -229,6 +233,10 @@ pub struct Anzeige {
     pub analyse: analyse::AnalyseAnzeige,
     /// Modular: Mini-Scope-Ringpuffer, Buchsen-Aktivität, Stimmenzahl & Ausgangs-Spitzen (OSY-233)
     pub modular: modular::ModularAnzeige,
+    /// Opto-2A: GR, VU-Pegel und Aktivität (OSY-231)
+    pub opto2a: opto2a::Opto2aAnzeige,
+    /// Passiv-EQ 1A: Ausgangsspitze, Röhren-Aussteuerung und Aktivität (OSY-232)
+    pub passiv_eq1a: passiv_eq1a::PassivEq1aAnzeige,
     abgriffe: [Abgriff; 3],
 }
 
@@ -265,6 +273,8 @@ impl Anzeige {
             phaser: phaser::PhaserAnzeige::neu(),
             analyse: analyse::AnalyseAnzeige::neu(art == EigenArt::Analyse),
             modular: modular::ModularAnzeige::neu(art == EigenArt::Modular),
+            opto2a: opto2a::Opto2aAnzeige::neu(),
+            passiv_eq1a: passiv_eq1a::PassivEq1aAnzeige::neu(),
             abgriffe: [Abgriff::neu(), Abgriff::neu(), Abgriff::neu()],
         }
     }
@@ -423,6 +433,8 @@ pub fn geraet_bauen(art: EigenArt, abtastrate: f64, max_block: usize) -> Box<dyn
         EigenArt::Phaser => Box::new(phaser::Phaser::neu(abtastrate, max_block)),
         EigenArt::Analyse => Box::new(analyse::Analyse::neu(abtastrate, max_block)),
         EigenArt::Modular => Box::new(modular::Modular::neu(abtastrate, None)),
+        EigenArt::Opto2a => Box::new(opto2a::Opto2a::neu(abtastrate, max_block)),
+        EigenArt::PassivEq1a => Box::new(passiv_eq1a::PassivEq1a::neu(abtastrate, max_block)),
     }
 }
 

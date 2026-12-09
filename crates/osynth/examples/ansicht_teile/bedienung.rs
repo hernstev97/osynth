@@ -185,7 +185,7 @@ fn geraet_bild(aus: &Path, datei: &str, art: EigenArt) {
             }
             EigenArt::Kompressor => {
                 if let Some(EigenGeraet::Kompressor(k)) = &mut pl.eigen {
-                    k.typ = KompTyp::StudioVca;
+                    k.typ = KompTyp::Klassik;
                     k.schwelle_db = -18.0;
                     k.ratio = 4.5;
                     k.makeup_db = 3.5;
@@ -332,6 +332,22 @@ fn geraet_bild(aus: &Path, datei: &str, art: EigenArt) {
                     **mo = p;
                 }
                 dsp_fuettern(pl.eigen.as_ref().unwrap(), 40)
+            }
+            EigenArt::Opto2a => {
+                if let Some(EigenGeraet::Opto2a(op)) = &mut pl.eigen
+                    && let Some(p) = osynth_modell::opto2a_werks_preset("Vocals · Pop Lead Präsenz")
+                {
+                    **op = p;
+                }
+                dsp_fuettern(pl.eigen.as_ref().unwrap(), 140)
+            }
+            EigenArt::PassivEq1a => {
+                if let Some(EigenGeraet::PassivEq1a(pe)) = &mut pl.eigen
+                    && let Some(p) = osynth_modell::passiv_eq1a_werks_preset("Kick · Klassik-Trick 60 Hz")
+                {
+                    **pe = p;
+                }
+                dsp_fuettern(pl.eigen.as_ref().unwrap(), 140)
             }
         };
         let pid = pl.id.clone();

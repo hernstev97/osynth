@@ -627,6 +627,7 @@ pub fn sidechain_feld(pl: &Plugin, status: &Status) -> (bool, bool) {
                 | osynth_modell::EigenGeraet::Limiter(_)
                 | osynth_modell::EigenGeraet::Reverb(_)
                 | osynth_modell::EigenGeraet::Delay(_)
+                | osynth_modell::EigenGeraet::Opto2a(_)
         );
         return (hat_sc, hat_sc);
     }
@@ -1241,13 +1242,14 @@ fn rack_klammer_info(pl: &Plugin) -> RackKlammerInfo {
             }
             Eg::Kompressor(k) => {
                 let modus = match k.typ {
-                    KompTyp::StudioVca => "VCA",
-                    KompTyp::KlassikVca => "KLASSIK",
-                    KompTyp::BusVca => "BUS",
+                    KompTyp::Klar => "KLAR",
+                    KompTyp::Punch => "PUNCH",
+                    KompTyp::Klassik => "KLASSIK",
                     KompTyp::Opto => "OPTO",
-                    KompTyp::StudioFet => "FET",
-                    KompTyp::VintageFet => "V-FET",
-                    KompTyp::Digital => "DIG",
+                    KompTyp::Gesang => "GESANG",
+                    KompTyp::Master => "MASTER",
+                    KompTyp::Bus => "BUS",
+                    KompTyp::Pumpen => "PUMPEN",
                 };
                 RackKlammerInfo {
                     linie: "B",
@@ -1256,6 +1258,41 @@ fn rack_klammer_info(pl: &Plugin) -> RackKlammerInfo {
                     fuss_links: if pl.umgangen { "UMGANGEN".into() } else { format!("ANALOG · {modus}") },
                     fuss_anteil: Some(k.mix.clamp(0.0, 1.0) as f32),
                     fuss_rechts: format!("MIX {:.0}%", k.mix * 100.0),
+                }
+            }
+            Eg::Opto2a(o) => {
+                let modus = match o.modus {
+                    osynth_modell::Opto2aModus::Komp => "OPTO",
+                    osynth_modell::Opto2aModus::Limit => "LIMIT",
+                };
+                RackKlammerInfo {
+                    linie: "B",
+                    badge_zusatz: modus,
+                    ist_analog: true,
+                    fuss_links: if pl.umgangen { "UMGANGEN".into() } else { format!("ANALOG · {modus}") },
+                    fuss_anteil: Some(o.mix.clamp(0.0, 1.0) as f32),
+                    fuss_rechts: format!("MIX {:.0}%", o.mix * 100.0),
+                }
+            }
+            Eg::PassivEq1a(p) => {
+                let stufe = match p.roehre {
+                    osynth_modell::PassivRoehreModus::Aus => "PASSIV",
+                    osynth_modell::PassivRoehreModus::Warm => "RÖHRE",
+                    osynth_modell::PassivRoehreModus::Heiss => "HEISS",
+                };
+                RackKlammerInfo {
+                    linie: "B",
+                    badge_zusatz: stufe,
+                    ist_analog: true,
+                    fuss_links: if pl.umgangen {
+                        "UMGANGEN".into()
+                    } else if !p.eq_ein {
+                        format!("ANALOG · NUR {stufe}")
+                    } else {
+                        format!("ANALOG · {} HZ · {}", p.low_freq.kurz(), stufe)
+                    },
+                    fuss_anteil: Some(p.mix.clamp(0.0, 1.0) as f32),
+                    fuss_rechts: format!("MIX {:.0}%", p.mix * 100.0),
                 }
             }
             Eg::Clipper(c) => {

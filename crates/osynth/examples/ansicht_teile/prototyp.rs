@@ -155,7 +155,7 @@ pub fn bild(aus: &Path, b: f32, h: f32, ppp: f32, szene: &str) {
     let datei = aus.join(format!("{szene}-{b}x{h}@{ppp}.png"));
     match szene {
         "proto-daw-nacht" => {
-            let mut hh = demo_app(b, h, ppp, OberflaechenThema::NachtAlu, UntenReiter::Geraete, Some(KompTyp::StudioVca));
+            let mut hh = demo_app(b, h, ppp, OberflaechenThema::NachtAlu, UntenReiter::Geraete, Some(KompTyp::Klassik));
             hh.render().unwrap().save(&datei).unwrap();
         }
         "proto-daw-hell-mixer" => {
@@ -235,9 +235,9 @@ pub fn bild(aus: &Path, b: f32, h: f32, ppp: f32, szene: &str) {
                 g_tran: Arc<Geteilt>,
             }
             let clip = ClipEinstellung { eingang_db: 5.8, decke_db: -0.4, weichheit: 0.22, ueberabtastung: ClipUeberabtastung::X4, ..Default::default() };
-            let vca = KompEinstellung { typ: KompTyp::StudioVca, schwelle_db: -18.5, ratio: 4.0, attack_ms: 4.2, release_ms: 180.0, makeup_db: 3.5, mix: 0.85, ..Default::default() };
+            let vca = KompEinstellung { typ: KompTyp::Klassik, schwelle_db: -18.5, ratio: 4.0, attack_ms: 4.2, release_ms: 180.0, makeup_db: 3.5, mix: 0.85, ..Default::default() };
             let opto = KompEinstellung { typ: KompTyp::Opto, schwelle_db: -16.0, ratio: 3.5, attack_ms: 8.0, release_ms: 220.0, makeup_db: 2.5, mix: 0.85, ..Default::default() };
-            let fet = KompEinstellung { typ: KompTyp::StudioFet, schwelle_db: -20.0, ratio: 8.0, attack_ms: 1.2, release_ms: 65.0, makeup_db: 4.0, mix: 0.90, ..Default::default() };
+            let fet = KompEinstellung { typ: KompTyp::Punch, schwelle_db: -20.0, ratio: 8.0, attack_ms: 1.2, release_ms: 65.0, makeup_db: 4.0, mix: 0.90, ..Default::default() };
             let tran = TransientEinstellung { attack: 0.42, sustain: -0.18, mix: 0.90, ..Default::default() };
             let g_clip = dsp_fuettern(&EigenGeraet::Clipper(clip.clone()), 180);
             let g_vca = dsp_fuettern(&EigenGeraet::Kompressor(vca.clone()), 180);
@@ -275,7 +275,7 @@ pub fn bild(aus: &Path, b: f32, h: f32, ppp: f32, szene: &str) {
                         let r_tran = Rect::from_min_size(pos2(pad + w_top + gap, pad), vec2(w_top, top_h));
                         clipper::kurz(ui, r_clip, &mut st.clip, &Umfeld { plugin_id: "nah-clip", geteilt: Some(&st.g_clip), sidechain_gewaehlt: false, umgangen: false });
                         transient::kurz(ui, r_tran, &mut st.tran, &Umfeld { plugin_id: "nah-tran", geteilt: Some(&st.g_tran), sidechain_gewaehlt: false, umgangen: false });
-                        // Untere Reihe: Kompressor in 3 Schaltungen nebeneinander (VCA Karmesin, OPTO Silber, FET Stahl)
+                        // Untere Reihe: Kompressor in 3 Schaltungen nebeneinander (Klassik Karmesin, Opto Silber, Punch Stahl)
                         let y_bot = pad + top_h + gap;
                         let w_bot = (ganz.width() - 2.0 * pad - 2.0 * gap) / 3.0;
                         let r_vca = Rect::from_min_size(pos2(pad, y_bot), vec2(w_bot, bot_h));
@@ -393,7 +393,7 @@ pub fn bild(aus: &Path, b: f32, h: f32, ppp: f32, szene: &str) {
             hh.render().unwrap().save(&datei).unwrap();
         }
         "proto-komp-vca" | "proto-komp-opto" => {
-            let typ = if szene == "proto-komp-opto" { KompTyp::Opto } else { KompTyp::StudioVca };
+            let typ = if szene == "proto-komp-opto" { KompTyp::Opto } else { KompTyp::Klassik };
             let komp_e = KompEinstellung {
                 typ,
                 schwelle_db: -18.5,

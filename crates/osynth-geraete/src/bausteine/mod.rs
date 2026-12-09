@@ -5,6 +5,7 @@
 //! Pegel-Detektoren und Hüllkurven, Oversampling, Parameter-Glättung, Analyzer, später lineare
 //! Phase.
 pub mod abgriff;
+pub mod analog;
 pub mod denormal;
 pub mod fenster;
 pub mod huellkurve;

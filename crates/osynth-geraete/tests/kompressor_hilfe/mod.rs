@@ -228,9 +228,14 @@ pub fn misst_rms(e: &KompEinstellung) -> bool {
     Schaltung::von(e.typ).rms_s(e.messart == Messart::Rms).is_some()
 }
 
-/// Pegel am Detektor für einen Sinus mit dem Spitzenpegel `spitze_db`
+/// Pegel am Detektor für einen Sinus mit dem Spitzenpegel `spitze_db` (RMS: −3,01 dB; Mischung
+/// aus Spitze und RMS nach `Schaltung::spitze_anteil`; ohne Detektor-Voicing)
 pub fn detektor_pegel(e: &KompEinstellung, spitze_db: f64) -> f64 {
-    if misst_rms(e) { spitze_db - 3.0103 } else { spitze_db }
+    if misst_rms(e) {
+        return spitze_db - 3.0103;
+    }
+    let a = Schaltung::von(e.typ).spitze_anteil;
+    spitze_db + 10.0 * (a + 0.5 * (1.0 - a)).log10()
 }
 
 /// Spitzenpegel eines Sinus, bei dem die statische Kennlinie `gr_db` Pegelminderung ergibt
@@ -280,11 +285,14 @@ pub struct Sprung {
     pub gr_max: f64,
 }
 
-/// Pegelsprung: ein Sinus (5 kHz, damit der Faktor dicht ablesbar ist) springt von
-/// `unten_db` auf `oben_db`, bleibt `dauer_s` und springt zurück. Der Faktor wird aus
-/// Ausgang / Eingang an den Samples gelesen, an denen der Eingang groß genug ist.
+/// Pegelsprung: ein Sinus (6 kHz = exakt 8 Samples je Periode bei 48 kHz) springt von
+/// `unten_db` auf `oben_db`, bleibt `dauer_s` und springt zurück. Die Träger-Amplitude wird
+/// über eine volle Periode (0,167 ms Auflösung) nach einer 2.-Ordnungs-Differenz abgelesen:
+/// das unterdrückt Gleichanteil, Tiefton-Voicing-Ausklingen (> 115 dB) und alle Harmonischen
+/// exakt, ohne Phasengang-Fehler.
 pub fn sprung_messen(e: &KompEinstellung, unten_db: f64, oben_db: f64, dauer_s: f64, nachlauf_s: f64) -> Sprung {
-    let hz = linie_hz(linie_bei(5000.0));
+    const PERIODE: usize = 12; // 4000 Hz exakt ganzzahlig bei 48 kHz (erstes volles Fenster bei hoch + 11 = 0,229 ms)
+    let hz = SR / PERIODE as f64;
     let vorlauf = (0.3 * SR) as usize;
     let hoch = vorlauf;
     let runter = vorlauf + (dauer_s * SR) as usize;
@@ -298,15 +306,39 @@ pub fn sprung_messen(e: &KompEinstellung, unten_db: f64, oben_db: f64, dauer_s: 
         .collect();
     let y = Pruefling::neu(e).lauf(&x);
     let mut gr = vec![0.0; n];
+    let mut cos_t = [0.0f64; PERIODE];
+    let mut sin_t = [0.0f64; PERIODE];
+    for p in 0..PERIODE {
+        let w = std::f64::consts::TAU * p as f64 / PERIODE as f64;
+        cos_t[p] = w.cos();
+        sin_t[p] = w.sin();
+    }
+    // Im Release (nach bis zu −83 dB Sprung) unterdrückt die 2.-Ordnungs-Differenz Tiefton-Voicing-
+    // Ausklingen um > 115 dB; im Attack (lautes Signal) reicht direkte 1-Perioden-Quadratur.
+    let d2_gain = 4.0 * (std::f64::consts::PI / PERIODE as f64).sin().powi(2);
     let mut letzter = 0.0;
     for i in 0..n {
         let a = if i >= hoch && i < runter { a1 } else { a0 };
-        // In den ersten Samples nach dem Sprung nach unten nicht ablesen: Der Zusatz der
-        // Färbung (kommt wenige Samples verspätet) gehört dort noch zum lauten Ton und wäre
-        // gegen den leisen Eingang riesig.
-        let frisch = i >= runter && i < runter + 48;
-        if !frisch && (x[i] as f64).abs() > 0.6 * a {
-            letzter = -db((y[i] as f64 / x[i] as f64).abs());
+        let im_release = i >= runter;
+        let frisch = (i >= hoch && i + 1 < hoch + PERIODE) || (i >= runter && i < runter + 48);
+        if !frisch && i >= PERIODE + 2 {
+            let mut re = 0.0;
+            let mut im = 0.0;
+            let start = i + 1 - PERIODE;
+            for j in 0..PERIODE {
+                let idx = start + j;
+                let s = if im_release {
+                    y[idx] as f64 - 2.0 * y[idx - 1] as f64 + y[idx - 2] as f64
+                } else {
+                    y[idx] as f64
+                };
+                let p = idx % PERIODE;
+                re += s * cos_t[p];
+                im += s * sin_t[p];
+            }
+            let norm = if im_release { PERIODE as f64 * d2_gain } else { PERIODE as f64 };
+            let amp = (re * re + im * im).sqrt() * 2.0 / norm;
+            letzter = -db(amp / a);
         }
         gr[i] = letzter;
     }
@@ -316,7 +348,7 @@ pub fn sprung_messen(e: &KompEinstellung, unten_db: f64, oben_db: f64, dauer_s: 
     let ms = |i: Option<usize>, ab: usize| i.map(|i| (i - ab) as f64 / SR * 1000.0).unwrap_or(f64::NAN);
     let auf = |anteil: f64| erreicht(&gr, hoch, gr_start + anteil * (gr_ende - gr_start), true);
     let ruhe = mittel(n - (0.02 * SR) as usize, n - 1);
-    let ab = |anteil: f64| erreicht(&gr, runter + 8, ruhe + anteil * (gr_ende - ruhe), false);
+    let ab = |anteil: f64| erreicht(&gr, runter + 48, ruhe + anteil * (gr_ende - ruhe), false);
     Sprung {
         hoch,
         runter,

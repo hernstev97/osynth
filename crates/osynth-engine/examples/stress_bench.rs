@@ -139,7 +139,7 @@ fn stress_projekt_bauen(temp_dir: &Path) -> (Projekt, TempSamples) {
             0 => {
                 bus.kanal.eigenes_geraet_hinzufuegen(EigenArt::Kompressor).eigen =
                     Some(EigenGeraet::Kompressor(KompEinstellung {
-                        typ: KompTyp::BusVca,
+                        typ: KompTyp::Bus,
                         schwelle_db: -18.0,
                         ..Default::default()
                     }));
