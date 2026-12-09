@@ -168,7 +168,7 @@ mod tests {
         let alt = EigenArt::Kompressor.standard();
         let mut neu = alt.clone();
         neu.setzen(komp_param::RATIO, 4.0);
-        neu.setzen(komp_param::TYP, 6.0);
+        neu.setzen(komp_param::TYP, osynth_modell::KompTyp::Opto as u8 as f64);
         let t = vergleiche(&alt, &neu);
         assert_eq!(t.geaendert, vec!["Stil Klar → Opto", "Ratio 2,0:1 → 4,0:1"]);
         let mut ansicht = alt.clone();

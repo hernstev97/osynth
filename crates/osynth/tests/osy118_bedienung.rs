@@ -237,6 +237,8 @@ fn osy118_alle_neun_eigenen_geraete_im_geraete_bereich_und_popout() {
     pr.schritte(4);
     pr.klick_auf("Insert hinzufügen (Audio 1)");
     pr.schritte(4);
+    pr.h.event(Event::Text("Fremd".into()));
+    pr.schritte(4);
     pr.klick_auf("Fremd Hall");
     pr.schritte(6);
     assert_eq!(pr.projekt().spur(&audio_id).unwrap().kanal.geraete.len(), 1);

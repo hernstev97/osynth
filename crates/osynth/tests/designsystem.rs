@@ -6,8 +6,9 @@
 //! Thema als Stufe oder Rolle an.
 //!
 //! Ausnahmen:
-//! - `analog_rack.rs`, `eigen/kompressor.rs` und `eigen/rack.rs`: die farbigen 1:1-Analog-Hardware-
-//!   Module (Kompressor, Clipper, Transient-Shaper) mit eigenem statischem Material-Atlas.
+//! - `analog_rack.rs`, `eigen/kompressor.rs`, `eigen/opto2a.rs`, `eigen/passiv_eq1a.rs` und
+//!   `eigen/rack.rs`: die farbigen 1:1-Analog-Hardware-Module (Kompressor, Opto-2A, Passiv-EQ 1A,
+//!   Clipper, Transient-Shaper) mit eigenem statischem Material-Atlas.
 //! - `eigen/vorbild.rs` und das große Fenster des Kanal-EQ (`eigen/eq/`, außer `klein.rs`):
 //!   im Aussehen der Vorbilder (Stevens Entscheidung vom 02.12.2026, `AGENTS.md`). Kurzfassung
 //!   und Mixer-Vorschau des Kanal-EQ (`eigen/eq/klein.rs`) bleiben im Designsystem und werden
@@ -20,7 +21,15 @@
 //! `DESIGNSYSTEM_NUR="mixer.rs geraete.rs" cargo test -p osynth --test designsystem`
 use std::path::{Path, PathBuf};
 
-const AUSNAHMEN: [&str; 5] = ["theme.rs", "analog_rack.rs", "eigen/kompressor.rs", "eigen/rack.rs", "eigen/vorbild.rs"];
+const AUSNAHMEN: [&str; 7] = [
+    "theme.rs",
+    "analog_rack.rs",
+    "eigen/kompressor.rs",
+    "eigen/opto2a.rs",
+    "eigen/passiv_eq1a.rs",
+    "eigen/rack.rs",
+    "eigen/vorbild.rs",
+];
 
 /// Ganze Ordner im Aussehen eines Vorbilds; `AUSSER` nennt die Dateien darin, die trotzdem
 /// zum Designsystem gehören.
