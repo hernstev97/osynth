@@ -156,13 +156,504 @@ fn symphonia_lesen(pfad: &Path) -> Result<Roh, String> {
     Ok(Roh { kanaele, rate })
 }
 
+const RESAMPLE_Z: usize = 32;
+const RESAMPLE_BETA: f64 = 9.0;
+const MAX_UMRECHNEN_SAMPLES: usize = 64_000_000;
+const MAX_RATIONAL_UP: u32 = 1024;
+
+/// 1D-Kaiser-Sinc-Basistabelle (`O = 1024` Stützstellen je Nullstelle) für schnellen Bau von
+/// Polyphasen-Tabellen beliebiger Verhältnisse.
+const RESAMPLE_TAB_O: usize = 1024;
+
+fn resample_basis_tab() -> &'static [f64] {
+    static TAB: std::sync::OnceLock<Box<[f64]>> = std::sync::OnceLock::new();
+    TAB.get_or_init(|| {
+        let i0b = bessel_i0(RESAMPLE_BETA);
+        (0..=RESAMPLE_Z * RESAMPLE_TAB_O + 1)
+            .map(|i| {
+                let t = i as f64 / RESAMPLE_TAB_O as f64;
+                let sinc = if t == 0.0 { 1.0 } else { (std::f64::consts::PI * t).sin() / (std::f64::consts::PI * t) };
+                let u = t / RESAMPLE_Z as f64;
+                let w = if u >= 1.0 { 0.0 } else { bessel_i0(RESAMPLE_BETA * (1.0 - u * u).sqrt()) / i0b };
+                sinc * w
+            })
+            .collect::<Vec<f64>>()
+            .into_boxed_slice()
+    })
+}
+
+fn gcd_u32(mut a: u32, mut b: u32) -> u32 {
+    while b != 0 {
+        let t = a % b;
+        a = b;
+        b = t;
+    }
+    a
+}
+
+/// Zusammenhängende Polyphasen-FIR-Bank für exakte rationale Abtastratenverhältnisse (`down / up`).
+/// Jede Phase hat `taps` Koeffizienten (Vielfaches von 8, `fc` bereits eingerechnet) für
+/// verzweigungsfreie SIMD-Skalarprodukte.
+struct PolyphaseBank {
+    down: u32,
+    up: u32,
+    half: usize,
+    taps: usize,
+    coeffs: Box<[f32]>,
+}
+
+impl PolyphaseBank {
+    fn neu(down: u32, up: u32) -> Self {
+        let r = up as f64 / down as f64;
+        let fc = r.min(1.0) * 0.97;
+        let breite = RESAMPLE_Z as f64 / fc;
+        let half = breite.ceil() as usize;
+        let taps = (2 * half + 2 + 7) & !7;
+        let i0b = bessel_i0(RESAMPLE_BETA);
+        let up_u = up as usize;
+        let mut coeffs = vec![0.0f32; up_u * taps];
+        for phase in 0..up_u {
+            let frac = phase as f64 / up as f64;
+            let row = &mut coeffs[phase * taps..(phase + 1) * taps];
+            for (tap, slot) in row.iter_mut().enumerate() {
+                let k_rel = tap as isize - half as isize;
+                let d = (frac - k_rel as f64).abs() * fc;
+                if d < RESAMPLE_Z as f64 {
+                    let sinc = if d == 0.0 { 1.0 } else { (std::f64::consts::PI * d).sin() / (std::f64::consts::PI * d) };
+                    let u = d / RESAMPLE_Z as f64;
+                    let w = bessel_i0(RESAMPLE_BETA * (1.0 - u * u).sqrt()) / i0b;
+                    *slot = (fc * sinc * w) as f32;
+                }
+            }
+        }
+        PolyphaseBank { down, up, half, taps, coeffs: coeffs.into_boxed_slice() }
+    }
+}
+
+fn rational_bank(down: u32, up: u32) -> Arc<PolyphaseBank> {
+    static BANKS: std::sync::OnceLock<Mutex<HashMap<(u32, u32), Arc<PolyphaseBank>>>> = std::sync::OnceLock::new();
+    let map = BANKS.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(b) = map.lock().unwrap_or_else(|e| e.into_inner()).get(&(down, up)).cloned() {
+        return b;
+    }
+    let neu = Arc::new(PolyphaseBank::neu(down, up));
+    let mut g = map.lock().unwrap_or_else(|e| e.into_inner());
+    if g.len() > 64 {
+        g.clear();
+    }
+    g.entry((down, up)).or_insert_with(|| neu.clone()).clone()
+}
+
+/// Polyphasen-Tabelle für beliebige Verhältnisse (`phases + 1` Zeilen × `taps`, linear zwischen
+/// benachbarten Phasen interpoliert).
+struct PolyphaseInterp {
+    phases: usize,
+    half: usize,
+    taps: usize,
+    coeffs: Box<[f32]>,
+}
+
+impl PolyphaseInterp {
+    fn neu(fc: f64) -> Self {
+        let breite = RESAMPLE_Z as f64 / fc;
+        let half = breite.ceil() as usize;
+        let taps = (2 * half + 2 + 7) & !7;
+        let phases = ((512.0 * fc).ceil() as usize).clamp(64, 512).next_power_of_two().min(512);
+        let tab = resample_basis_tab();
+        let max_i = RESAMPLE_Z * RESAMPLE_TAB_O;
+        let mut coeffs = vec![0.0f32; (phases + 1) * taps];
+        let inv_p = 1.0 / phases as f64;
+        for phase in 0..=phases {
+            let frac = phase as f64 * inv_p;
+            let row = &mut coeffs[phase * taps..(phase + 1) * taps];
+            for (tap, slot) in row.iter_mut().enumerate() {
+                let k_rel = tap as isize - half as isize;
+                let p = (frac - k_rel as f64).abs() * fc * RESAMPLE_TAB_O as f64;
+                let idx = p as usize;
+                if idx < max_i {
+                    let f = p - idx as f64;
+                    *slot = ((tab[idx] + (tab[idx + 1] - tab[idx]) * f) * fc) as f32;
+                }
+            }
+        }
+        PolyphaseInterp { phases, half, taps, coeffs: coeffs.into_boxed_slice() }
+    }
+}
+
+fn upsample_poly() -> &'static PolyphaseInterp {
+    static UP: std::sync::OnceLock<PolyphaseInterp> = std::sync::OnceLock::new();
+    UP.get_or_init(|| PolyphaseInterp::neu(0.97))
+}
+
+#[inline]
+fn dot_f32_scalar(a: &[f32], b: &[f32]) -> f32 {
+    let mut s0 = 0.0f32;
+    let mut s1 = 0.0f32;
+    let mut s2 = 0.0f32;
+    let mut s3 = 0.0f32;
+    for (ca, cb) in a.chunks_exact(4).zip(b.chunks_exact(4)) {
+        s0 += ca[0] * cb[0];
+        s1 += ca[1] * cb[1];
+        s2 += ca[2] * cb[2];
+        s3 += ca[3] * cb[3];
+    }
+    (s0 + s1) + (s2 + s3)
+}
+
+#[inline]
+fn dot_f32_dual_scalar(x: &[f32], h0: &[f32], h1: &[f32]) -> (f32, f32) {
+    let (mut a0, mut a1, mut a2, mut a3) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+    let (mut b0, mut b1, mut b2, mut b3) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+    for ((cx, c0), c1) in x.chunks_exact(4).zip(h0.chunks_exact(4)).zip(h1.chunks_exact(4)) {
+        a0 += cx[0] * c0[0];
+        b0 += cx[0] * c1[0];
+        a1 += cx[1] * c0[1];
+        b1 += cx[1] * c1[1];
+        a2 += cx[2] * c0[2];
+        b2 += cx[2] * c1[2];
+        a3 += cx[3] * c0[3];
+        b3 += cx[3] * c1[3];
+    }
+    ((a0 + a1) + (a2 + a3), (b0 + b1) + (b2 + b3))
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn hsum256_ps(v: std::arch::x86_64::__m256) -> f32 {
+    use std::arch::x86_64::*;
+    let hi = _mm256_extractf128_ps(v, 1);
+    let lo = _mm256_castps256_ps128(v);
+    let sum128 = _mm_add_ps(lo, hi);
+    let shuf = _mm_movehdup_ps(sum128);
+    let sums = _mm_add_ps(sum128, shuf);
+    let shuf2 = _mm_movehl_ps(shuf, sums);
+    _mm_cvtss_f32(_mm_add_ss(sums, shuf2))
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn resample_rational_innen_avx2(
+    x: &[f32],
+    coeffs: &[f32],
+    aus: &mut [f32],
+    mut base: usize,
+    mut phase: usize,
+    up: usize,
+    q_step: usize,
+    r_step: usize,
+    half: usize,
+    taps: usize,
+) -> (usize, usize) {
+    use std::arch::x86_64::*;
+    let x_ptr = x.as_ptr();
+    let c_ptr = coeffs.as_ptr();
+    for dst in aus.iter_mut() {
+        let start = base - half;
+        let a = unsafe { x_ptr.add(start) };
+        let b = unsafe { c_ptr.add(phase * taps) };
+        let mut acc0 = _mm256_setzero_ps();
+        let mut acc1 = _mm256_setzero_ps();
+        let mut acc2 = _mm256_setzero_ps();
+        let mut acc3 = _mm256_setzero_ps();
+        let mut k = 0usize;
+        while k + 32 <= taps {
+            unsafe {
+                acc0 = _mm256_fmadd_ps(_mm256_loadu_ps(a.add(k)), _mm256_loadu_ps(b.add(k)), acc0);
+                acc1 = _mm256_fmadd_ps(_mm256_loadu_ps(a.add(k + 8)), _mm256_loadu_ps(b.add(k + 8)), acc1);
+                acc2 = _mm256_fmadd_ps(_mm256_loadu_ps(a.add(k + 16)), _mm256_loadu_ps(b.add(k + 16)), acc2);
+                acc3 = _mm256_fmadd_ps(_mm256_loadu_ps(a.add(k + 24)), _mm256_loadu_ps(b.add(k + 24)), acc3);
+            }
+            k += 32;
+        }
+        while k + 8 <= taps {
+            unsafe {
+                acc0 = _mm256_fmadd_ps(_mm256_loadu_ps(a.add(k)), _mm256_loadu_ps(b.add(k)), acc0);
+            }
+            k += 8;
+        }
+        let sum = _mm256_add_ps(_mm256_add_ps(acc0, acc1), _mm256_add_ps(acc2, acc3));
+        *dst = unsafe { hsum256_ps(sum) };
+        base += q_step;
+        phase += r_step;
+        if phase >= up {
+            phase -= up;
+            base += 1;
+        }
+    }
+    (base, phase)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn resample_interp_innen_avx2(
+    x: &[f32],
+    coeffs: &[f32],
+    aus: &mut [f32],
+    j_start: usize,
+    inv_r: f64,
+    phases: usize,
+    half: usize,
+    taps: usize,
+) {
+    use std::arch::x86_64::*;
+    let x_ptr = x.as_ptr();
+    let c_ptr = coeffs.as_ptr();
+    let phases_f = phases as f64;
+    let max_phase = phases - 1;
+    for (off, dst) in aus.iter_mut().enumerate() {
+        let t = (j_start + off) as f64 * inv_r;
+        let base = t as usize;
+        let pf = (t - base as f64) * phases_f;
+        let phase = (pf as usize).min(max_phase);
+        let alpha = (pf - phase as f64) as f32;
+        let start = base - half;
+        let xp = unsafe { x_ptr.add(start) };
+        let h0p = unsafe { c_ptr.add(phase * taps) };
+        let h1p = unsafe { h0p.add(taps) };
+        let mut a0 = _mm256_setzero_ps();
+        let mut a1 = _mm256_setzero_ps();
+        let mut b0 = _mm256_setzero_ps();
+        let mut b1 = _mm256_setzero_ps();
+        let mut k = 0usize;
+        while k + 16 <= taps {
+            unsafe {
+                let vx0 = _mm256_loadu_ps(xp.add(k));
+                a0 = _mm256_fmadd_ps(vx0, _mm256_loadu_ps(h0p.add(k)), a0);
+                b0 = _mm256_fmadd_ps(vx0, _mm256_loadu_ps(h1p.add(k)), b0);
+                let vx1 = _mm256_loadu_ps(xp.add(k + 8));
+                a1 = _mm256_fmadd_ps(vx1, _mm256_loadu_ps(h0p.add(k + 8)), a1);
+                b1 = _mm256_fmadd_ps(vx1, _mm256_loadu_ps(h1p.add(k + 8)), b1);
+            }
+            k += 16;
+        }
+        while k + 8 <= taps {
+            unsafe {
+                let vx = _mm256_loadu_ps(xp.add(k));
+                a0 = _mm256_fmadd_ps(vx, _mm256_loadu_ps(h0p.add(k)), a0);
+                b0 = _mm256_fmadd_ps(vx, _mm256_loadu_ps(h1p.add(k)), b0);
+            }
+            k += 8;
+        }
+        let s0 = unsafe { hsum256_ps(_mm256_add_ps(a0, a1)) };
+        let s1 = unsafe { hsum256_ps(_mm256_add_ps(b0, b1)) };
+        *dst = s0 + (s1 - s0) * alpha;
+    }
+}
+
+fn umrechnen_rational(x: &[f32], bank: &PolyphaseBank) -> Vec<f32> {
+    let r = bank.up as f64 / bank.down as f64;
+    let n_f = (x.len() as f64 * r).round();
+    if !(n_f > 0.0 && n_f <= MAX_UMRECHNEN_SAMPLES as f64) {
+        return Vec::new();
+    }
+    let n_aus = n_f as usize;
+    let mut aus = vec![0.0f32; n_aus];
+    let up = bank.up as usize;
+    let down = bank.down as usize;
+    let q_step = down / up;
+    let r_step = down % up;
+    let half = bank.half;
+    let taps = bank.taps;
+    let x_len = x.len();
+
+    let rand_sample = |base: usize, phase: usize| -> f32 {
+        let row = &bank.coeffs[phase * taps..(phase + 1) * taps];
+        let k_start = base as isize - half as isize;
+        let t0 = (-k_start).max(0) as usize;
+        let t1 = ((x_len as isize - k_start).clamp(0, taps as isize)) as usize;
+        let mut s = 0.0f32;
+        for tap in t0..t1 {
+            s += x[(k_start + tap as isize) as usize] * row[tap];
+        }
+        s
+    };
+
+    let mut j = 0usize;
+    let mut base = 0usize;
+    let mut phase = 0usize;
+
+    // Linker Rand (`base < half`)
+    while j < n_aus && base < half {
+        aus[j] = rand_sample(base, phase);
+        j += 1;
+        base += q_step;
+        phase += r_step;
+        if phase >= up {
+            phase -= up;
+            base += 1;
+        }
+    }
+
+    // Innenbereich: garantiert `base >= half` und `base - half + taps <= x_len`
+    let j_innen_ende = if x_len >= taps {
+        let max_base = x_len - (taps - half);
+        let lim = (((max_base as u64 + 1) * bank.up as u64 - 1) / bank.down as u64 + 1) as usize;
+        lim.min(n_aus)
+    } else {
+        j
+    };
+
+    if j < j_innen_ende {
+        #[cfg(target_arch = "x86_64")]
+        let benutzt_avx2 = std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma");
+        #[cfg(not(target_arch = "x86_64"))]
+        let benutzt_avx2 = false;
+
+        if benutzt_avx2 {
+            #[cfg(target_arch = "x86_64")]
+            {
+                let (nb, np) = unsafe {
+                    resample_rational_innen_avx2(
+                        x,
+                        &bank.coeffs,
+                        &mut aus[j..j_innen_ende],
+                        base,
+                        phase,
+                        up,
+                        q_step,
+                        r_step,
+                        half,
+                        taps,
+                    )
+                };
+                base = nb;
+                phase = np;
+            }
+        } else {
+            for dst in &mut aus[j..j_innen_ende] {
+                let start = base - half;
+                *dst = dot_f32_scalar(&x[start..start + taps], &bank.coeffs[phase * taps..(phase + 1) * taps]);
+                base += q_step;
+                phase += r_step;
+                if phase >= up {
+                    phase -= up;
+                    base += 1;
+                }
+            }
+        }
+        j = j_innen_ende;
+    }
+
+    // Rechter Rand
+    while j < n_aus {
+        aus[j] = rand_sample(base, phase);
+        j += 1;
+        base += q_step;
+        phase += r_step;
+        if phase >= up {
+            phase -= up;
+            base += 1;
+        }
+    }
+    aus
+}
+
+fn umrechnen_poly_interp(x: &[f32], r: f64, poly: &PolyphaseInterp) -> Vec<f32> {
+    let n_f = (x.len() as f64 * r).round();
+    if !(n_f > 0.0 && n_f <= MAX_UMRECHNEN_SAMPLES as f64) {
+        return Vec::new();
+    }
+    let n_aus = n_f as usize;
+    let mut aus = vec![0.0f32; n_aus];
+    let inv_r = 1.0 / r;
+    let phases = poly.phases;
+    let phases_f = phases as f64;
+    let max_phase = phases - 1;
+    let half = poly.half;
+    let taps = poly.taps;
+    let x_len = x.len();
+
+    let rand_sample = |j: usize| -> f32 {
+        let t = j as f64 * inv_r;
+        let base = t as usize;
+        let pf = (t - base as f64) * phases_f;
+        let phase = (pf as usize).min(max_phase);
+        let alpha = (pf - phase as f64) as f32;
+        let h0 = &poly.coeffs[phase * taps..(phase + 1) * taps];
+        let h1 = &poly.coeffs[(phase + 1) * taps..(phase + 2) * taps];
+        let k_start = base as isize - half as isize;
+        let t0 = (-k_start).max(0) as usize;
+        let t1 = ((x_len as isize - k_start).clamp(0, taps as isize)) as usize;
+        let (mut s0, mut s1) = (0.0f32, 0.0f32);
+        for tap in t0..t1 {
+            let v = x[(k_start + tap as isize) as usize];
+            s0 += v * h0[tap];
+            s1 += v * h1[tap];
+        }
+        s0 + (s1 - s0) * alpha
+    };
+
+    let mut j = 0usize;
+    while j < n_aus && ((j as f64 * inv_r) as usize) < half {
+        aus[j] = rand_sample(j);
+        j += 1;
+    }
+
+    let j_innen_ende = if x_len >= taps {
+        let max_base = x_len - (taps - half);
+        let mut e = (((max_base + 1) as f64 * r).floor() as usize).min(n_aus);
+        while e > j && (((e - 1) as f64 * inv_r) as usize) > max_base {
+            e -= 1;
+        }
+        e
+    } else {
+        j
+    };
+
+    if j < j_innen_ende {
+        #[cfg(target_arch = "x86_64")]
+        let benutzt_avx2 = std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma");
+        #[cfg(not(target_arch = "x86_64"))]
+        let benutzt_avx2 = false;
+
+        if benutzt_avx2 {
+            #[cfg(target_arch = "x86_64")]
+            unsafe {
+                resample_interp_innen_avx2(x, &poly.coeffs, &mut aus[j..j_innen_ende], j, inv_r, phases, half, taps);
+            }
+        } else {
+            for (off, dst) in aus[j..j_innen_ende].iter_mut().enumerate() {
+                let t = (j + off) as f64 * inv_r;
+                let base = t as usize;
+                let pf = (t - base as f64) * phases_f;
+                let phase = (pf as usize).min(max_phase);
+                let alpha = (pf - phase as f64) as f32;
+                let start = base - half;
+                let (s0, s1) = dot_f32_dual_scalar(
+                    &x[start..start + taps],
+                    &poly.coeffs[phase * taps..(phase + 1) * taps],
+                    &poly.coeffs[(phase + 1) * taps..(phase + 2) * taps],
+                );
+                *dst = s0 + (s1 - s0) * alpha;
+            }
+        }
+        j = j_innen_ende;
+    }
+
+    while j < n_aus {
+        aus[j] = rand_sample(j);
+        j += 1;
+    }
+    aus
+}
+
 /// Bandbegrenzte Abtastratenwandlung (Kaiser-gefensterter Sinc, 32 Nullstellen je Seite,
-/// tabelliert). Für die Vorbereitung im Hintergrund, nicht für den Audio-Thread.
+/// zusammenhängende Polyphasen-FIR-Bank mit AVX2-FMA). Für die Vorbereitung im Hintergrund,
+/// nicht für den Audio-Thread.
 pub(crate) fn umrechnen(x: &[f32], von: u32, nach: u32) -> Vec<f32> {
     if von == nach || x.is_empty() || von == 0 || nach == 0 {
         return x.to_vec();
     }
-    umrechnen_um(x, nach as f64 / von as f64)
+    let g = gcd_u32(von, nach);
+    let down = von / g;
+    let up = nach / g;
+    let r = nach as f64 / von as f64;
+    if up <= MAX_RATIONAL_UP && r >= 0.05 {
+        let bank = rational_bank(down, up);
+        return umrechnen_rational(x, &bank);
+    }
+    umrechnen_um(x, r)
 }
 
 /// Wie [`umrechnen`], mit freiem Verhältnis `r` = Ausgangslänge / Eingangslänge (Varispeed
@@ -171,26 +662,17 @@ pub(crate) fn umrechnen_um(x: &[f32], r: f64) -> Vec<f32> {
     if x.is_empty() || !(r.is_finite() && r > 0.0) || r == 1.0 {
         return x.to_vec();
     }
-    const Z: usize = 32;
-    const O: usize = 512;
-    static TAB: std::sync::OnceLock<Box<[f64]>> = std::sync::OnceLock::new();
-    let tab = TAB.get_or_init(|| {
-        let beta = 9.0;
-        let i0b = bessel_i0(beta);
-        (0..=Z * O + 1)
-            .map(|i| {
-                let t = i as f64 / O as f64;
-                let sinc = if t == 0.0 { 1.0 } else { (std::f64::consts::PI * t).sin() / (std::f64::consts::PI * t) };
-                let u = t / Z as f64;
-                let w = if u >= 1.0 { 0.0 } else { bessel_i0(beta * (1.0 - u * u).sqrt()) / i0b };
-                sinc * w
-            })
-            .collect::<Vec<f64>>()
-            .into_boxed_slice()
-    });
-    let fc = r.min(1.0) * 0.97;
-    let breite = Z as f64 / fc;
-    const MAX_UMRECHNEN_SAMPLES: usize = 64_000_000;
+    if r >= 1.0 {
+        return umrechnen_poly_interp(x, r, upsample_poly());
+    }
+    if r >= 0.05 {
+        let poly = PolyphaseInterp::neu(r * 0.97);
+        return umrechnen_poly_interp(x, r, &poly);
+    }
+    // Extremes Herunterrechnen (r < 0.05): skalarer Rückfall ohne große Polyphasen-Tabelle
+    let tab = resample_basis_tab();
+    let fc = r * 0.97;
+    let breite = RESAMPLE_Z as f64 / fc;
     let n_f = (x.len() as f64 * r).round();
     if !(n_f > 0.0 && n_f <= MAX_UMRECHNEN_SAMPLES as f64) {
         return Vec::new();
@@ -198,15 +680,16 @@ pub(crate) fn umrechnen_um(x: &[f32], r: f64) -> Vec<f32> {
     let n_aus = n_f as usize;
     let mut aus = Vec::with_capacity(n_aus);
     let last = x.len() as i64 - 1;
+    let max_i = RESAMPLE_Z * RESAMPLE_TAB_O;
     for j in 0..n_aus {
         let t = j as f64 / r;
         let k0 = ((t - breite).ceil() as i64).max(0);
         let k1 = ((t + breite).floor() as i64).min(last);
         let mut s = 0.0;
         for k in k0..=k1 {
-            let p = (t - k as f64).abs() * fc * O as f64;
+            let p = (t - k as f64).abs() * fc * RESAMPLE_TAB_O as f64;
             let i = p as usize;
-            if i >= Z * O {
+            if i >= max_i {
                 continue;
             }
             let f = p - i as f64;
@@ -403,23 +886,54 @@ pub(crate) struct Ergebnis {
 
 type Dekodiert = Arc<Mutex<HashMap<(Inhalt, u32), Arc<Gerendert>>>>;
 
-/// Hintergrund-Threads für Dekodieren und Rendern.
+/// Geteilter Cache für dekodierte und fertig gerenderte Samples (z. B. über alle Stems eines
+/// Stem-Exports hinweg, sodass jede Datei höchstens einmal dekodiert, umgerechnet und gedehnt wird).
+#[derive(Clone, Default)]
+pub(crate) struct GeteilterSampleCache {
+    dekodiert: Dekodiert,
+    gerendert: Arc<Mutex<HashMap<RenderSchluessel, (Arc<Gerendert>, usize)>>>,
+}
+
+/// Hintergrund-Threads für Dekodieren und Rendern (starten erst beim ersten Auftrag).
 pub(crate) struct Werkstatt {
+    anzahl: usize,
+    unbegrenzt: bool,
+    dekodiert: Dekodiert,
     schlange: Arc<(Mutex<(VecDeque<Auftrag>, bool)>, Condvar)>,
     threads: Vec<std::thread::JoinHandle<()>>,
+    tx: mpsc::Sender<Ergebnis>,
     pub ergebnisse: mpsc::Receiver<Ergebnis>,
 }
 
 impl Werkstatt {
     pub fn neu(anzahl: usize) -> Werkstatt {
+        Werkstatt::neu_mit_dekodiert(anzahl, Arc::new(Mutex::new(HashMap::new())), false)
+    }
+
+    pub fn neu_mit_dekodiert(anzahl: usize, dekodiert: Dekodiert, unbegrenzt: bool) -> Werkstatt {
         let schlange: Arc<(Mutex<(VecDeque<Auftrag>, bool)>, Condvar)> = Arc::new((Mutex::new((VecDeque::new(), false)), Condvar::new()));
-        let dekodiert: Dekodiert = Arc::new(Mutex::new(HashMap::new()));
         let (tx, rx) = mpsc::channel();
-        let threads = (0..anzahl.max(1))
+        Werkstatt {
+            anzahl: anzahl.max(1),
+            unbegrenzt,
+            dekodiert,
+            schlange,
+            threads: Vec::new(),
+            tx,
+            ergebnisse: rx,
+        }
+    }
+
+    fn starten_falls_noetig(&mut self) {
+        if !self.threads.is_empty() {
+            return;
+        }
+        let unbegrenzt = self.unbegrenzt;
+        self.threads = (0..self.anzahl)
             .map(|i| {
-                let s = schlange.clone();
-                let tx = tx.clone();
-                let dek = dekodiert.clone();
+                let s = self.schlange.clone();
+                let tx = self.tx.clone();
+                let dek = self.dekodiert.clone();
                 std::thread::Builder::new()
                     .name(format!("osynth-samples-{i}"))
                     .spawn(move || {
@@ -441,7 +955,7 @@ impl Werkstatt {
                                 continue;
                             }
                             let mut original_frames = 0;
-                            if let Some(daten) = rendern(&a, &dek, &mut original_frames) {
+                            if let Some(daten) = rendern(&a, &dek, unbegrenzt, &mut original_frames) {
                                 let _ = tx.send(Ergebnis { schluessel: a.schluessel, daten, original_frames });
                             }
                         }
@@ -449,10 +963,10 @@ impl Werkstatt {
                     .expect("Thread")
             })
             .collect();
-        Werkstatt { schlange, threads, ergebnisse: rx }
     }
 
-    fn auftrag(&self, a: Auftrag) {
+    fn auftrag(&mut self, a: Auftrag) {
+        self.starten_falls_noetig();
         let (m, cv) = &*self.schlange;
         m.lock().unwrap_or_else(|e| e.into_inner()).0.push_back(a);
         cv.notify_one();
@@ -461,6 +975,9 @@ impl Werkstatt {
 
 impl Drop for Werkstatt {
     fn drop(&mut self) {
+        if self.threads.is_empty() {
+            return;
+        }
         {
             let (m, cv) = &*self.schlange;
             m.lock().unwrap_or_else(|e| e.into_inner()).1 = true;
@@ -473,7 +990,7 @@ impl Drop for Werkstatt {
 }
 
 /// `None` = abgebrochen.
-fn rendern(a: &Auftrag, dek: &Dekodiert, original_frames: &mut usize) -> Option<Result<Arc<Gerendert>, String>> {
+fn rendern(a: &Auftrag, dek: &Dekodiert, unbegrenzt: bool, original_frames: &mut usize) -> Option<Result<Arc<Gerendert>, String>> {
     let k = &a.schluessel;
     let basis = {
         let vorhanden = dek.lock().unwrap_or_else(|e| e.into_inner()).get(&(k.inhalt.clone(), k.rate)).cloned();
@@ -495,8 +1012,8 @@ fn rendern(a: &Auftrag, dek: &Dekodiert, original_frames: &mut usize) -> Option<
                 let r = if mono { l.clone() } else { umrechnen(&roh.kanaele[1], roh.rate, k.rate) };
                 let b = Arc::new(Gerendert { l, r, mono, zeitfaktor: 1.0, warp: None, band: None });
                 let mut d = dek.lock().unwrap_or_else(|e| e.into_inner());
-                // nur wenige dekodierte Originale behalten
-                if d.len() > 16 {
+                // nur wenige dekodierte Originale behalten (außer im geteilten Export-Cache)
+                if !unbegrenzt && d.len() > 16 {
                     d.clear();
                 }
                 d.insert((k.inhalt.clone(), k.rate), b.clone());
@@ -620,11 +1137,21 @@ pub(crate) struct Samples {
     /// solange eine neue Fassung (anderes Tempo, andere Tonhöhe) noch rendert
     letzte: HashMap<Inhalt, Vec<RenderSchluessel>>,
     werkstatt: Werkstatt,
+    geteilt: Option<GeteilterSampleCache>,
 }
 
 impl Samples {
+    #[allow(dead_code)]
     pub fn neu(rate: u32) -> Samples {
+        Samples::neu_mit_cache(rate, None)
+    }
+
+    pub fn neu_mit_cache(rate: u32, geteilt: Option<GeteilterSampleCache>) -> Samples {
         let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 4) / 2;
+        let werkstatt = match &geteilt {
+            Some(c) => Werkstatt::neu_mit_dekodiert(n.max(1), c.dekodiert.clone(), true),
+            None => Werkstatt::neu(n.max(1)),
+        };
         Samples {
             rate,
             gerendert: HashMap::new(),
@@ -634,7 +1161,8 @@ impl Samples {
             mono: HashMap::new(),
             dauer: HashMap::new(),
             letzte: HashMap::new(),
-            werkstatt: Werkstatt::neu(n.max(1)),
+            werkstatt,
+            geteilt,
         }
     }
 
@@ -646,6 +1174,21 @@ impl Samples {
     pub fn holen(&mut self, k: &RenderSchluessel) -> Option<Arc<Gerendert>> {
         if let Some(g) = self.gerendert.get(k) {
             return Some(g.clone());
+        }
+        if let Some(c) = &self.geteilt {
+            let treffer = c.gerendert.lock().unwrap_or_else(|e| e.into_inner()).get(k).cloned();
+            if let Some((d, original_frames)) = treffer {
+                self.mono.insert(k.inhalt.clone(), d.mono);
+                if original_frames > 0 && k.rate > 0 {
+                    self.dauer.insert(k.inhalt.clone(), original_frames as f64 / k.rate as f64);
+                }
+                self.gerendert.insert(k.clone(), d.clone());
+                let v = self.letzte.entry(k.inhalt.clone()).or_default();
+                v.retain(|x| x != k);
+                v.insert(0, k.clone());
+                v.truncate(4);
+                return Some(d);
+            }
         }
         if !self.laufend.contains_key(k) && !self.fehler.contains_key(k)
             && let Some(pfad) = self.pfade.get(&k.inhalt).cloned() {
@@ -684,6 +1227,12 @@ impl Samples {
             }
             match e.daten {
                 Ok(d) => {
+                    if let Some(c) = &self.geteilt {
+                        c.gerendert
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(e.schluessel.clone(), (d.clone(), e.original_frames));
+                    }
                     self.mono.insert(e.schluessel.inhalt.clone(), d.mono);
                     if e.original_frames > 0 && e.schluessel.rate > 0 {
                         self.dauer.insert(e.schluessel.inhalt.clone(), e.original_frames as f64 / e.schluessel.rate as f64);
@@ -746,6 +1295,79 @@ mod tests {
             fehler = fehler.max((*v as f64 - soll).abs());
         }
         assert!(fehler < 1e-3, "max. Fehler {fehler}");
+    }
+
+    #[test]
+    fn polyphase_resampler_genauigkeit_und_stopband() {
+        fn ref_kaiser(x: &[f32], r: f64, idx: &[usize]) -> Vec<f32> {
+            let i0b = bessel_i0(RESAMPLE_BETA);
+            let fc = r.min(1.0) * 0.97;
+            let breite = RESAMPLE_Z as f64 / fc;
+            let last = x.len() as i64 - 1;
+            idx.iter()
+                .map(|&j| {
+                    let t = j as f64 / r;
+                    let k0 = ((t - breite).ceil() as i64).max(0);
+                    let k1 = ((t + breite).floor() as i64).min(last);
+                    let mut s = 0.0f64;
+                    for k in k0..=k1 {
+                        let d = (t - k as f64).abs() * fc;
+                        if d >= RESAMPLE_Z as f64 {
+                            continue;
+                        }
+                        let sinc = if d == 0.0 { 1.0 } else { (std::f64::consts::PI * d).sin() / (std::f64::consts::PI * d) };
+                        let u = d / RESAMPLE_Z as f64;
+                        let w = bessel_i0(RESAMPLE_BETA * (1.0 - u * u).sqrt()) / i0b;
+                        s += x[k as usize] as f64 * sinc * w;
+                    }
+                    (s * fc) as f32
+                })
+                .collect()
+        }
+
+        // Standard-Ratenpaare (rationale Polyphasen-Bank)
+        for (von, nach) in [(44_100u32, 48_000u32), (48_000, 44_100), (96_000, 48_000), (48_000, 96_000), (44_100, 96_000), (88_200, 48_000)] {
+            let n = 4096usize;
+            let x: Vec<f32> = (0..n)
+                .map(|i| {
+                    let t = i as f64 / von as f64;
+                    (0.4 * (std::f64::consts::TAU * 997.0 * t).sin() + 0.25 * (std::f64::consts::TAU * 7123.0 * t).cos()) as f32
+                })
+                .collect();
+            let y = umrechnen(&x, von, nach);
+            let r = nach as f64 / von as f64;
+            assert_eq!(y.len(), (n as f64 * r).round() as usize);
+            let punkte: Vec<usize> = (0..y.len()).step_by(17).collect();
+            let soll = ref_kaiser(&x, r, &punkte);
+            let max_err = punkte.iter().zip(&soll).map(|(&j, &s)| (y[j] - s).abs()).fold(0.0f32, f32::max);
+            assert!(max_err < 1e-5, "{von}->{nach}: max_err={max_err}");
+        }
+
+        // Beliebige Verhältnisse (`umrechnen_um`) inkl. Aufwärts, Abwärts und Extremfall (< 0.05)
+        let x: Vec<f32> = (0..4096)
+            .map(|i| (0.45 * (std::f64::consts::TAU * 1100.0 * i as f64 / 48_000.0).sin() + 0.2 * (std::f64::consts::TAU * 5300.0 * i as f64 / 48_000.0).cos()) as f32)
+            .collect();
+        for r in [1.0 / 1.137, 1.2345, 0.37, 0.03] {
+            let y = umrechnen_um(&x, r);
+            let punkte: Vec<usize> = (0..y.len()).step_by(13).collect();
+            let soll = ref_kaiser(&x, r, &punkte);
+            let max_err = punkte.iter().zip(&soll).map(|(&j, &s)| (y[j] - s).abs()).fold(0.0f32, f32::max);
+            assert!(max_err < 1e-5, "r={r}: max_err={max_err}");
+        }
+
+        // Stopband-Dämpfung 96 -> 48 kHz: 30 kHz muss um > 80 dB gedämpft sein
+        let x96: Vec<f32> = (0..16_384).map(|i| (std::f64::consts::TAU * 30_000.0 * i as f64 / 96_000.0).sin() as f32).collect();
+        let y48 = umrechnen(&x96, 96_000, 48_000);
+        let spitze = y48[256..y48.len() - 256].iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        assert!(spitze < 1e-4, "Stopband 30 kHz bei 96->48 kHz zu laut: {spitze}");
+
+        // Kurze Puffer (Ränder ohne Innenbereich) dürfen nicht panicken
+        for len in [1usize, 2, 5, 32, 65, 130] {
+            let short = vec![0.25f32; len];
+            let _ = umrechnen(&short, 44_100, 48_000);
+            let _ = umrechnen(&short, 96_000, 48_000);
+            let _ = umrechnen_um(&short, 0.87);
+        }
     }
 
     #[test]

@@ -1089,3 +1089,48 @@ pub fn heim_aufloesen(p: &str) -> PathBuf {
         }
     PathBuf::from(p)
 }
+
+/// Interne Schnittstelle für reproduzierbare Benchmarks (`examples/export_resample_bench.rs`).
+#[doc(hidden)]
+pub mod bench_intern {
+    use super::ExportFormat;
+    use std::path::Path;
+
+    pub fn sample_umrechnen(x: &[f32], von: u32, nach: u32) -> Vec<f32> {
+        crate::samples::umrechnen(x, von, nach)
+    }
+
+    pub fn sample_umrechnen_um(x: &[f32], r: f64) -> Vec<f32> {
+        crate::samples::umrechnen_um(x, r)
+    }
+
+    pub fn datei_schreiben(ziel: &Path, sr: u32, format: ExportFormat, l: &[f32], r: &[f32]) -> Result<(), String> {
+        crate::export_kodierer::datei_schreiben(ziel, sr, format, l, r)
+    }
+
+    pub struct BenchBandlauf(crate::band::Bandlauf);
+
+    impl BenchBandlauf {
+        pub fn neu() -> Self {
+            BenchBandlauf(crate::band::Bandlauf::neu())
+        }
+
+        pub fn faktor_setzen(&mut self, v: f64) {
+            self.0.faktor_setzen(v);
+        }
+
+        pub fn bedarf(&mut self, n: usize) -> usize {
+            self.0.bedarf(n)
+        }
+
+        pub fn fuellen(&mut self, m: usize, mut f: impl FnMut(&mut [f32], &mut [f32])) {
+            let (l, r, _, _) = self.0.teile(m);
+            f(l, r);
+            self.0.angehaengt(m);
+        }
+
+        pub fn ausgeben(&mut self, aus_l: &mut [f32], aus_r: &mut [f32]) {
+            self.0.ausgeben(aus_l, aus_r);
+        }
+    }
+}

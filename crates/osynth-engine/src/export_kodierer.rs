@@ -97,37 +97,155 @@ impl Tpdf {
     #[inline]
     fn i16(&mut self, x: f32) -> i16 {
         let d = self.u() - self.u();
-        (x * 32_767.0 + d).round().clamp(-32_768.0, 32_767.0) as i16
+        // f64 hat 53 Bit Mantisse: y ± 0.5 + Truncation ist bitgleich zu f32::round(),
+        // vermeidet aber libm::roundf()-Aufrufe pro Sample.
+        let y = (x * 32_767.0 + d).clamp(-32_768.0, 32_767.0) as f64;
+        (y + 0.5f64.copysign(y)) as i16
+    }
+    /// Springt den LCG deterministisch in O(log steps) um `steps` Aufrufe von `u()` weiter
+    /// (bitgleich zu sequentiellem Dithering für parallele FLAC-Frame-Kodierung).
+    fn springen(&mut self, mut steps: u64) {
+        let mut cur_mult = 1_664_525u32;
+        let mut cur_plus = 1_013_904_223u32;
+        let mut acc_mult = 1u32;
+        let mut acc_plus = 0u32;
+        while steps > 0 {
+            if steps & 1 != 0 {
+                acc_mult = acc_mult.wrapping_mul(cur_mult);
+                acc_plus = acc_plus.wrapping_mul(cur_mult).wrapping_add(cur_plus);
+            }
+            cur_plus = cur_mult.wrapping_add(1).wrapping_mul(cur_plus);
+            cur_mult = cur_mult.wrapping_mul(cur_mult);
+            steps >>= 1;
+        }
+        self.0 = self.0.wrapping_mul(acc_mult).wrapping_add(acc_plus);
     }
 }
 
 #[inline]
 fn f32_zu_i24(x: f32) -> i32 {
-    (x.clamp(-1.0, 1.0) * 8_388_607.0).round().clamp(-8_388_608.0, 8_388_607.0) as i32
+    let y = (x.clamp(-1.0, 1.0) * 8_388_607.0) as f64;
+    (y + 0.5f64.copysign(y)) as i32
 }
+
+/// KSDATAFORMAT_SUBTYPE_PCM (WAVE_FORMAT_EXTENSIBLE)
+const WAV_GUID_PCM: [u8; 16] = [
+    0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71,
+];
+/// KSDATAFORMAT_SUBTYPE_IEEE_FLOAT (WAVE_FORMAT_EXTENSIBLE)
+const WAV_GUID_IEEE_FLOAT: [u8; 16] = [
+    0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71,
+];
 
 fn wav_schreiben(pfad: &Path, sr: u32, bits: u16, l: &[f32], r: &[f32]) -> Result<(), String> {
     if ![16, 24, 32].contains(&bits) {
         return Err(format!("WAV-Export: {bits} Bit wird nicht unterstützt (16, 24 oder 32 Float)"));
     }
-    let spec = hound::WavSpec {
-        channels: 2,
-        sample_rate: sr,
-        bits_per_sample: bits,
-        sample_format: if bits == 32 { hound::SampleFormat::Float } else { hound::SampleFormat::Int },
-    };
-    let mut w = hound::WavWriter::create(pfad, spec).map_err(|e| format!("Export: {}: {e}", pfad.display()))?;
-    let mut dither = Tpdf::neu();
-    for i in 0..l.len() {
-        for x in [l[i], r[i]] {
-            match bits {
-                32 => w.write_sample(x).map_err(|e| format!("Export: {e}"))?,
-                24 => w.write_sample(f32_zu_i24(x)).map_err(|e| format!("Export: {e}"))?,
-                _ => w.write_sample(dither.i16(x)).map_err(|e| format!("Export: {e}"))?,
+    let n = l.len().min(r.len());
+    let bps_bytes = (bits / 8) as u64;
+    let frame_bytes = 2 * bps_bytes;
+    let data_bytes = (n as u64)
+        .checked_mul(frame_bytes)
+        .filter(|&b| b <= u32::MAX as u64 - 68)
+        .ok_or_else(|| "WAV-Export überschreitet die 4-GiB-Grenze des RIFF-Formats".to_string())?;
+    let data_u32 = data_bytes as u32;
+    let byte_rate = sr.saturating_mul(frame_bytes as u32);
+    let block_align = frame_bytes as u16;
+
+    let mut f = std::fs::File::create(pfad).map_err(|e| format!("Export: {}: {e}", pfad.display()))?;
+    // Header identisch zu `hound::WavWriter`: 16-Bit als PCM (44 B), 24/32-Bit als WAVE_FORMAT_EXTENSIBLE (68 B)
+    if bits == 16 {
+        let mut hdr = [0u8; 44];
+        hdr[0..4].copy_from_slice(b"RIFF");
+        hdr[4..8].copy_from_slice(&(36u32 + data_u32).to_le_bytes());
+        hdr[8..12].copy_from_slice(b"WAVE");
+        hdr[12..16].copy_from_slice(b"fmt ");
+        hdr[16..20].copy_from_slice(&16u32.to_le_bytes());
+        hdr[20..22].copy_from_slice(&1u16.to_le_bytes()); // WAVE_FORMAT_PCM
+        hdr[22..24].copy_from_slice(&2u16.to_le_bytes());
+        hdr[24..28].copy_from_slice(&sr.to_le_bytes());
+        hdr[28..32].copy_from_slice(&byte_rate.to_le_bytes());
+        hdr[32..34].copy_from_slice(&block_align.to_le_bytes());
+        hdr[34..36].copy_from_slice(&bits.to_le_bytes());
+        hdr[36..40].copy_from_slice(b"data");
+        hdr[40..44].copy_from_slice(&data_u32.to_le_bytes());
+        f.write_all(&hdr).map_err(|e| format!("Export: {e}"))?;
+    } else {
+        let mut hdr = [0u8; 68];
+        hdr[0..4].copy_from_slice(b"RIFF");
+        hdr[4..8].copy_from_slice(&(60u32 + data_u32).to_le_bytes());
+        hdr[8..12].copy_from_slice(b"WAVE");
+        hdr[12..16].copy_from_slice(b"fmt ");
+        hdr[16..20].copy_from_slice(&40u32.to_le_bytes());
+        hdr[20..22].copy_from_slice(&0xFFFEu16.to_le_bytes()); // WAVE_FORMAT_EXTENSIBLE
+        hdr[22..24].copy_from_slice(&2u16.to_le_bytes());
+        hdr[24..28].copy_from_slice(&sr.to_le_bytes());
+        hdr[28..32].copy_from_slice(&byte_rate.to_le_bytes());
+        hdr[32..34].copy_from_slice(&block_align.to_le_bytes());
+        hdr[34..36].copy_from_slice(&bits.to_le_bytes());
+        hdr[36..38].copy_from_slice(&22u16.to_le_bytes());
+        hdr[38..40].copy_from_slice(&bits.to_le_bytes());
+        hdr[40..44].copy_from_slice(&3u32.to_le_bytes()); // dwChannelMask (Front Left | Front Right)
+        hdr[44..60].copy_from_slice(if bits == 32 { &WAV_GUID_IEEE_FLOAT } else { &WAV_GUID_PCM });
+        hdr[60..64].copy_from_slice(b"data");
+        hdr[64..68].copy_from_slice(&data_u32.to_le_bytes());
+        f.write_all(&hdr).map_err(|e| format!("Export: {e}"))?;
+    }
+
+    // `match bits` außerhalb der Schleife, Block-Pufferung (~48–64 KiB je Schreibaufruf)
+    const CHUNK_FRAMES: usize = 8192;
+    let l = &l[..n];
+    let r = &r[..n];
+    match bits {
+        32 => {
+            let mut buf = vec![0u8; CHUNK_FRAMES * 8];
+            for (lc, rc) in l.chunks(CHUNK_FRAMES).zip(r.chunks(CHUNK_FRAMES)) {
+                let mut p = 0usize;
+                for (&xl, &xr) in lc.iter().zip(rc.iter()) {
+                    buf[p..p + 4].copy_from_slice(&xl.to_le_bytes());
+                    buf[p + 4..p + 8].copy_from_slice(&xr.to_le_bytes());
+                    p += 8;
+                }
+                f.write_all(&buf[..p]).map_err(|e| format!("Export: {e}"))?;
+            }
+        }
+        24 => {
+            let mut buf = vec![0u8; CHUNK_FRAMES * 6];
+            for (lc, rc) in l.chunks(CHUNK_FRAMES).zip(r.chunks(CHUNK_FRAMES)) {
+                let mut p = 0usize;
+                for (&xl, &xr) in lc.iter().zip(rc.iter()) {
+                    let a = f32_zu_i24(xl).to_le_bytes();
+                    let b = f32_zu_i24(xr).to_le_bytes();
+                    buf[p] = a[0];
+                    buf[p + 1] = a[1];
+                    buf[p + 2] = a[2];
+                    buf[p + 3] = b[0];
+                    buf[p + 4] = b[1];
+                    buf[p + 5] = b[2];
+                    p += 6;
+                }
+                f.write_all(&buf[..p]).map_err(|e| format!("Export: {e}"))?;
+            }
+        }
+        _ => {
+            let mut dither = Tpdf::neu();
+            let mut buf = vec![0u8; CHUNK_FRAMES * 4];
+            for (lc, rc) in l.chunks(CHUNK_FRAMES).zip(r.chunks(CHUNK_FRAMES)) {
+                let mut p = 0usize;
+                for (&xl, &xr) in lc.iter().zip(rc.iter()) {
+                    let a = dither.i16(xl).to_le_bytes();
+                    let b = dither.i16(xr).to_le_bytes();
+                    buf[p] = a[0];
+                    buf[p + 1] = a[1];
+                    buf[p + 2] = b[0];
+                    buf[p + 3] = b[1];
+                    p += 4;
+                }
+                f.write_all(&buf[..p]).map_err(|e| format!("Export: {e}"))?;
             }
         }
     }
-    w.finalize().map_err(|e| format!("Export: {e}"))
+    f.flush().map_err(|e| format!("Export: {e}"))
 }
 
 // ---------------------------------------------------------------------------
@@ -232,6 +350,156 @@ fn mp3_schreiben(pfad: &Path, sr: u32, kbps: u16, l: &[f32], r: &[f32]) -> Resul
 
 const FLAC_BLOCK: usize = 4096;
 
+/// Wiederverwendeter Arbeitsspeicher für alle Frames eines FLAC-Exports (null Allokationen je Frame/Subframe).
+struct FlacScratch {
+    ql: [i32; FLAC_BLOCK],
+    qr: [i32; FLAC_BLOCK],
+    md5_buf: [u8; FLAC_BLOCK * 6],
+    /// Gefaltete Residuen `fold_signed(r)` für Fixed-LPC-Ordnung 0..=4 (`max |r4| <= 2^27` → passt in `u32`).
+    u: [[u32; FLAC_BLOCK]; 5],
+    bw: BitWriter,
+}
+
+impl FlacScratch {
+    fn neu() -> Box<Self> {
+        Box::new(FlacScratch {
+            ql: [0; FLAC_BLOCK],
+            qr: [0; FLAC_BLOCK],
+            md5_buf: [0; FLAC_BLOCK * 6],
+            u: [[0; FLAC_BLOCK]; 5],
+            bw: BitWriter::neu(),
+        })
+    }
+}
+
+fn flac_quantisieren_block(
+    bits: u16,
+    ls: &[f32],
+    rs: &[f32],
+    dither: &mut Tpdf,
+    ql: &mut [i32],
+    qr: &mut [i32],
+    md5_buf: Option<&mut [u8]>,
+) -> usize {
+    let bs = ls.len();
+    if bits == 16 {
+        if let Some(mb) = md5_buf {
+            let mut p = 0usize;
+            for i in 0..bs {
+                let a = dither.i16(ls[i]);
+                let b = dither.i16(rs[i]);
+                ql[i] = a as i32;
+                qr[i] = b as i32;
+                let ab = a.to_le_bytes();
+                let bb = b.to_le_bytes();
+                mb[p] = ab[0];
+                mb[p + 1] = ab[1];
+                mb[p + 2] = bb[0];
+                mb[p + 3] = bb[1];
+                p += 4;
+            }
+            p
+        } else {
+            for i in 0..bs {
+                ql[i] = dither.i16(ls[i]) as i32;
+                qr[i] = dither.i16(rs[i]) as i32;
+            }
+            0
+        }
+    } else if let Some(mb) = md5_buf {
+        let mut p = 0usize;
+        for i in 0..bs {
+            let a = f32_zu_i24(ls[i]);
+            let b = f32_zu_i24(rs[i]);
+            ql[i] = a;
+            qr[i] = b;
+            let ab = a.to_le_bytes();
+            let bb = b.to_le_bytes();
+            mb[p] = ab[0];
+            mb[p + 1] = ab[1];
+            mb[p + 2] = ab[2];
+            mb[p + 3] = bb[0];
+            mb[p + 4] = bb[1];
+            mb[p + 5] = bb[2];
+            p += 6;
+        }
+        p
+    } else {
+        for i in 0..bs {
+            ql[i] = f32_zu_i24(ls[i]);
+            qr[i] = f32_zu_i24(rs[i]);
+        }
+        0
+    }
+}
+
+fn flac_md5_berechnen(bits: u16, l: &[f32], r: &[f32]) -> [u8; 16] {
+    let n = l.len().min(r.len());
+    let mut md5 = Md5::neu();
+    let mut buf = vec![0u8; FLAC_BLOCK * 6];
+    let mut pos = 0usize;
+    if bits == 16 {
+        let mut dither = Tpdf::neu();
+        while pos < n {
+            let bs = (n - pos).min(FLAC_BLOCK);
+            let ls = &l[pos..pos + bs];
+            let rs = &r[pos..pos + bs];
+            let mut p = 0usize;
+            for i in 0..bs {
+                let ab = dither.i16(ls[i]).to_le_bytes();
+                let bb = dither.i16(rs[i]).to_le_bytes();
+                buf[p] = ab[0];
+                buf[p + 1] = ab[1];
+                buf[p + 2] = bb[0];
+                buf[p + 3] = bb[1];
+                p += 4;
+            }
+            md5.update(&buf[..p]);
+            pos += bs;
+        }
+    } else {
+        while pos < n {
+            let bs = (n - pos).min(FLAC_BLOCK);
+            let ls = &l[pos..pos + bs];
+            let rs = &r[pos..pos + bs];
+            let mut p = 0usize;
+            for i in 0..bs {
+                let ab = f32_zu_i24(ls[i]).to_le_bytes();
+                let bb = f32_zu_i24(rs[i]).to_le_bytes();
+                buf[p] = ab[0];
+                buf[p + 1] = ab[1];
+                buf[p + 2] = ab[2];
+                buf[p + 3] = bb[0];
+                buf[p + 4] = bb[1];
+                buf[p + 5] = bb[2];
+                p += 6;
+            }
+            md5.update(&buf[..p]);
+            pos += bs;
+        }
+    }
+    md5.finalize()
+}
+
+fn flac_streaminfo_header(sr: u32, bits: u16, n: usize, digest: &[u8; 16]) -> [u8; 42] {
+    let mut hdr = [0u8; 42];
+    hdr[0..4].copy_from_slice(b"fLaC");
+    // STREAMINFO Metadata-Block (last=1, type=0, length=34)
+    hdr[4..8].copy_from_slice(&[0x80, 0x00, 0x00, 0x22]);
+    let min_bs = (n.min(FLAC_BLOCK)).max(16) as u16;
+    let max_bs = FLAC_BLOCK as u16;
+    hdr[8..10].copy_from_slice(&min_bs.to_be_bytes());
+    hdr[10..12].copy_from_slice(&max_bs.to_be_bytes());
+    // min_frame_size / max_frame_size = 0 (unbekannt)
+    let packed: u64 = ((sr as u64 & 0xF_FFFF) << 44)
+        | (1u64 << 41) // channels - 1 = 1 (Stereo)
+        | (((bits as u64 - 1) & 0x1F) << 36)
+        | (n as u64 & 0xF_FFFF_FFFF);
+    hdr[18..26].copy_from_slice(&packed.to_be_bytes());
+    hdr[26..42].copy_from_slice(digest);
+    hdr
+}
+
 fn flac_schreiben(pfad: &Path, sr: u32, bits: u16, l: &[f32], r: &[f32]) -> Result<(), String> {
     if ![16, 24].contains(&bits) {
         return Err(format!("FLAC-Export: {bits} Bit wird nicht unterstützt (16 oder 24 Bit)"));
@@ -239,77 +507,98 @@ fn flac_schreiben(pfad: &Path, sr: u32, bits: u16, l: &[f32], r: &[f32]) -> Resu
     if !(1..=655_350).contains(&sr) {
         return Err(format!("FLAC-Export: Abtastrate {sr} Hz außerhalb des gültigen Bereichs"));
     }
-    let n = l.len();
-    let mut ql = Vec::with_capacity(n);
-    let mut qr = Vec::with_capacity(n);
-    let mut dither = Tpdf::neu();
-    let mut md5 = Md5::neu();
-    let mut md5_buf = Vec::with_capacity(4096 * 6);
+    let n = l.len().min(r.len());
+    let l = &l[..n];
+    let r = &r[..n];
+    let n_frames = n.div_ceil(FLAC_BLOCK);
+    let n_threads = if n_frames >= 8 {
+        std::thread::available_parallelism().map(|t| t.get()).unwrap_or(1).clamp(1, 8).min(n_frames / 2)
+    } else {
+        1
+    };
 
-    for i in 0..n {
-        let (sl, sr_s) = if bits == 16 {
-            let a = dither.i16(l[i]);
-            let b = dither.i16(r[i]);
-            md5_buf.extend_from_slice(&a.to_le_bytes());
-            md5_buf.extend_from_slice(&b.to_le_bytes());
-            (a as i32, b as i32)
-        } else {
-            let a = f32_zu_i24(l[i]);
-            let b = f32_zu_i24(r[i]);
-            let ab = a.to_le_bytes();
-            let bb = b.to_le_bytes();
-            md5_buf.extend_from_slice(&ab[..3]);
-            md5_buf.extend_from_slice(&bb[..3]);
-            (a, b)
-        };
-        ql.push(sl);
-        qr.push(sr_s);
-        if md5_buf.len() >= 16_384 {
-            md5.update(&md5_buf);
-            md5_buf.clear();
+    if n_threads <= 1 {
+        let mut out = Vec::with_capacity(n * (bits as usize / 4) + 1024);
+        out.extend_from_slice(&[0u8; 42]);
+        let mut dither = Tpdf::neu();
+        let mut md5 = Md5::neu();
+        let mut scratch = FlacScratch::neu();
+        let mut frame_nr = 0u64;
+        let mut pos = 0usize;
+        while pos < n {
+            let bs = (n - pos).min(FLAC_BLOCK);
+            let mlen = flac_quantisieren_block(
+                bits,
+                &l[pos..pos + bs],
+                &r[pos..pos + bs],
+                &mut dither,
+                &mut scratch.ql[..bs],
+                &mut scratch.qr[..bs],
+                Some(&mut scratch.md5_buf),
+            );
+            md5.update(&scratch.md5_buf[..mlen]);
+            flac_frame(&mut out, &mut scratch, frame_nr, sr, bits, bs);
+            pos += bs;
+            frame_nr += 1;
         }
-    }
-    if !md5_buf.is_empty() {
-        md5.update(&md5_buf);
-    }
-    let digest = md5.finalize();
-
-    let mut out = Vec::with_capacity(n * (bits as usize / 4) + 1024);
-    out.extend_from_slice(b"fLaC");
-    // STREAMINFO Metadata-Block (last=1, type=0, length=34)
-    out.extend_from_slice(&[0x80, 0x00, 0x00, 0x22]);
-    let min_bs = (n.min(FLAC_BLOCK)).max(16) as u16;
-    let max_bs = FLAC_BLOCK as u16;
-    out.extend_from_slice(&min_bs.to_be_bytes());
-    out.extend_from_slice(&max_bs.to_be_bytes());
-    out.extend_from_slice(&[0, 0, 0]); // min_frame_size unbekannt
-    out.extend_from_slice(&[0, 0, 0]); // max_frame_size unbekannt
-    let packed: u64 = ((sr as u64 & 0xF_FFFF) << 44)
-        | (1u64 << 41) // channels - 1 = 1 (Stereo)
-        | (((bits as u64 - 1) & 0x1F) << 36)
-        | (n as u64 & 0xF_FFFF_FFFF);
-    out.extend_from_slice(&packed.to_be_bytes());
-    out.extend_from_slice(&digest);
-
-    // Frames kodieren
-    let mut frame_nr = 0u64;
-    let mut pos = 0usize;
-    while pos < n {
-        let bs = (n - pos).min(FLAC_BLOCK);
-        flac_frame(&mut out, frame_nr, sr, bits, &ql[pos..pos + bs], &qr[pos..pos + bs]);
-        pos += bs;
-        frame_nr += 1;
+        let digest = md5.finalize();
+        out[..42].copy_from_slice(&flac_streaminfo_header(sr, bits, n, &digest));
+        let mut f = std::fs::File::create(pfad).map_err(|e| format!("FLAC-Export: {}: {e}", pfad.display()))?;
+        f.write_all(&out).map_err(|e| format!("FLAC-Export: {e}"))?;
+        f.sync_all().map_err(|e| format!("FLAC-Export: {e}"))?;
+        return Ok(());
     }
 
+    // Parallele Frame-Kodierung über unabhängige 4096-Sample-Blöcke (MD5 läuft überlappt auf
+    // dem Haupt-Thread; deterministisch bitgleich zur sequentiellen Kodierung).
+    let (digest, teile) = std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(n_threads);
+        for tid in 0..n_threads {
+            let f0 = tid * n_frames / n_threads;
+            let f1 = (tid + 1) * n_frames / n_threads;
+            handles.push(scope.spawn(move || {
+                let mut scratch = FlacScratch::neu();
+                let mut dither = Tpdf::neu();
+                if bits == 16 && f0 > 0 {
+                    // 2 Kanäle × 2 u()-Aufrufe je Stereo-Frame = 4 LCG-Schritte je Frame
+                    dither.springen((f0 * FLAC_BLOCK) as u64 * 4);
+                }
+                let est_bytes = (f1 - f0) * FLAC_BLOCK * (bits as usize / 4) + 1024;
+                let mut local = Vec::with_capacity(est_bytes);
+                for frame_nr in f0..f1 {
+                    let pos = frame_nr * FLAC_BLOCK;
+                    let bs = (n - pos).min(FLAC_BLOCK);
+                    flac_quantisieren_block(
+                        bits,
+                        &l[pos..pos + bs],
+                        &r[pos..pos + bs],
+                        &mut dither,
+                        &mut scratch.ql[..bs],
+                        &mut scratch.qr[..bs],
+                        None,
+                    );
+                    flac_frame(&mut local, &mut scratch, frame_nr as u64, sr, bits, bs);
+                }
+                local
+            }));
+        }
+        let digest = flac_md5_berechnen(bits, l, r);
+        let teile: Vec<Vec<u8>> = handles.into_iter().map(|h| h.join().expect("FLAC-Worker")).collect();
+        (digest, teile)
+    });
+
+    let hdr = flac_streaminfo_header(sr, bits, n, &digest);
     let mut f = std::fs::File::create(pfad).map_err(|e| format!("FLAC-Export: {}: {e}", pfad.display()))?;
-    f.write_all(&out).map_err(|e| format!("FLAC-Export: {e}"))?;
+    f.write_all(&hdr).map_err(|e| format!("FLAC-Export: {e}"))?;
+    for teil in &teile {
+        f.write_all(teil).map_err(|e| format!("FLAC-Export: {e}"))?;
+    }
     f.sync_all().map_err(|e| format!("FLAC-Export: {e}"))?;
     Ok(())
 }
 
-fn flac_frame(out: &mut Vec<u8>, frame_nr: u64, sr: u32, bits: u16, l: &[i32], r: &[i32]) {
+fn flac_frame(out: &mut Vec<u8>, scratch: &mut FlacScratch, frame_nr: u64, sr: u32, bits: u16, bs: usize) {
     let start = out.len();
-    let bs = l.len();
     // Sync 0x3FFE (14b) + reserved 0 + fixed blocksize 0 → 0xFF 0xF8
     out.push(0xFF);
     out.push(0xF8);
@@ -331,11 +620,11 @@ fn flac_frame(out: &mut Vec<u8>, frame_nr: u64, sr: u32, bits: u16, l: &[i32], r
     let crc8 = flac_crc8(&out[start..]);
     out.push(crc8);
 
-    let mut bw = BitWriter::neu();
-    flac_subframe(&mut bw, bits, l);
-    flac_subframe(&mut bw, bits, r);
-    bw.flush_byte();
-    out.extend_from_slice(&bw.bytes);
+    scratch.bw.clear();
+    flac_subframe(&mut scratch.bw, &mut scratch.u, bits, &scratch.ql[..bs]);
+    flac_subframe(&mut scratch.bw, &mut scratch.u, bits, &scratch.qr[..bs]);
+    scratch.bw.flush_byte();
+    out.extend_from_slice(&scratch.bw.bytes);
 
     let crc16 = flac_crc16(&out[start..]);
     out.extend_from_slice(&crc16.to_be_bytes());
@@ -365,67 +654,122 @@ fn utf8_zahl(out: &mut Vec<u8>, v: u64) {
     }
 }
 
-fn flac_subframe(bw: &mut BitWriter, bits: u16, s: &[i32]) {
+fn flac_subframe(bw: &mut BitWriter, u_bufs: &mut [[u32; FLAC_BLOCK]; 5], bits: u16, s: &[i32]) {
     let n = s.len();
     let bps = bits as u32;
     // 1) Constant?
-    if s.iter().all(|&x| x == s[0]) {
+    let s0 = s[0];
+    if s.iter().all(|&x| x == s0) {
         bw.write_bits(0, 8); // pad 0, type 000000 (Constant), wasted 0
-        bw.write_signed(s[0] as i64, bps);
+        bw.write_signed(s0 as i64, bps);
         return;
     }
 
-    // 2) Beste Fixed-LPC-Ordnung (0..=4) gegen Verbatim abwägen
+    // 2) Alle 5 Fixed-LPC-Ordnungen (0..=4) in einem einzigen laufenden Differenz-Durchlauf
+    //    berechnen und direkt gefaltet ablegen (spart 5x Schleifen, 3x fold_signed und 0 Heap-Allocs).
+    let mut sum_u = [0u64; 5];
+    let mut max_u = [0u32; 5];
+    let (mut p0, mut p1, mut p2, mut p3) = (0i32, 0i32, 0i32, 0i32);
+
+    let vorlauf = n.min(4);
+    for (i, &x) in s[..vorlauf].iter().enumerate() {
+        let r0 = x;
+        let u0 = fold_signed_i32(r0);
+        u_bufs[0][i] = u0;
+        sum_u[0] += u0 as u64;
+        max_u[0] = max_u[0].max(u0);
+
+        let r1 = r0 - p0;
+        p0 = r0;
+        if i >= 1 {
+            let u1 = fold_signed_i32(r1);
+            u_bufs[1][i - 1] = u1;
+            sum_u[1] += u1 as u64;
+            max_u[1] = max_u[1].max(u1);
+
+            let r2 = r1 - p1;
+            p1 = r1;
+            if i >= 2 {
+                let u2 = fold_signed_i32(r2);
+                u_bufs[2][i - 2] = u2;
+                sum_u[2] += u2 as u64;
+                max_u[2] = max_u[2].max(u2);
+
+                let r3 = r2 - p2;
+                p2 = r2;
+                if i >= 3 {
+                    let u3 = fold_signed_i32(r3);
+                    u_bufs[3][i - 3] = u3;
+                    sum_u[3] += u3 as u64;
+                    max_u[3] = max_u[3].max(u3);
+                    p3 = r3;
+                }
+            }
+        }
+    }
+
+    if n > 4 {
+        let [b0, b1, b2, b3, b4] = u_bufs;
+        for i in 4..n {
+            let r0 = s[i];
+            let r1 = r0 - p0;
+            p0 = r0;
+            let r2 = r1 - p1;
+            p1 = r1;
+            let r3 = r2 - p2;
+            p2 = r2;
+            let r4 = r3 - p3;
+            p3 = r3;
+
+            let u0 = fold_signed_i32(r0);
+            let u1 = fold_signed_i32(r1);
+            let u2 = fold_signed_i32(r2);
+            let u3 = fold_signed_i32(r3);
+            let u4 = fold_signed_i32(r4);
+
+            b0[i] = u0;
+            b1[i - 1] = u1;
+            b2[i - 2] = u2;
+            b3[i - 3] = u3;
+            b4[i - 4] = u4;
+
+            sum_u[0] += u0 as u64;
+            sum_u[1] += u1 as u64;
+            sum_u[2] += u2 as u64;
+            sum_u[3] += u3 as u64;
+            sum_u[4] += u4 as u64;
+
+            max_u[0] = max_u[0].max(u0);
+            max_u[1] = max_u[1].max(u1);
+            max_u[2] = max_u[2].max(u2);
+            max_u[3] = max_u[3].max(u3);
+            max_u[4] = max_u[4].max(u4);
+        }
+    }
+
     let verbatim_bits = 8 + (n as u64) * (bps as u64);
     let mut best_bits = verbatim_bits;
     let mut best_order: Option<(usize, u32)> = None;
-    let mut res = vec![0i64; n];
-    let mut best_res = Vec::new();
 
     for order in 0..=4usize {
         if n <= order {
             continue;
         }
         let m = n - order;
-        let mut sum_u: u128 = 0;
-        let mut max_u: u64 = 0;
-        for i in order..n {
-            let x0 = s[i] as i64;
-            let pred = match order {
-                0 => 0,
-                1 => s[i - 1] as i64,
-                2 => 2 * s[i - 1] as i64 - s[i - 2] as i64,
-                3 => 3 * s[i - 1] as i64 - 3 * s[i - 2] as i64 + s[i - 3] as i64,
-                _ => 4 * s[i - 1] as i64 - 6 * s[i - 2] as i64 + 4 * s[i - 3] as i64 - s[i - 4] as i64,
-            };
-            let r = x0 - pred;
-            res[i - order] = r;
-            let u = fold_signed(r);
-            sum_u += u as u128;
-            if u > max_u {
-                max_u = u;
-            }
-        }
-        // Optimaler Rice2-Parameter p in 0..=30
-        let avg = (sum_u / m as u128).max(1) as u64;
+        let avg = (sum_u[order] / m as u64).max(1);
         let p = (63 - avg.leading_zeros()).min(30);
-        // Schutz vor extremen Quotienten bei Ausreißern
-        if (max_u >> p) > 4096 {
+        if ((max_u[order] as u64) >> p) > 4096 {
             continue;
         }
-        let mut est: u64 = 8 + (order as u64) * (bps as u64) + 2 + 4 + 5;
-        for &r in &res[..m] {
-            let u = fold_signed(r);
-            est += (u >> p) + 1 + p as u64;
-            if est >= best_bits {
-                break;
-            }
+        let base_est: u64 = 8 + (order as u64) * (bps as u64) + 2 + 4 + 5 + (m as u64) * (1 + p as u64);
+        if base_est >= best_bits {
+            continue;
         }
+        let q_sum: u64 = u_bufs[order][..m].iter().map(|&u| (u >> p) as u64).sum();
+        let est = base_est + q_sum;
         if est < best_bits {
             best_bits = est;
             best_order = Some((order, p));
-            best_res.clear();
-            best_res.extend_from_slice(&res[..m]);
         }
     }
 
@@ -441,13 +785,9 @@ fn flac_subframe(bw: &mut BitWriter, bits: u16, s: &[i32]) {
         bw.write_bits(0, 4);
         bw.write_bits(p as u64, 5);
         let mask = if p == 0 { 0 } else { (1u64 << p) - 1 };
-        for &r in &best_res {
-            let u = fold_signed(r);
-            let q = u >> p;
-            bw.write_unary(q);
-            if p > 0 {
-                bw.write_bits(u & mask, p);
-            }
+        let m = n - order;
+        for &u in &u_bufs[order][..m] {
+            bw.write_rice(u as u64, p, mask);
         }
     } else {
         // Verbatim: 0 | 000001 | 0 = 0x02
@@ -458,9 +798,10 @@ fn flac_subframe(bw: &mut BitWriter, bits: u16, s: &[i32]) {
     }
 }
 
+/// Verzweigungsfreie Zigzag-Faltung für `|r| <= 2^27` (bitgleich zu `r >= 0 ? 2r : -2r - 1`).
 #[inline]
-fn fold_signed(r: i64) -> u64 {
-    if r >= 0 { (r as u64) << 1 } else { (((-r - 1) as u64) << 1) | 1 }
+fn fold_signed_i32(r: i32) -> u32 {
+    ((r << 1) ^ (r >> 31)) as u32
 }
 
 struct BitWriter {
@@ -471,7 +812,13 @@ struct BitWriter {
 
 impl BitWriter {
     fn neu() -> Self {
-        BitWriter { bytes: Vec::with_capacity(4096), acc: 0, nbits: 0 }
+        BitWriter { bytes: Vec::with_capacity(FLAC_BLOCK * 8), acc: 0, nbits: 0 }
+    }
+    #[inline]
+    fn clear(&mut self) {
+        self.bytes.clear();
+        self.acc = 0;
+        self.nbits = 0;
     }
     #[inline]
     fn write_bits(&mut self, val: u64, bits: u32) {
@@ -481,14 +828,36 @@ impl BitWriter {
         let mask = if bits >= 64 { u64::MAX } else { (1u64 << bits) - 1 };
         self.acc = (self.acc << bits) | (val & mask);
         self.nbits += bits;
-        while self.nbits >= 8 {
-            self.nbits -= 8;
-            self.bytes.push((self.acc >> self.nbits) as u8);
+        if self.nbits >= 32 {
+            self.nbits -= 32;
+            let word = (self.acc >> self.nbits) as u32;
+            self.bytes.extend_from_slice(&word.to_be_bytes());
         }
     }
     #[inline]
     fn write_signed(&mut self, val: i64, bits: u32) {
         self.write_bits(val as u64, bits);
+    }
+    #[inline]
+    fn write_rice(&mut self, u: u64, p: u32, mask: u64) {
+        let q = u >> p;
+        let total = q + 1 + p as u64;
+        if total <= 32 {
+            let bits = total as u32;
+            let val = (1u64 << p) | (u & mask);
+            self.acc = (self.acc << bits) | val;
+            self.nbits += bits;
+            if self.nbits >= 32 {
+                self.nbits -= 32;
+                let word = (self.acc >> self.nbits) as u32;
+                self.bytes.extend_from_slice(&word.to_be_bytes());
+            }
+        } else {
+            self.write_unary(q);
+            if p > 0 {
+                self.write_bits(u & mask, p);
+            }
+        }
     }
     #[inline]
     fn write_unary(&mut self, mut zeros: u64) {
@@ -502,6 +871,10 @@ impl BitWriter {
         self.write_bits(1, 1);
     }
     fn flush_byte(&mut self) {
+        while self.nbits >= 8 {
+            self.nbits -= 8;
+            self.bytes.push((self.acc >> self.nbits) as u8);
+        }
         if self.nbits > 0 {
             self.bytes.push((self.acc << (8 - self.nbits)) as u8);
             self.acc = 0;
@@ -510,24 +883,74 @@ impl BitWriter {
     }
 }
 
+const FLAC_CRC8_TAB: [u8; 256] = {
+    let mut tab = [0u8; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        let mut c = i as u8;
+        let mut b = 0;
+        while b < 8 {
+            c = if c & 0x80 != 0 { (c << 1) ^ 0x07 } else { c << 1 };
+            b += 1;
+        }
+        tab[i] = c;
+        i += 1;
+    }
+    tab
+};
+
+const FLAC_CRC16_TAB: [[u16; 256]; 8] = {
+    let mut tab = [[0u16; 256]; 8];
+    let mut i = 0usize;
+    while i < 256 {
+        let mut c = (i as u16) << 8;
+        let mut b = 0;
+        while b < 8 {
+            c = if c & 0x8000 != 0 { (c << 1) ^ 0x8005 } else { c << 1 };
+            b += 1;
+        }
+        tab[0][i] = c;
+        i += 1;
+    }
+    let mut t = 1usize;
+    while t < 8 {
+        let mut j = 0usize;
+        while j < 256 {
+            let prev = tab[t - 1][j];
+            tab[t][j] = (prev << 8) ^ tab[0][(prev >> 8) as usize];
+            j += 1;
+        }
+        t += 1;
+    }
+    tab
+};
+
+#[inline]
 fn flac_crc8(data: &[u8]) -> u8 {
     let mut crc = 0u8;
     for &b in data {
-        crc ^= b;
-        for _ in 0..8 {
-            crc = if crc & 0x80 != 0 { (crc << 1) ^ 0x07 } else { crc << 1 };
-        }
+        crc = FLAC_CRC8_TAB[(crc ^ b) as usize];
     }
     crc
 }
 
+#[inline]
 fn flac_crc16(data: &[u8]) -> u16 {
     let mut crc = 0u16;
-    for &b in data {
-        crc ^= (b as u16) << 8;
-        for _ in 0..8 {
-            crc = if crc & 0x8000 != 0 { (crc << 1) ^ 0x8005 } else { crc << 1 };
-        }
+    let chunks = data.chunks_exact(8);
+    let rem = chunks.remainder();
+    for c in chunks {
+        crc = FLAC_CRC16_TAB[7][(c[0] ^ (crc >> 8) as u8) as usize]
+            ^ FLAC_CRC16_TAB[6][(c[1] ^ (crc & 0xFF) as u8) as usize]
+            ^ FLAC_CRC16_TAB[5][c[2] as usize]
+            ^ FLAC_CRC16_TAB[4][c[3] as usize]
+            ^ FLAC_CRC16_TAB[3][c[4] as usize]
+            ^ FLAC_CRC16_TAB[2][c[5] as usize]
+            ^ FLAC_CRC16_TAB[1][c[6] as usize]
+            ^ FLAC_CRC16_TAB[0][c[7] as usize];
+    }
+    for &b in rem {
+        crc = (crc << 8) ^ FLAC_CRC16_TAB[0][(((crc >> 8) as u8) ^ b) as usize];
     }
     crc
 }
@@ -616,13 +1039,35 @@ impl Md5 {
             m[i] = u32::from_le_bytes(block[i * 4..i * 4 + 4].try_into().unwrap());
         }
         let (mut a, mut b, mut c, mut d) = (self.a, self.b, self.c, self.d);
-        for i in 0..64 {
-            let (f, g) = match i {
-                0..=15 => ((b & c) | ((!b) & d), i),
-                16..=31 => ((d & b) | ((!d) & c), (5 * i + 1) & 15),
-                32..=47 => (b ^ c ^ d, (3 * i + 5) & 15),
-                _ => (c ^ (b | (!d)), (7 * i) & 15),
-            };
+        for i in 0..16 {
+            let f = (b & c) | ((!b) & d);
+            let tmp = d;
+            d = c;
+            c = b;
+            b = b.wrapping_add(a.wrapping_add(f).wrapping_add(K[i]).wrapping_add(m[i]).rotate_left(S[i]));
+            a = tmp;
+        }
+        for i in 16..32 {
+            let f = (d & b) | ((!d) & c);
+            let g = (5 * i + 1) & 15;
+            let tmp = d;
+            d = c;
+            c = b;
+            b = b.wrapping_add(a.wrapping_add(f).wrapping_add(K[i]).wrapping_add(m[g]).rotate_left(S[i]));
+            a = tmp;
+        }
+        for i in 32..48 {
+            let f = b ^ c ^ d;
+            let g = (3 * i + 5) & 15;
+            let tmp = d;
+            d = c;
+            c = b;
+            b = b.wrapping_add(a.wrapping_add(f).wrapping_add(K[i]).wrapping_add(m[g]).rotate_left(S[i]));
+            a = tmp;
+        }
+        for i in 48..64 {
+            let f = c ^ (b | (!d));
+            let g = (7 * i) & 15;
             let tmp = d;
             d = c;
             c = b;
@@ -735,6 +1180,126 @@ mod tests {
         assert!(dl.len() >= n - 2048 && dr.len() == dl.len(), "MP3-Länge {}", dl.len());
         let rms: f32 = (dl.iter().map(|x| x * x).sum::<f32>() / dl.len() as f32).sqrt();
         assert!(rms > 0.25 && rms < 0.45, "MP3-Signalpegel unerwartet: rms={rms}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn crc_und_quantisierung_und_tpdf_sprung_bitgleich() {
+        // 1) CRC-8 und CRC-16 gegen Bit-für-Bit-Referenz
+        fn ref_crc8(data: &[u8]) -> u8 {
+            let mut crc = 0u8;
+            for &b in data {
+                crc ^= b;
+                for _ in 0..8 {
+                    crc = if crc & 0x80 != 0 { (crc << 1) ^ 0x07 } else { crc << 1 };
+                }
+            }
+            crc
+        }
+        fn ref_crc16(data: &[u8]) -> u16 {
+            let mut crc = 0u16;
+            for &b in data {
+                crc ^= (b as u16) << 8;
+                for _ in 0..8 {
+                    crc = if crc & 0x8000 != 0 { (crc << 1) ^ 0x8005 } else { crc << 1 };
+                }
+            }
+            crc
+        }
+        let mut muster = Vec::with_capacity(2051);
+        let mut x = 0xCAFE_BABEu32;
+        for _ in 0..2051 {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            muster.push((x >> 24) as u8);
+        }
+        for len in [0usize, 1, 2, 7, 8, 9, 15, 16, 17, 63, 64, 513, 2051] {
+            assert_eq!(flac_crc8(&muster[..len]), ref_crc8(&muster[..len]), "CRC8 len={len}");
+            assert_eq!(flac_crc16(&muster[..len]), ref_crc16(&muster[..len]), "CRC16 len={len}");
+        }
+
+        // 2) f32_zu_i24 bitgleich zu f32::round() inkl. Grenzfällen
+        let grenz = [
+            0.0f32,
+            -0.0,
+            1.0,
+            -1.0,
+            1.5,
+            -1.5,
+            0.5 / 8_388_607.0,
+            -0.5 / 8_388_607.0,
+            0.49999997 / 8_388_607.0,
+            -0.49999997 / 8_388_607.0,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+        ];
+        for &v in &grenz {
+            let ref_i24 = (v.clamp(-1.0, 1.0) * 8_388_607.0).round().clamp(-8_388_608.0, 8_388_607.0) as i32;
+            assert_eq!(f32_zu_i24(v), ref_i24, "f32_zu_i24({v:?})");
+        }
+
+        // 3) Tpdf::springen exakt gleich zu sequentiellen Schritten
+        let mut seq = Tpdf::neu();
+        for steps in [0u64, 1, 2, 3, 7, 16, 1024, 16_384, 65_537] {
+            let mut spr = Tpdf::neu();
+            spr.springen(steps);
+            let mut tmp = Tpdf::neu();
+            for _ in 0..steps {
+                let _ = tmp.u();
+            }
+            assert_eq!(spr.0, tmp.0, "Tpdf::springen({steps})");
+        }
+        let _ = seq.u();
+
+        // 4) Paralleler 16- und 24-Bit-FLAC-Export (> 8 Blöcke = 40_000 Frames) exakt dekodierbar + flac -t
+        let sr = 48_000u32;
+        let n = 40_000usize;
+        let l: Vec<f32> = (0..n).map(|i| (0.55 * (TAU * 330.0 * i as f64 / sr as f64).sin()) as f32).collect();
+        let r: Vec<f32> = (0..n).map(|i| (0.45 * (TAU * 550.0 * i as f64 / sr as f64).cos()) as f32).collect();
+        let dir = std::env::temp_dir().join(format!("osynth-flac-par-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for bits in [16u16, 24u16] {
+            let pfad = dir.join(format!("par-{bits}.flac"));
+            datei_schreiben(&pfad, sr, ExportFormat::Flac { bits }, &l, &r).unwrap();
+            let roh = crate::samples::dekodieren(&pfad).unwrap();
+            assert_eq!(roh.kanaele[0].len(), n);
+            let tol = if bits == 16 { 1.5e-4 } else { 2e-6 };
+            let max_err = roh.kanaele[0].iter().zip(&l).chain(roh.kanaele[1].iter().zip(&r)).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+            assert!(max_err < tol, "Paralleles FLAC {bits}-Bit Abweichung {max_err}");
+            if let Ok(st) = Command::new("flac").args(["-t", "--totally-silent"]).arg(&pfad).status() {
+                assert!(st.success(), "flac -t lehnte parallele {bits}-Bit-Datei ab");
+            }
+        }
+        // 5) WAV 16/24/32f exakt bitgleich zu hound::WavWriter
+        for bits in [16u16, 24u16, 32u16] {
+            let p_neu = dir.join(format!("neu-{bits}.wav"));
+            let p_ref = dir.join(format!("ref-{bits}.wav"));
+            wav_schreiben(&p_neu, sr, bits, &l[..2048], &r[..2048]).unwrap();
+            let spec = hound::WavSpec {
+                channels: 2,
+                sample_rate: sr,
+                bits_per_sample: bits,
+                sample_format: if bits == 32 { hound::SampleFormat::Float } else { hound::SampleFormat::Int },
+            };
+            let mut w = hound::WavWriter::create(&p_ref, spec).unwrap();
+            let mut d = Tpdf::neu();
+            for i in 0..2048 {
+                for x in [l[i], r[i]] {
+                    match bits {
+                        32 => w.write_sample(x).unwrap(),
+                        24 => w.write_sample(f32_zu_i24(x)).unwrap(),
+                        _ => w.write_sample(d.i16(x)).unwrap(),
+                    }
+                }
+            }
+            w.finalize().unwrap();
+            let b_neu = std::fs::read(&p_neu).unwrap();
+            let b_ref = std::fs::read(&p_ref).unwrap();
+            assert_eq!(b_neu.len(), b_ref.len(), "WAV {bits}-Bit Länge");
+            let diff_pos = b_neu.iter().zip(&b_ref).position(|(a, b)| a != b);
+            assert_eq!(diff_pos, None, "WAV {bits}-Bit Byte-Unterschied bei Offset {:?}: neu={:?} ref={:?}", diff_pos, &b_neu[..b_neu.len().min(68)], &b_ref[..b_ref.len().min(68)]);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
