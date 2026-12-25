@@ -41,7 +41,7 @@ mod svg;
 mod uebersicht;
 mod vergleich;
 mod wav;
-mod zahl;
+pub(crate) mod zahl;
 
 pub use uebersicht::{hashes, uebersicht_schreiben};
 

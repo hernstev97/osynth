@@ -4,8 +4,9 @@
 //! - FLAC (reines Rust nach RFC 9639, verlustfrei 16/24 Bit Stereo, Fixed-LPC + Rice2 + MD5 + CRC-8/16)
 //! - MP3 (über `lame` bzw. `ffmpeg` als Fallback, 128–320 kbit/s CBR)
 use crate::{ExportFormat, Normalisieren};
+use std::ffi::OsString;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// Spitzenpegel in linearer Amplitude (`>= 0.0`, NaN/Inf ignoriert).
@@ -134,6 +135,30 @@ fn wav_schreiben(pfad: &Path, sr: u32, bits: u16, l: &[f32], r: &[f32]) -> Resul
 // MP3 (über `lame`, Fallback `ffmpeg`, 128..320 kbit/s CBR)
 // ---------------------------------------------------------------------------
 
+/// Formatiert den Zielpfad für `lame`, sodass relative Namen weder als Option (`-flag`)
+/// noch als Standardausgabe (`-`) fehlinterpretiert werden können.
+pub(crate) fn lame_ziel_arg(pfad: &Path) -> OsString {
+    if pfad.is_absolute() {
+        return pfad.as_os_str().to_os_string();
+    }
+    match pfad.components().next() {
+        Some(Component::CurDir | Component::ParentDir) => pfad.as_os_str().to_os_string(),
+        _ => {
+            let mut out = OsString::from("./");
+            out.push(pfad.as_os_str());
+            out
+        }
+    }
+}
+
+/// Formatiert den Zielpfad für `ffmpeg` stets mit `file:`-Präfix, sodass weder
+/// CLI-Optionen (`-flag`) noch URL-Protokolle (`http://…`, `tcp://…`, `pipe:…`) greifen.
+pub(crate) fn ffmpeg_ziel_arg(pfad: &Path) -> OsString {
+    let mut out = OsString::from("file:");
+    out.push(pfad.as_os_str());
+    out
+}
+
 fn mp3_schreiben(pfad: &Path, sr: u32, kbps: u16, l: &[f32], r: &[f32]) -> Result<(), String> {
     if ![128, 192, 256, 320].contains(&kbps) {
         return Err(format!("MP3-Export: Bitrate {kbps} kbit/s wird nicht unterstützt (128, 192, 256 oder 320)"));
@@ -166,7 +191,7 @@ fn mp3_schreiben(pfad: &Path, sr: u32, kbps: u16, l: &[f32], r: &[f32]) -> Resul
             "2",
             "-",
         ])
-        .arg(pfad)
+        .arg(lame_ziel_arg(pfad))
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -209,7 +234,7 @@ fn mp3_schreiben(pfad: &Path, sr: u32, kbps: u16, l: &[f32], r: &[f32]) -> Resul
             "-f",
             "mp3",
         ])
-        .arg(pfad)
+        .arg(ffmpeg_ziel_arg(pfad))
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -736,5 +761,28 @@ mod tests {
         let rms: f32 = (dl.iter().map(|x| x * x).sum::<f32>() / dl.len() as f32).sqrt();
         assert!(rms > 0.25 && rms < 0.45, "MP3-Signalpegel unerwartet: rms={rms}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mp3_ziel_args_verhindern_option_und_protokoll_injektion() {
+        assert_eq!(lame_ziel_arg(Path::new("-v.mp3")), OsString::from("./-v.mp3"));
+        assert_eq!(lame_ziel_arg(Path::new("-")), OsString::from("./-"));
+        assert_eq!(lame_ziel_arg(Path::new("-dir/a.mp3")), OsString::from("./-dir/a.mp3"));
+        assert_eq!(lame_ziel_arg(Path::new("http://x/a.mp3")), OsString::from("./http://x/a.mp3"));
+        assert_eq!(lame_ziel_arg(Path::new("file:a.mp3")), OsString::from("./file:a.mp3"));
+        assert_eq!(lame_ziel_arg(Path::new("out.mp3")), OsString::from("./out.mp3"));
+        assert_eq!(lame_ziel_arg(Path::new("sub/out.mp3")), OsString::from("./sub/out.mp3"));
+        assert_eq!(lame_ziel_arg(Path::new("./out.mp3")), OsString::from("./out.mp3"));
+        assert_eq!(lame_ziel_arg(Path::new("../out.mp3")), OsString::from("../out.mp3"));
+        assert_eq!(lame_ziel_arg(Path::new("/tmp/out.mp3")), OsString::from("/tmp/out.mp3"));
+
+        assert_eq!(ffmpeg_ziel_arg(Path::new("-v.mp3")), OsString::from("file:-v.mp3"));
+        assert_eq!(ffmpeg_ziel_arg(Path::new("-")), OsString::from("file:-"));
+        assert_eq!(ffmpeg_ziel_arg(Path::new("http://x/a.mp3")), OsString::from("file:http://x/a.mp3"));
+        assert_eq!(ffmpeg_ziel_arg(Path::new("file:a.mp3")), OsString::from("file:file:a.mp3"));
+        assert_eq!(ffmpeg_ziel_arg(Path::new("out.mp3")), OsString::from("file:out.mp3"));
+        assert_eq!(ffmpeg_ziel_arg(Path::new("sub/out.mp3")), OsString::from("file:sub/out.mp3"));
+        assert_eq!(ffmpeg_ziel_arg(Path::new("./out.mp3")), OsString::from("file:./out.mp3"));
+        assert_eq!(ffmpeg_ziel_arg(Path::new("/tmp/out.mp3")), OsString::from("file:/tmp/out.mp3"));
     }
 }
