@@ -491,18 +491,21 @@ impl Sampler {
                 if idx < 0 || (idx as usize) >= daten.slices.len() {
                     return;
                 }
-                let s0 = daten.slices[idx as usize].clamp(0.0, 0.9999);
-                let s1 = if self.param.slice_bis_ende {
-                    self.param.ende.clamp(s0 + 1e-4, 1.0)
+                let raw_s0 = daten.slices[idx as usize];
+                let s0 = if raw_s0.is_finite() { raw_s0.clamp(0.0, 0.9999) } else { 0.0 };
+                let s1_min = (s0 + 1e-4).min(1.0);
+                let raw_s1 = if self.param.slice_bis_ende {
+                    self.param.ende
                 } else {
-                    daten.slices.get(idx as usize + 1).copied().unwrap_or(self.param.ende).clamp(s0 + 1e-4, 1.0)
+                    daten.slices.get(idx as usize + 1).copied().unwrap_or(self.param.ende)
                 };
+                let s1 = if raw_s1.is_finite() { raw_s1.clamp(s1_min, 1.0) } else { 1.0 };
                 (s0, s1, true)
             }
             SamplerModus::Recorder => return,
             SamplerModus::Classic | SamplerModus::OneShot => {
                 let a = self.param.start.clamp(0.0, 0.9999);
-                let b = self.param.ende.clamp(a + 1e-4, 1.0);
+                let b = self.param.ende.clamp((a + 1e-4).min(1.0), 1.0);
                 (a, b, false)
             }
         };
@@ -1029,7 +1032,7 @@ impl Geraet for Sampler {
                         continue;
                     }
                     let s_anf = (st.bereich_start * frames_f).clamp(0.0, (frames_f - 1.0).max(0.0));
-                    let s_end = (st.bereich_ende * frames_f).clamp(s_anf + 1.0, frames_f);
+                    let s_end = (st.bereich_ende * frames_f).clamp((s_anf + 1.0).min(frames_f), frames_f);
                     let spanne = (s_end - s_anf).max(1.0);
                     let fade_in_f = (self.param.fade_in * frames_f).max(12.0).min(spanne * 0.5);
                     let fade_out_f = (self.param.fade_out * frames_f).max(12.0).min(spanne * 0.5);
@@ -1038,7 +1041,7 @@ impl Geraet for Sampler {
                     let key_okt = (st.note as f64 - 60.0) / 12.0 * self.param.filter_keyscale;
                     let vel_db = -self.param.env[2].vel * (1.0 - st.anschlag);
                     let tonhoehe_norm = (st.note as f64 - 60.0) / 60.0;
-                    let loop_aktiv = loop_moeglich && !(self.param.loop_modus == LoopModus::Ausklang && st.losgelassen);
+                    let loop_aktiv = loop_moeglich && (s_end - s_anf) >= 4.0 && !(self.param.loop_modus == LoopModus::Ausklang && st.losgelassen);
 
                     for i in 0..m {
                         let p_env = if hat_pitch_env || mod_aktiv {
@@ -1109,10 +1112,11 @@ impl Geraet for Sampler {
 
                         // Loop-Grenzen
                         let (ls_f, le_f) = if loop_aktiv {
-                            let base_ls = (self.param.loop_start + mods.loop_start + mods.loop_pos).clamp(st.bereich_start, st.bereich_ende);
+                            let base_ls = (self.param.loop_start + mods.loop_start + mods.loop_pos)
+                                .clamp(st.bereich_start, st.bereich_ende.max(st.bereich_start));
                             let base_len = (self.param.loop_ende - self.param.loop_start).max(0.002) * (1.0 + mods.loop_laenge).clamp(0.05, 4.0);
                             let ls = (base_ls * frames_f).clamp(s_anf, (s_end - 4.0).max(s_anf));
-                            let le = ((base_ls + base_len) * frames_f).clamp(ls + 4.0, s_end);
+                            let le = ((base_ls + base_len) * frames_f).clamp((ls + 4.0).min(s_end), s_end);
                             (ls, le)
                         } else {
                             (s_anf, s_end)
@@ -1121,7 +1125,7 @@ impl Geraet for Sampler {
                         // Sample lesen (mit Equal-Power Loop-Crossfade, vorab geholte Sinc-Tabelle)
                         let (mut sl, mut sr_ch) = audio.lesen_mit(st.pos, rate, sinc_tab);
                         if loop_aktiv && self.param.loop_xfade > 1e-4 {
-                            let xf = ((le_f - ls_f) * self.param.loop_xfade).clamp(0.0, (le_f - ls_f) * 0.5);
+                            let xf = ((le_f - ls_f) * self.param.loop_xfade).clamp(0.0, ((le_f - ls_f) * 0.5).max(0.0));
                             if xf >= 2.0 {
                                 match self.param.loop_modus {
                                     LoopModus::Vorwaerts | LoopModus::Ausklang if st.dir > 0.0 && st.pos >= le_f - xf && st.pos < le_f => {

@@ -1058,7 +1058,9 @@ impl Kern {
                 }
                 b.det_cache = det_neu;
             }
-            let mitte = (d_von.max(mp::FREQ_MIN) * d_bis.min(20_000.0).max(d_von)).sqrt();
+            let d_von = d_von.max(mp::FREQ_MIN);
+            let d_bis = d_bis.min(20_000.0).max(d_von);
+            let mitte = (d_von * d_bis).sqrt();
             let ueber = b.kennlinie.ueber_schwelle();
             let zeit_neu = (mitte, w.attack, w.release, ueber, b.la_soll);
             if schritte == 0 || zeit_neu != b.zeit_cache {
@@ -1385,5 +1387,36 @@ impl Kern {
             return [0.0; 2];
         }
         y
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn negative_sidechain_frequenzen_erzeugen_kein_nan_im_zeit_cache() {
+        let mut w = Werte::default();
+        w.baender[0].benutzt = true;
+        w.baender[0].an = true;
+        w.baender[0].von = 100.0;
+        w.baender[0].bis = 4000.0;
+        w.baender[0].bereich = -6.0;
+        w.baender[0].sc_frei = true;
+        w.baender[0].sc_von = -100.0;
+        w.baender[0].sc_bis = -50.0;
+        let mut k = Kern::neu(48_000.0, &w, 1);
+        for i in 0..64 {
+            let s = (std::f64::consts::TAU * 100.0 * i as f64 / 48_000.0).sin() * 0.5;
+            let y = k.schritt([s, s], None);
+            assert!(y[0].is_finite() && y[1].is_finite());
+        }
+        let mitte = k.baender[0].zeit_cache.0;
+        assert!(
+            mitte.is_finite() && mitte >= mp::FREQ_MIN,
+            "mitte im zeit_cache darf bei negativen SC-Frequenzen nie NaN sein, war {mitte}"
+        );
+        // NaN != NaN würde den zeit_cache sonst bei jedem 8-Sample-Takt verfehlen
+        assert_eq!(k.baender[0].zeit_cache, k.baender[0].zeit_cache);
     }
 }

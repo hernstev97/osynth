@@ -289,6 +289,31 @@ pub struct Geteilt {
     pub anzeige: Anzeige,
 }
 
+/// Begrenzt einen Parameterwert auf seinen definierten Bereich ([`param_bereich`]).
+/// Nicht-endliche Werte fallen auf den Standardwert zurück (oder werden bei unbelegter ID
+/// verworfen). Ohne Speicherreservierung.
+///
+/// Ausnahme für die Bandfrequenz des Kanal-EQ: `bausteine/filter.rs` und `eq/phase.rs`
+/// verarbeiten Frequenzen bis `1.0e6` Hz sauber, und der Bitgleichheits-Rückfalltest
+/// `eq_umbau::fahrten_ohne_umbau_rechnen_bitgleich_wie_vor_ge17` fährt ein Band über
+/// `eq_param::FREQ_MAX` (30 kHz) bis ~40,9 kHz; die Obergrenze liegt dort daher bei `1.0e6` Hz.
+#[inline]
+fn param_begrenzen(art: EigenArt, id: u32, wert: f64) -> Option<f64> {
+    let w = match param_bereich(art, id) {
+        Some(b) => {
+            if art == EigenArt::KanalEq
+                && matches!(osynth_modell::eq_param::zerlegen(id), Some((_, osynth_modell::eq_param::FREQUENZ)))
+            {
+                if wert.is_finite() { wert.clamp(b.min, 1.0e6) } else { b.standard }
+            } else {
+                b.begrenzen(wert)
+            }
+        }
+        None => wert,
+    };
+    w.is_finite().then_some(w)
+}
+
 impl Geteilt {
     pub fn neu(g: &EigenGeraet) -> Arc<Geteilt> {
         Self::versuchen_neu(g).expect("Geteilt::neu nur für bekannte eigene Geräte")
@@ -323,7 +348,8 @@ impl Geteilt {
         }
         let mut geaendert = false;
         for (id, platz) in self.soll.iter().enumerate() {
-            let Some(w) = g.wert(id as u32) else { continue };
+            let Some(roh) = g.wert(id as u32) else { continue };
+            let Some(w) = param_begrenzen(self.art, id as u32, roh) else { continue };
             if platz.swap(w.to_bits(), Ordering::Relaxed) != w.to_bits() {
                 geaendert = true;
             }
@@ -463,7 +489,10 @@ impl Instanz {
             art => geraet_bauen(art, abtastrate, max_block),
         };
         let gesehen = geteilt.version();
-        let werte: Box<[f64]> = (0..geteilt.art.param_anzahl()).map(|id| geteilt.soll(id).unwrap_or(f64::NAN)).collect();
+        let art = geteilt.art;
+        let werte: Box<[f64]> = (0..art.param_anzahl())
+            .map(|id| geteilt.soll(id).and_then(|w| param_begrenzen(art, id, w)).unwrap_or(f64::NAN))
+            .collect();
         for (id, w) in werte.iter().enumerate() {
             if w.is_finite() {
                 geraet.parameter(id as u32, *w);
@@ -563,9 +592,11 @@ impl Instanz {
         let version = geteilt.version();
         if version != self.gesehen {
             self.gesehen = version;
+            let art = geteilt.art;
             for (id, alt) in self.werte.iter_mut().enumerate() {
-                let Some(w) = geteilt.soll(id as u32) else { continue };
-                if w.is_finite() && w.to_bits() != alt.to_bits() {
+                let Some(roh) = geteilt.soll(id as u32) else { continue };
+                let Some(w) = param_begrenzen(art, id as u32, roh) else { continue };
+                if w.to_bits() != alt.to_bits() {
                     *alt = w;
                     self.geraet.parameter(id as u32, w);
                 }
@@ -730,5 +761,23 @@ mod tests {
             }
         }
         assert_eq!(vor, 0.5, "umgangen: Eingang unverändert");
+    }
+
+    #[test]
+    fn zentrale_parameter_begrenzung_klemmt_und_heilt_nicht_endliche_werte() {
+        use osynth_modell::{EqEinstellung, WerkzeugEinstellung, werkzeug_param};
+
+        // Out-of-range finite Werte werden beim Abgleichen auf param_bereich geklemmt
+        let eq = EigenGeraet::KanalEq(EqEinstellung { ausgang_db: 1e6, skalierung: -5.0, ..Default::default() });
+        let t_eq = Geteilt::neu(&eq);
+        assert_eq!(t_eq.soll(eq_param::AUSGANG), Some(36.0));
+        assert_eq!(t_eq.soll(eq_param::SKALIERUNG), Some(0.0));
+
+        // Nicht-endliche Werte fallen auf den Standardwert zurück (kein NaN im soll-Slot)
+        let wz = EigenGeraet::Werkzeug(WerkzeugEinstellung { gain_db: f64::NAN, breite: f64::INFINITY, balance: f64::NEG_INFINITY, ..Default::default() });
+        let t_wz = Geteilt::neu(&wz);
+        assert_eq!(t_wz.soll(werkzeug_param::GAIN), Some(0.0));
+        assert_eq!(t_wz.soll(werkzeug_param::BREITE), Some(1.0));
+        assert_eq!(t_wz.soll(werkzeug_param::BALANCE), Some(0.0));
     }
 }
