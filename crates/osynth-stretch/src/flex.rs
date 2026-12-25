@@ -38,7 +38,7 @@ impl FrameAbbildung {
     /// Aus der Flex-Abbildung (Sekunden), dem Zeitfaktor (Projekttempo) und der Länge des
     /// Eingangs. Marker hinter dem Ende oder nicht streng monotone Punkte fallen weg.
     pub fn neu(flex: &FlexAbbildung, abtastrate: u32, zeitfaktor: f64, n_in: usize) -> FrameAbbildung {
-        let sr = abtastrate.max(1) as f64;
+        let sr = crate::abtastrate_bereinigen(abtastrate) as f64;
         let zeitfaktor = crate::faktor_bereinigen(zeitfaktor);
         let n = n_in as f64;
         let mut punkte = vec![(0.0, 0.0)];
@@ -58,13 +58,38 @@ impl FrameAbbildung {
         FrameAbbildung { punkte }
     }
 
+    /// Bereinigte Kopie mit ausschließlich endlichen, nicht-negativen, streng steigenden
+    /// Stützpunkten (schützt vor manuell mit `NaN`/`Inf`/nicht-monotonen Werten gebauten
+    /// `FrameAbbildung`-Instanzen).
+    pub(crate) fn bereinigen(&self) -> FrameAbbildung {
+        let mut punkte = Vec::with_capacity(self.punkte.len());
+        for &(e, a) in &self.punkte {
+            if !(e.is_finite() && a.is_finite() && e >= 0.0 && a >= 0.0) {
+                continue;
+            }
+            match punkte.last().copied() {
+                None => punkte.push((e, a)),
+                Some((prev_e, prev_a)) if e > prev_e && a > prev_a => punkte.push((e, a)),
+                _ => {}
+            }
+        }
+        FrameAbbildung { punkte }
+    }
+
     /// Ausgangslänge
     pub fn n_aus(&self) -> usize {
-        self.punkte.last().map(|p| p.1.round().max(0.0) as usize).unwrap_or(0)
+        self.punkte
+            .last()
+            .filter(|p| p.1.is_finite() && p.1 >= 0.0)
+            .map(|p| p.1.round().min(usize::MAX as f64) as usize)
+            .unwrap_or(0)
     }
 
     /// Ausgang → Eingang (`g`), linear weiter über beide Enden hinaus.
     pub fn eingang(&self, aus: f64) -> f64 {
+        if !aus.is_finite() {
+            return 0.0;
+        }
         let p = &self.punkte;
         if p.len() < 2 {
             return aus;
@@ -72,15 +97,19 @@ impl FrameAbbildung {
         let i = p.partition_point(|q| q.1 <= aus).clamp(1, p.len() - 1);
         let (a, b) = (p[i - 1], p[i]);
         let dy = b.1 - a.1;
-        if dy.abs() <= 1e-12 {
+        let res = if !dy.is_finite() || dy.abs() <= 1e-12 {
             a.0
         } else {
             a.0 + (aus - a.1) * (b.0 - a.0) / dy
-        }
+        };
+        if res.is_finite() { res } else { 0.0 }
     }
 
     /// Eingang → Ausgang.
     pub fn ausgang(&self, ein: f64) -> f64 {
+        if !ein.is_finite() {
+            return 0.0;
+        }
         let p = &self.punkte;
         if p.len() < 2 {
             return ein;
@@ -88,11 +117,12 @@ impl FrameAbbildung {
         let i = p.partition_point(|q| q.0 <= ein).clamp(1, p.len() - 1);
         let (a, b) = (p[i - 1], p[i]);
         let dx = b.0 - a.0;
-        if dx.abs() <= 1e-12 {
+        let res = if !dx.is_finite() || dx.abs() <= 1e-12 {
             a.1
         } else {
             a.1 + (ein - a.0) * (b.1 - a.1) / dx
-        }
+        };
+        if res.is_finite() { res } else { 0.0 }
     }
 }
 
@@ -127,6 +157,9 @@ pub fn rendern_flex_mit(
     flex: &FlexAbbildung,
     abbrechen: &dyn Fn() -> bool,
 ) -> Option<Stereo> {
+    let zeitfaktor = crate::faktor_bereinigen(zeitfaktor);
+    let halbtoene = crate::halbtoene_bereinigen(halbtoene);
+    let abtastrate = crate::abtastrate_bereinigen(abtastrate);
     let n_in = eingang[0].len().max(eingang[1].len());
     let abb = FrameAbbildung::neu(flex, abtastrate, zeitfaktor, n_in);
     rendern_abbildung_mit(verfahren, eingang, abtastrate, zeitfaktor, halbtoene, &abb, abbrechen)
@@ -144,11 +177,14 @@ pub fn rendern_abbildung(
     abb: &FrameAbbildung,
     abbrechen: &dyn Fn() -> bool,
 ) -> Option<Stereo> {
-    let halbtoene = if halbtoene.is_finite() { halbtoene } else { 0.0 };
+    let halbtoene = crate::halbtoene_bereinigen(halbtoene);
+    let abtastrate = crate::abtastrate_bereinigen(abtastrate);
+    let abb = abb.bereinigen();
     let n_in = eingang[0].len().max(eingang[1].len());
+    let n_aus = abb.n_aus();
     // mittlerer Zeitfaktor: Bezug für die gemessene Restkorrektur von Rubber Band
-    let mittel = if n_in > 0 { (abb.n_aus() as f64 / n_in as f64).clamp(1.0 / 64.0, 64.0) } else { 1.0 };
-    rendern_abbildung_mit(verfahren(modus, halbtoene), eingang, abtastrate, mittel, halbtoene, abb, abbrechen)
+    let mittel = if n_in > 0 && n_aus > 0 { crate::faktor_bereinigen(n_aus as f64 / n_in as f64) } else { 1.0 };
+    rendern_abbildung_mit(verfahren(modus, halbtoene), eingang, abtastrate, mittel, halbtoene, &abb, abbrechen)
 }
 
 /// Wie [`rendern_abbildung`], mit fest gewähltem Verfahren und dem Zeitfaktor, für den die
@@ -165,12 +201,18 @@ pub fn rendern_abbildung_mit(
     if abbrechen() {
         return None;
     }
+    let zeitfaktor = crate::faktor_bereinigen(zeitfaktor);
+    let halbtoene = crate::halbtoene_bereinigen(halbtoene);
+    let abtastrate = crate::abtastrate_bereinigen(abtastrate);
+    let abb = abb.bereinigen();
     let n_in = eingang[0].len().max(eingang[1].len());
     let n_out = abb.n_aus();
+    if n_in > crate::MAX_STRETCH_FRAMES || n_out > crate::MAX_STRETCH_FRAMES {
+        return None;
+    }
     if n_in == 0 || n_out == 0 {
         return Some([vec![0.0; n_out], vec![0.0; n_out]]);
     }
-    let abtastrate = abtastrate.max(1);
     let sauber = |k: &Vec<f32>| -> Vec<f32> {
         let mut v: Vec<f32> = k.iter().map(|&s| if s.is_finite() { s } else { 0.0 }).collect();
         v.resize(n_in, 0.0);
@@ -180,8 +222,8 @@ pub fn rendern_abbildung_mit(
     let mono = eingang[0] == eingang[1];
     let kanaele: Vec<Vec<f32>> = if mono { vec![links] } else { vec![links, sauber(&eingang[1])] };
     let mut aus = match verfahren {
-        Verfahren::Signalsmith => signalsmith(&kanaele, abtastrate, halbtoene, abb, n_out, abbrechen)?,
-        Verfahren::RubberBand => rubberband(&kanaele, abtastrate, zeitfaktor, halbtoene, abb, n_out, abbrechen)?,
+        Verfahren::Signalsmith => signalsmith(&kanaele, abtastrate, halbtoene, &abb, n_out, abbrechen)?,
+        Verfahren::RubberBand => rubberband(&kanaele, abtastrate, zeitfaktor, halbtoene, &abb, n_out, abbrechen)?,
     };
     for k in aus.iter_mut() {
         k.resize(n_out, 0.0);
@@ -213,6 +255,11 @@ fn signalsmith(
     abbrechen: &dyn Fn() -> bool,
 ) -> Option<Vec<Vec<f32>>> {
     let c = kanaele.len();
+    if c == 0 || c > 64 || n_out > crate::MAX_STRETCH_FRAMES || kanaele[0].len() > crate::MAX_STRETCH_FRAMES {
+        return None;
+    }
+    let abtastrate = crate::abtastrate_bereinigen(abtastrate);
+    let halbtoene = crate::halbtoene_bereinigen(halbtoene);
     let h = SsHandle(unsafe { osynth_ss_new(c as i32, abtastrate as f32, SEED as _) });
     if h.0.is_null() {
         return None;
@@ -223,10 +270,24 @@ fn signalsmith(
     let il = unsafe { osynth_ss_input_latency(h.0) }.max(0) as f64;
     let ol = unsafe { osynth_ss_output_latency(h.0) }.max(0) as f64;
     // Lesekopf nach Ausgang t
-    let kopf = |t: f64| -> usize { (abb.eingang(t + ol) + il).round().max(0.0) as usize };
-    // Eingang mit Stille verlängern, so weit der Lesekopf am Ende reicht
-    let vorlauf_roh = kopf(0.0);
-    let n_ein = kopf(n_out as f64).max(vorlauf_roh).saturating_add(STUECK);
+    let kopf_f = |t: f64| -> f64 { abb.eingang(t + ol) + il };
+    let vorlauf_f = kopf_f(0.0);
+    let ende_f = kopf_f(n_out as f64);
+    if !vorlauf_f.is_finite() || !ende_f.is_finite() {
+        return None;
+    }
+    let vorlauf_roh_f = vorlauf_f.round().max(0.0);
+    let ende_roh_f = ende_f.round().max(0.0);
+    let n_ein_f = ende_roh_f.max(vorlauf_roh_f) + STUECK as f64;
+    if !n_ein_f.is_finite() || n_ein_f > crate::MAX_STRETCH_FRAMES as f64 {
+        return None;
+    }
+    let vorlauf_roh = vorlauf_roh_f as usize;
+    let n_ein = n_ein_f as usize;
+    let kopf = |t: f64| -> usize {
+        let v = kopf_f(t);
+        if v.is_finite() { v.round().clamp(0.0, crate::MAX_STRETCH_FRAMES as f64) as usize } else { 0 }
+    };
     let ein: Vec<Vec<f32>> = kanaele
         .iter()
         .map(|k| {
@@ -303,9 +364,27 @@ fn rubberband_mit(
     abbrechen: &dyn Fn() -> bool,
 ) -> Option<Vec<Vec<f32>>> {
     let c = kanaele.len();
+    if c == 0 || c > 64 || n_out > crate::MAX_STRETCH_FRAMES || kanaele[0].len() > crate::MAX_STRETCH_FRAMES {
+        return None;
+    }
+    let abtastrate = crate::abtastrate_bereinigen(abtastrate);
+    let zeitfaktor = crate::faktor_bereinigen(zeitfaktor);
+    let halbtoene = crate::halbtoene_bereinigen(halbtoene);
     let n_in = kanaele[0].len();
     let optionen = RB_PROCESS_REALTIME | RB_ENGINE_FINER | RB_THREADING_NEVER | RB_PITCH_HIGH_QUALITY | RB_TRANSIENTS_CRISP;
-    let steigung = |a: f64, b: f64| ((abb.ausgang(b) - abb.ausgang(a)) / (b - a)).clamp(1.0 / 64.0, 64.0);
+    let steigung = |a: f64, b: f64| {
+        let db = b - a;
+        let raw = if db.is_finite() && db.abs() > 1e-12 {
+            (abb.ausgang(b) - abb.ausgang(a)) / db
+        } else {
+            1.0
+        };
+        if raw.is_finite() && raw > 0.0 {
+            raw.clamp(crate::FAKTOR_MIN, crate::FAKTOR_MAX)
+        } else {
+            1.0
+        }
+    };
     let st = RbHandle(unsafe { rubberband_new(abtastrate, c as u32, optionen, steigung(0.0, 1024.0), 2f64.powf(halbtoene / 12.0)) });
     if st.0.is_null() {
         return None;
@@ -322,8 +401,9 @@ fn rubberband_mit(
     }
     let mut verwerfen = (unsafe { rubberband_get_start_delay(st.0) } as i64 + korrektur).max(0) as usize;
     let mut aus: Vec<Vec<f32>> = vec![Vec::with_capacity(n_out); c];
+    let vorne_stille = ((-korrektur).max(0) as usize).min(n_out);
     for a in aus.iter_mut() {
-        a.resize((-korrektur).max(0) as usize, 0.0);
+        a.resize(vorne_stille, 0.0);
     }
     let mut puffer: Vec<Vec<f32>> = vec![vec![0.0f32; RB_BLOCK]; c];
     let mut stueck: Vec<Vec<f32>> = vec![vec![0.0f32; RB_BLOCK]; c];

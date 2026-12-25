@@ -1638,8 +1638,8 @@ impl AudioClip {
     /// Zeitfaktor, mit dem das Sample gedehnt wird: Ausgabelänge / Eingabelänge.
     /// 1.0 = Originalgeschwindigkeit.
     pub fn zeitfaktor(&self, projekt_tempo: f64) -> f64 {
-        match (self.folgt_tempo, self.quell_tempo) {
-            (true, Some(q)) if q > 0.0 && projekt_tempo > 0.0 => q / projekt_tempo,
+        match self.folgt() {
+            Some(q) if projekt_tempo.is_finite() && projekt_tempo > 0.0 => q / projekt_tempo,
             _ => 1.0,
         }
     }

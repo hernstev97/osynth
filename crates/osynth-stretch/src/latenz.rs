@@ -50,6 +50,9 @@ pub fn korrektur_abbrechbar(
             if abbrechen() {
                 return None;
             }
+            let abtastrate = crate::abtastrate_bereinigen(abtastrate);
+            let faktor = crate::faktor_bereinigen(faktor);
+            let halbtoene = crate::halbtoene_bereinigen(halbtoene);
             // Der Rest ändert sich stetig: auf 0,01 % bzw. 0,01 Halbtöne genau reicht.
             let schluessel = (abtastrate, (faktor * 1e4).round() as i64, (halbtoene * 100.0).round() as i64);
             if let Some(k) = GEMESSEN.lock().ok().and_then(|m| m.as_ref()?.get(&schluessel).copied()) {
@@ -128,10 +131,17 @@ fn klick_versatz_abbrechbar(
     if abbrechen() {
         return None;
     }
+    let abtastrate = crate::abtastrate_bereinigen(abtastrate);
+    let faktor = crate::faktor_bereinigen(faktor);
+    let halbtoene = crate::halbtoene_bereinigen(halbtoene);
     let sr = abtastrate as f64;
     let abstand_s = abstand_min_s.max((0.1 / faktor).min(MAX_ABSTAND_S));
     let (ein, pos) = klickzug(abtastrate, klicks, abstand_s);
-    let n_out = (ein.len() as f64 * faktor).round() as usize;
+    let n_out_f = (ein.len() as f64 * faktor).round();
+    if !n_out_f.is_finite() || ein.len() > crate::MAX_STRETCH_FRAMES || n_out_f > crate::MAX_STRETCH_FRAMES as f64 {
+        return Some(0.0);
+    }
+    let n_out = n_out_f as usize;
     let kanaele = vec![ein];
     let aus = if korrigiert {
         let st = [kanaele[0].clone(), kanaele[0].clone()];

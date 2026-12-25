@@ -223,3 +223,42 @@ fn unbekanntes_eigenes_geraet_wird_latenzfrei_umgangen() {
     assert_eq!(unb_l, ref_l, "unbekanntes Gerät muss bitgenau und latenzfrei umgangen werden (L)");
     assert_eq!(unb_r, ref_r, "unbekanntes Gerät muss bitgenau und latenzfrei umgangen werden (R)");
 }
+
+#[test]
+fn feindliche_tempoclips_und_flex_marker_haengen_oder_oomen_nicht() {
+    let d = ordner("sech5-tempoclips-flex-oom");
+    let sv = wav(&d, "sec.wav", &gleich(0.2, 0.2, 1.0), SR);
+    let mut p = Projekt::neu("Feindlich", 120.0);
+
+    // Spur 1: Tempoclip mit quell_tempo=1e-6 bei position=1e9 und Tempowechsel im Clip
+    let s1 = p.spur_hinzufuegen("TempoHang", SpurArt::Audio);
+    let mut a1 = AudioClip::neu(sv.clone());
+    a1.folgt_tempo = true;
+    a1.quell_tempo = Some(1e-6);
+    a1.wiederholen = true;
+    s1.clip_hinzufuegen("Hang", 1e9, 100.0, ClipInhalt::Audio(a1));
+
+    // Spur 2: Feindlicher FlexMarker (ziel_s = 1e10 -> 480 Bio. Frames ohne Limit)
+    let s2 = p.spur_hinzufuegen("FlexOom", SpurArt::Audio);
+    let mut a2 = AudioClip::neu(sv);
+    a2.flex = true;
+    a2.flex_marker = vec![FlexMarker { quelle_s: 0.5, ziel_s: 1e10 }];
+    a2.halbtoene = 10_000.0;
+    s2.clip_hinzufuegen("Oom", 0.0, 4.0, ClipInhalt::Audio(a2));
+
+    let mut ps = pruefstand(&d);
+    ps.projekt(&p);
+    // Warten bis Samples fertig/abgelehnt sind (darf weder OOMen noch hängen)
+    ps.warten(Duration::from_secs(5)).expect("Werkstatt darf bei abgelehntem Flex-Limit nicht steckenbleiben");
+
+    // Jetzt Tempowechsel mitten in den [1e9, 1e9+100]-Clip einfügen (vorher synchrone Endlosschleife!)
+    p.tempo_punkte = vec![TempoPunkt { schlag: 1e9 + 50.0, bpm: 60.0, rampe: false }];
+    let t0 = Instant::now();
+    ps.projekt(&p);
+    assert!(t0.elapsed() < Duration::from_secs(1), "ps.projekt hing bei feindlichem Tempoclip: {:?}", t0.elapsed());
+    ps.warten(Duration::from_secs(5)).expect("zweiter Abgleich muss enden");
+    ps.befehl(Befehl::Abspielen);
+    ps.pflegen();
+    let [l, r] = ps.rendern(512, 256);
+    assert!(l.iter().chain(&r).all(|v| v.is_finite()), "nicht-endliche Ausgabe");
+}
