@@ -165,6 +165,10 @@ pub(crate) fn umrechnen(x: &[f32], von: u32, nach: u32) -> Vec<f32> {
     umrechnen_um(x, nach as f64 / von as f64)
 }
 
+/// Obergrenze für die Länge gerenderter/umgerechneter Sample-Puffer je Kanal (~512 MB für
+/// Stereo-f32, deckungsgleich mit `osynth_stretch::MAX_STRETCH_FRAMES`).
+pub(crate) const MAX_UMRECHNEN_SAMPLES: usize = 64_000_000;
+
 /// Wie [`umrechnen`], mit freiem Verhältnis `r` = Ausgangslänge / Eingangslänge (Varispeed
 /// wie ein Band: `r` < 1 ist schneller und höher).
 pub(crate) fn umrechnen_um(x: &[f32], r: f64) -> Vec<f32> {
@@ -190,7 +194,6 @@ pub(crate) fn umrechnen_um(x: &[f32], r: f64) -> Vec<f32> {
     });
     let fc = r.min(1.0) * 0.97;
     let breite = Z as f64 / fc;
-    const MAX_UMRECHNEN_SAMPLES: usize = 64_000_000;
     let n_f = (x.len() as f64 * r).round();
     if !(n_f > 0.0 && n_f <= MAX_UMRECHNEN_SAMPLES as f64) {
         return Vec::new();
@@ -295,7 +298,11 @@ impl RenderSchluessel {
             s.sek_von = sek;
             sek += s.sekunden_bis(s.bis);
         }
-        Some(crate::tempoclips::Warp { b0: k.b0 as f64 / 1e6, qt: (k.qt as f64 / 1e6).max(1.0), stuecke })
+        Some(crate::tempoclips::Warp {
+            b0: k.b0 as f64 / 1e6,
+            qt: (k.qt as f64 / 1e6).clamp(osynth_modell::tempo::TEMPO_MIN, osynth_modell::tempo::TEMPO_MAX),
+            stuecke,
+        })
     }
 
     fn band(&self) -> Option<f64> {
@@ -304,8 +311,17 @@ impl RenderSchluessel {
 
     /// Fester Zeitfaktor `zeitfaktor`; `band` = danach wie ein Band auf diese Geschwindigkeit.
     pub fn fest(a: &osynth_modell::AudioClip, zeitfaktor: f64, band: Option<f64>, rate: u32) -> Self {
-        let zf = (zeitfaktor * 1e9).round() as i64;
-        let ht = if a.halbtoene.is_finite() { (a.halbtoene * 1e6).round() as i64 } else { 0 };
+        let zf_wert = if zeitfaktor.is_finite() && zeitfaktor > 0.0 {
+            zeitfaktor.clamp(1.0 / 64.0, 64.0)
+        } else {
+            1.0
+        };
+        let zf = (zf_wert * 1e9).round() as i64;
+        #[cfg(feature = "stretch")]
+        let ht_wert = osynth_stretch::halbtoene_bereinigen(a.halbtoene);
+        #[cfg(not(feature = "stretch"))]
+        let ht_wert = if a.halbtoene.is_finite() { a.halbtoene.clamp(-48.0, 48.0) } else { 0.0 };
+        let ht = (ht_wert * 1e6).round() as i64;
         let abb = a.flex_abbildung();
         let flex: Vec<(i64, i64)> = if abb.wirksam() {
             abb.punkte.iter().map(|p| ((p.quelle_s * 1e6).round() as i64, (p.ziel_s * 1e6).round() as i64)).collect()
@@ -370,7 +386,7 @@ impl RenderSchluessel {
         for x in q.into_iter().chain(std::iter::once(ende_s)) {
             let p = (x * sr, w.sekunden(flex.ziel(x)) * sr);
             let v = *punkte.last().expect("nie leer");
-            if p.0 > v.0 + 0.5 && p.1 > v.1 + 1e-3 {
+            if p.0.is_finite() && p.1.is_finite() && p.0 > v.0 + 0.5 && p.1 > v.1 + 1e-3 {
                 punkte.push(p);
             } else if x == ende_s && punkte.len() > 1 {
                 // Ende fällt auf den letzten Stützpunkt: der bleibt
@@ -380,7 +396,7 @@ impl RenderSchluessel {
         if punkte.last().map(|p| p.0) != Some(n_in as f64) {
             let aus = w.sekunden(inhalt_ende) * sr;
             let v = *punkte.last().expect("nie leer");
-            if n_in as f64 > v.0 && aus > v.1 {
+            if aus.is_finite() && n_in as f64 > v.0 && aus > v.1 {
                 punkte.push((n_in as f64, aus));
             }
         }
@@ -521,15 +537,27 @@ fn rendern(a: &Auftrag, dek: &Dekodiert, original_frames: &mut usize) -> Option<
     let aus = if !k.gedehnt() {
         eingang
     } else if let Some(punkte) = karte {
-        entlang_der_karte(k, &eingang, punkte, &abbrechen)?
+        match entlang_der_karte(k, &eingang, punkte, &abbrechen) {
+            Some(a) => a,
+            None if abbrechen.load(Ordering::Relaxed) => return None,
+            None => return Some(Err("Sample-Dehnung überschreitet das Größenlimit".into())),
+        }
     } else {
         #[cfg(feature = "stretch")]
         let aus = {
-            let abbrechen = abbrechen.clone();
-            osynth_stretch::rendern_flex(&eingang, k.rate, k.modus(), k.zeitfaktor(), k.halbtoene(), &flex, &move || abbrechen.load(Ordering::Relaxed))?
+            let abbrechen_cb = abbrechen.clone();
+            match osynth_stretch::rendern_flex(&eingang, k.rate, k.modus(), k.zeitfaktor(), k.halbtoene(), &flex, &move || abbrechen_cb.load(Ordering::Relaxed)) {
+                Some(a) => a,
+                None if abbrechen.load(Ordering::Relaxed) => return None,
+                None => return Some(Err("Sample-Dehnung überschreitet das Größenlimit".into())),
+            }
         };
         #[cfg(not(feature = "stretch"))]
-        let aus = ohne_stretch(&eingang, k.rate, k.zeitfaktor(), &flex, &abbrechen)?;
+        let aus = match ohne_stretch(&eingang, k.rate, k.zeitfaktor(), &flex, &abbrechen) {
+            Some(a) => a,
+            None if abbrechen.load(Ordering::Relaxed) => return None,
+            None => return Some(Err("Sample-Dehnung überschreitet das Größenlimit".into())),
+        };
         aus
     };
     let [mut l, mut r] = aus;
@@ -549,6 +577,10 @@ fn rendern(a: &Auftrag, dek: &Dekodiert, original_frames: &mut usize) -> Option<
 
 /// Dehnen nach Stützpunkten `(Eingangs-Frame, Ausgangs-Frame)`.
 fn entlang_der_karte(k: &RenderSchluessel, eingang: &[Vec<f32>; 2], punkte: Vec<(f64, f64)>, abbrechen: &Arc<AtomicBool>) -> Option<[Vec<f32>; 2]> {
+    let n_f = punkte.last().map(|p| p.1.round()).unwrap_or(0.0);
+    if !n_f.is_finite() || n_f < 0.0 || n_f > MAX_UMRECHNEN_SAMPLES as f64 {
+        return None;
+    }
     #[cfg(feature = "stretch")]
     {
         let abb = osynth_stretch::FrameAbbildung { punkte };
@@ -559,7 +591,10 @@ fn entlang_der_karte(k: &RenderSchluessel, eingang: &[Vec<f32>; 2], punkte: Vec<
     {
         // Ersatz ohne Stretch-Bibliotheken: lineare Umrechnung entlang der Stützpunkte
         let _ = k;
-        let n = punkte.last().map(|p| p.1.round().max(0.0) as usize).unwrap_or(0);
+        let n = n_f as usize;
+        if n == 0 || punkte.is_empty() {
+            return Some([vec![0f32; n], vec![0f32; n]]);
+        }
         let ein = |o: f64| -> f64 {
             let i = punkte.partition_point(|q| q.1 <= o).clamp(1, punkte.len().max(2) - 1);
             let (a, b) = (punkte[i - 1], punkte[i.min(punkte.len() - 1)]);
@@ -571,7 +606,11 @@ fn entlang_der_karte(k: &RenderSchluessel, eingang: &[Vec<f32>; 2], punkte: Vec<
                 if i % 65536 == 0 && abbrechen.load(Ordering::Relaxed) {
                     return None;
                 }
-                let x = ein(i as f64).max(0.0);
+                let x = ein(i as f64);
+                if !x.is_finite() || x < 0.0 {
+                    *s = 0.0;
+                    continue;
+                }
                 let j = x.floor() as usize;
                 let f = (x - j as f64) as f32;
                 let p = eingang[c].get(j).copied().unwrap_or(0.0);
@@ -585,10 +624,17 @@ fn entlang_der_karte(k: &RenderSchluessel, eingang: &[Vec<f32>; 2], punkte: Vec<
 
 /// Ersatz ohne Stretch-Bibliotheken: lineare Umrechnung (Tempo und Tonhöhe gekoppelt),
 /// mit Flex stückweise nach der Abbildung.
-#[cfg(not(feature = "stretch"))]
+#[cfg(any(test, not(feature = "stretch")))]
 fn ohne_stretch(e: &[Vec<f32>; 2], rate: u32, zf: f64, flex: &osynth_modell::FlexAbbildung, abbrechen: &Arc<AtomicBool>) -> Option<[Vec<f32>; 2]> {
+    if !(zf.is_finite() && zf > 0.0) {
+        return None;
+    }
     let sr = rate.max(1) as f64;
-    let n = (flex.ziel(e[0].len() as f64 / sr) * sr * zf).round() as usize;
+    let n_f = (flex.ziel(e[0].len() as f64 / sr) * sr * zf).round();
+    if !n_f.is_finite() || n_f < 0.0 || n_f > MAX_UMRECHNEN_SAMPLES as f64 {
+        return None;
+    }
+    let n = n_f as usize;
     let mut aus = [vec![0f32; n], vec![0f32; n]];
     for (k, a) in aus.iter_mut().enumerate() {
         for (i, s) in a.iter_mut().enumerate() {
@@ -596,6 +642,10 @@ fn ohne_stretch(e: &[Vec<f32>; 2], rate: u32, zf: f64, flex: &osynth_modell::Fle
                 return None;
             }
             let x = flex.quelle(i as f64 / zf / sr) * sr;
+            if !x.is_finite() || x < 0.0 {
+                *s = 0.0;
+                continue;
+            }
             let j = x.floor() as usize;
             let f = (x - j as f64) as f32;
             let p = e[k].get(j).copied().unwrap_or(0.0);
@@ -764,6 +814,53 @@ mod tests {
         assert!((r.kanaele[0][10] - 10000.0 / 8388608.0).abs() < 1e-7);
         assert!((r.kanaele[1][10] + 10000.0 / 8388608.0).abs() < 1e-7);
         let _ = std::fs::remove_file(d);
+    }
+
+    #[test]
+    fn render_schluessel_kappt_halbtoene_und_zeitfaktor() {
+        let mut a = osynth_modell::AudioClip::neu(osynth_modell::SampleVerweis {
+            datei: "x.wav".into(),
+            inhalt: Inhalt::von_bytes(b"x"),
+            bytes: 1,
+        });
+        a.halbtoene = 10_000.0;
+        let k_hi = RenderSchluessel::fest(&a, 1e9, None, 48_000);
+        assert_eq!(k_hi.halbtoene, 48_000_000);
+        assert_eq!(k_hi.zeitfaktor, 64 * EINS);
+
+        a.halbtoene = -20_000.0;
+        let k_lo = RenderSchluessel::fest(&a, 1e-9, None, 48_000);
+        assert_eq!(k_lo.halbtoene, -48_000_000);
+        assert_eq!(k_lo.zeitfaktor, (1e9 / 64.0f64).round() as i64);
+
+        a.halbtoene = f64::NAN;
+        let k_nan = RenderSchluessel::fest(&a, f64::NAN, None, 48_000);
+        assert_eq!(k_nan.halbtoene, 0);
+        assert_eq!(k_nan.zeitfaktor, EINS);
+    }
+
+    #[test]
+    fn entlang_der_karte_und_ohne_stretch_weisen_extreme_laengen_ab() {
+        let sig = vec![0.1f32; 1024];
+        let ein = [sig.clone(), sig];
+        let ab = Arc::new(AtomicBool::new(false));
+        let a = osynth_modell::AudioClip::neu(osynth_modell::SampleVerweis {
+            datei: "x.wav".into(),
+            inhalt: Inhalt::von_bytes(b"x"),
+            bytes: 1,
+        });
+        let k = RenderSchluessel::fest(&a, 1.0, None, 48_000);
+
+        // entlang_der_karte: > MAX_UMRECHNEN_SAMPLES und Inf/NaN
+        assert!(entlang_der_karte(&k, &ein, vec![(0.0, 0.0), (1024.0, (MAX_UMRECHNEN_SAMPLES + 1) as f64)], &ab).is_none());
+        assert!(entlang_der_karte(&k, &ein, vec![(0.0, 0.0), (1024.0, 480_000_000_024_000.0)], &ab).is_none());
+        assert!(entlang_der_karte(&k, &ein, vec![(0.0, 0.0), (1024.0, f64::INFINITY)], &ab).is_none());
+
+        // ohne_stretch: feindlicher FlexMarker und ungültige Faktoren
+        let flex = osynth_modell::FlexAbbildung::aus_markern(&[osynth_modell::FlexMarker { quelle_s: 0.01, ziel_s: 1e10 }]);
+        assert!(ohne_stretch(&ein, 48_000, 1.0, &flex, &ab).is_none());
+        assert!(ohne_stretch(&ein, 48_000, f64::INFINITY, &osynth_modell::FlexAbbildung::default(), &ab).is_none());
+        assert!(ohne_stretch(&ein, 48_000, 0.0, &osynth_modell::FlexAbbildung::default(), &ab).is_none());
     }
 }
 

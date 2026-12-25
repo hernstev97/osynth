@@ -27,6 +27,12 @@ pub(crate) fn rendern(
     abbrechen: &dyn Fn() -> bool,
 ) -> Option<Vec<Vec<f32>>> {
     let c = kanaele.len();
+    if c == 0 || c > 64 || n_out > crate::MAX_STRETCH_FRAMES || kanaele[0].len() > crate::MAX_STRETCH_FRAMES {
+        return None;
+    }
+    let abtastrate = crate::abtastrate_bereinigen(abtastrate);
+    let faktor = crate::faktor_bereinigen(faktor);
+    let halbtoene = crate::halbtoene_bereinigen(halbtoene);
     let tonhoehe = 2f64.powf(halbtoene / 12.0);
     let st = Zustand(unsafe { rubberband_new(abtastrate, c as u32, optionen(), faktor, tonhoehe) });
     if st.0.is_null() {

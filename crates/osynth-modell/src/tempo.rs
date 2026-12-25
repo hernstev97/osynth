@@ -496,10 +496,11 @@ impl Takte for Zeitkarte {
 }
 
 impl AudioClip {
-    /// Originaltempo, wenn der Clip dem Projekttempo folgt (sonst `None`).
+    /// Originaltempo, wenn der Clip dem Projekttempo folgt (sonst `None`),
+    /// gekappt auf `TEMPO_MIN..=TEMPO_MAX`.
     pub fn folgt(&self) -> Option<f64> {
         match (self.folgt_tempo, self.quell_tempo) {
-            (true, Some(q)) if q.is_finite() && q > 0.0 => Some(q),
+            (true, Some(q)) if q.is_finite() && q > 0.0 => Some(q.clamp(TEMPO_MIN, TEMPO_MAX)),
             _ => None,
         }
     }
@@ -754,5 +755,21 @@ mod tests {
         assert!((z.inhalt_schlag(&a, 4.0, 3.6) - 10.0).abs() < 1e-12);
         a.folgt_tempo = false;
         assert_eq!(a.folgt(), None);
+        // Extremwerte werden auf TEMPO_MIN..=TEMPO_MAX gekappt, ungültige abgelehnt
+        a.folgt_tempo = true;
+        a.quell_tempo = Some(1e9);
+        assert_eq!(a.folgt(), Some(TEMPO_MAX));
+        assert!((a.zeitfaktor(120.0) - TEMPO_MAX / 120.0).abs() < 1e-12);
+        a.quell_tempo = Some(1e-12);
+        assert_eq!(a.folgt(), Some(TEMPO_MIN));
+        assert!((a.zeitfaktor(120.0) - TEMPO_MIN / 120.0).abs() < 1e-12);
+        for ung in [0.0, -60.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            a.quell_tempo = Some(ung);
+            assert_eq!(a.folgt(), None, "ungültiges quell_tempo={ung}");
+            assert_eq!(a.zeitfaktor(120.0), 1.0);
+        }
+        a.quell_tempo = Some(120.0);
+        assert_eq!(a.zeitfaktor(f64::NAN), 1.0);
+        assert_eq!(a.zeitfaktor(f64::INFINITY), 1.0);
     }
 }

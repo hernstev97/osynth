@@ -30,6 +30,16 @@ pub(crate) fn rendern(
     abbrechen: &dyn Fn() -> bool,
 ) -> Option<Vec<Vec<f32>>> {
     let c = kanaele.len();
+    if c == 0 || c > 64 || n_out > crate::MAX_STRETCH_FRAMES {
+        return None;
+    }
+    let n_in = kanaele[0].len();
+    if n_in > crate::MAX_STRETCH_FRAMES {
+        return None;
+    }
+    let abtastrate = crate::abtastrate_bereinigen(abtastrate);
+    let faktor = crate::faktor_bereinigen(faktor);
+    let halbtoene = crate::halbtoene_bereinigen(halbtoene);
     let h = Handle(unsafe { osynth_ss_new(c as i32, abtastrate as f32, SEED as _) });
     if h.0.is_null() {
         return None;
@@ -42,12 +52,18 @@ pub(crate) fn rendern(
 
     // Eingang so lang machen, dass `outputSeek` genug Vorlauf hat. Kurze Clips bekommen
     // Stille angehängt; das Ergebnis wird hinterher auf `n_out` gekürzt.
-    let n_in = kanaele[0].len();
     let rate_soll = (1.0 / faktor).clamp(crate::FAKTOR_MIN, crate::FAKTOR_MAX);
     let mindest = il.saturating_add(((ol as f64) * (rate_soll + 1.0)).ceil() as usize).saturating_add(2 * ol + 1);
     let n_in_p = n_in.max(mindest);
+    let n_out_p_f = (n_in_p as f64 * faktor).round();
+    if n_in_p > crate::MAX_STRETCH_FRAMES || !n_out_p_f.is_finite() || n_out_p_f > crate::MAX_STRETCH_FRAMES as f64 {
+        return None;
+    }
     // Ausgangslänge passend zum (ggf. verlängerten) Eingang, mindestens n_out
-    let n_out_p = ((n_in_p as f64 * faktor).round() as usize).max(n_out).max(1);
+    let n_out_p = (n_out_p_f as usize).max(n_out).max(1);
+    if n_out_p > crate::MAX_STRETCH_FRAMES {
+        return None;
+    }
     let ein: Vec<Vec<f32>> = kanaele
         .iter()
         .map(|k| {
