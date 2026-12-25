@@ -707,3 +707,50 @@ fn schutz_hinter_eigenem_geraet() {
         "Gerätename fehlt im Schutzgrund: {ev:?}"
     );
 }
+
+#[test]
+fn steuerung_schnellpfad_fader_und_folgeaenderungen() {
+    let mut p = audio_projekt();
+    p.spuren[0].kanal.eigenes_geraet_hinzufuegen(EigenArt::Werkzeug);
+    let (mut st, mut kern) = aufbauen(&p, false);
+    let mut l = vec![0f32; 256];
+    let mut r = vec![0f32; 256];
+    kern.prozess(256, &[], &[], &mut l, &mut r);
+    kaputt_einlegen(&mut kern, 0, (0, 0.25));
+    kaputt_einlegen(&mut kern, 1, (0, 0.25));
+    st.befehl(Befehl::Abspielen);
+    st.pflegen();
+    let gen0 = st.kern_generation();
+
+    // 1. Fader-Drag auf dem Schnellpfad: keine Neu-Generation, Pegel folgt exakt
+    p.spuren[0].kanal.lautstaerke_db = -6.0;
+    p.spuren[0].kanal.sends[0].pegel_db = -6.0;
+    st.projekt(&p, &quelle());
+    assert_eq!(st.kern_generation(), gen0);
+    kern.prozess(256, &[], &[], &mut l, &mut r);
+    kern.prozess(256, &[], &[], &mut l, &mut r);
+    let f6 = osynth_modell::db_zu_faktor(-6.0) as f32;
+    let erwartet = 0.25 * f6 + 0.25 * f6 * f6 + 0.25;
+    assert!((l[255] - erwartet).abs() < 1e-4, "ist={} soll={erwartet}", l[255]);
+
+    // 2. Stumm- und Solo-Umschaltung direkt nach Fader-Drag wirkt sofort
+    p.spuren[1].kanal.solo = true;
+    st.projekt(&p, &quelle());
+    assert_eq!(st.kern_generation(), gen0);
+    kern.prozess(256, &[], &[], &mut l, &mut r);
+    kern.prozess(256, &[], &[], &mut l, &mut r);
+    assert!((l[255] - 0.25).abs() < 1e-4, "Solo Spur 1: {}", l[255]);
+
+    p.spuren[1].kanal.solo = false;
+    st.projekt(&p, &quelle());
+    kern.prozess(256, &[], &[], &mut l, &mut r);
+    kern.prozess(256, &[], &[], &mut l, &mut r);
+    assert!((l[255] - erwartet).abs() < 1e-4, "Solo aus: {}", l[255]);
+
+    // 3. Strukturänderung (neuer Bus) löst weiterhin sauberen Neuaufbau aus
+    p.bus_hinzufuegen("Neu");
+    st.projekt(&p, &quelle());
+    st.pflegen();
+    kern.prozess(256, &[], &[], &mut l, &mut r);
+    assert!(st.kern_generation() > gen0, "Strukturänderung muss Graph neu bauen");
+}

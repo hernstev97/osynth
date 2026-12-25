@@ -389,7 +389,7 @@ impl Kern {
         for k in g.kanaele[..g.n_spuren].iter_mut() {
             let Some(alt) = k.alt_clips.take() else { continue };
             // vor dem ersten gerechneten Block gibt es nichts, wovon überzublenden wäre
-            if !ohne_rampe && (!alt.audio.is_empty() || k.clips.as_ref().is_some_and(|c| !c.audio.is_empty())) {
+            if !ohne_rampe && (alt.hat_audio() || k.clips.as_ref().is_some_and(|c| c.hat_audio())) {
                 let d = 1.0 / n as f32;
                 for c in 0..2 {
                     for i in 0..n {
@@ -874,13 +874,13 @@ impl Kern {
             self.pool.ausfuehren(spuren_n, |si| {
                 let k = unsafe { basis.get(si) };
                 if let Some(c) = k.alt_clips.as_deref()
-                    && !c.audio.is_empty()
+                    && c.hat_audio()
                 {
                     let [l, r] = &mut k.xbuf;
                     c.audio_rendern(zeit, s0, &mut l[off..off + len], &mut r[off..off + len]);
                 }
                 if let Some(c) = k.clips.as_deref() {
-                    if !c.audio.is_empty() {
+                    if c.hat_audio() {
                         let [l, r] = &mut k.buf;
                         c.audio_rendern(zeit, s0, &mut l[off..off + len], &mut r[off..off + len]);
                     }
@@ -893,13 +893,13 @@ impl Kern {
         } else {
             for k in g.kanaele[..spuren_n].iter_mut() {
                 if let Some(c) = k.alt_clips.as_deref()
-                    && !c.audio.is_empty()
+                    && c.hat_audio()
                 {
                     let [l, r] = &mut k.xbuf;
                     c.audio_rendern(zeit, s0, &mut l[off..off + len], &mut r[off..off + len]);
                 }
                 if let Some(c) = k.clips.as_deref() {
-                    if !c.audio.is_empty() {
+                    if c.hat_audio() {
                         let [l, r] = &mut k.buf;
                         c.audio_rendern(zeit, s0, &mut l[off..off + len], &mut r[off..off + len]);
                     }
@@ -1789,7 +1789,7 @@ fn abgriff_fuellen(g: &mut Graph, i: usize, n: usize, a: Option<usize>) {
 /// wird (`automation::kanal_mischen`); `None` = ohne Automation, dann ist `a..b` der ganze Block.
 pub(crate) fn mischen(g: &mut Graph, i: usize, a: usize, b: usize, schlag: Option<f64>) {
     let ohne_rampe = g.ohne_rampe;
-    let Graph { kanaele, tmp, abgriffe, .. } = g;
+    let Graph { kanaele, abgriffe, .. } = g;
     let (vor, ab_i) = kanaele.split_at_mut(i);
     let (k, nach) = ab_i.split_first_mut().expect("gültiger Kanalindex");
     if k.defekt {
@@ -1798,18 +1798,12 @@ pub(crate) fn mischen(g: &mut Graph, i: usize, a: usize, b: usize, schlag: Optio
         k.glatt = [0.0; 2];
         // Verzögerungen mit Stille füllen, damit nach dem Zurücksetzen nichts Altes nachkommt
         if let Some(v) = k.aus_verz.as_mut() {
-            let [l, r] = &mut k.buf;
-            v.durch(&mut l[a..b], &mut r[a..b]);
-            l[a..b].fill(0.0);
-            r[a..b].fill(0.0);
+            v.durch_stille(b - a);
         }
         for s in k.sends.iter_mut() {
             s.glatt = 0.0;
             if let Some(v) = s.verz.as_mut() {
-                let [l, r] = tmp;
-                l[a..b].fill(0.0);
-                r[a..b].fill(0.0);
-                v.durch(&mut l[a..b], &mut r[a..b]);
+                v.durch_stille(b - a);
             }
         }
         return;
@@ -1833,19 +1827,9 @@ pub(crate) fn mischen(g: &mut Graph, i: usize, a: usize, b: usize, schlag: Optio
         }
         let z = if s.ziel < i { &mut vor[s.ziel] } else { &mut nach[s.ziel - i - 1] };
         if let Some(v) = s.verz.as_mut() {
-            // Latenzausgleich: Send-Anteil verzögert in den Bus
-            let [tl, tr] = tmp;
-            tl[a..b].fill(0.0);
-            tr[a..b].fill(0.0);
-            rampe_addieren(&k.buf[0][a..b], &mut tl[a..b], s.glatt, ziel);
-            rampe_addieren(&k.buf[1][a..b], &mut tr[a..b], s.glatt, ziel);
-            v.durch(&mut tl[a..b], &mut tr[a..b]);
-            for c in 0..2 {
-                let t = if c == 0 { &tl[a..b] } else { &tr[a..b] };
-                for (a, b) in z.buf[c][a..b].iter_mut().zip(t) {
-                    *a += *b;
-                }
-            }
+            // Latenzausgleich: verschmolzener 1-Pass-Send direkt durch die Verzögerung in den Bus
+            let [zl, zr] = &mut z.buf;
+            v.rampe_durch_addieren(&k.buf[0][a..b], &k.buf[1][a..b], &mut zl[a..b], &mut zr[a..b], s.glatt, ziel);
         } else {
             rampe_addieren(&k.buf[0][a..b], &mut z.buf[0][a..b], s.glatt, ziel);
             rampe_addieren(&k.buf[1][a..b], &mut z.buf[1][a..b], s.glatt, ziel);

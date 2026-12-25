@@ -750,40 +750,57 @@ impl FlexAbbildung {
 
     /// Original → Clipinhalt.
     pub fn ziel(&self, quelle_s: f64) -> f64 {
-        let mut vor = FlexMarker { quelle_s: 0.0, ziel_s: 0.0 };
-        for p in &self.punkte {
-            if quelle_s < p.quelle_s {
-                let f = (p.ziel_s - vor.ziel_s) / (p.quelle_s - vor.quelle_s);
-                return vor.ziel_s + (quelle_s - vor.quelle_s) * f;
-            }
-            vor = *p;
+        if quelle_s.is_nan() {
+            return f64::NAN;
         }
-        vor.ziel_s + (quelle_s - vor.quelle_s)
+        let i = self.punkte.partition_point(|p| p.quelle_s <= quelle_s);
+        let vor = if i == 0 {
+            FlexMarker { quelle_s: 0.0, ziel_s: 0.0 }
+        } else {
+            self.punkte[i - 1]
+        };
+        if let Some(p) = self.punkte.get(i) {
+            let f = (p.ziel_s - vor.ziel_s) / (p.quelle_s - vor.quelle_s);
+            vor.ziel_s + (quelle_s - vor.quelle_s) * f
+        } else {
+            vor.ziel_s + (quelle_s - vor.quelle_s)
+        }
     }
 
     /// Clipinhalt → Original (Umkehrung von [`ziel`](Self::ziel)).
     pub fn quelle(&self, ziel_s: f64) -> f64 {
-        let mut vor = FlexMarker { quelle_s: 0.0, ziel_s: 0.0 };
-        for p in &self.punkte {
-            if ziel_s < p.ziel_s {
-                let f = (p.quelle_s - vor.quelle_s) / (p.ziel_s - vor.ziel_s);
-                return vor.quelle_s + (ziel_s - vor.ziel_s) * f;
-            }
-            vor = *p;
+        if ziel_s.is_nan() {
+            return f64::NAN;
         }
-        vor.quelle_s + (ziel_s - vor.ziel_s)
+        let i = self.punkte.partition_point(|p| p.ziel_s <= ziel_s);
+        let vor = if i == 0 {
+            FlexMarker { quelle_s: 0.0, ziel_s: 0.0 }
+        } else {
+            self.punkte[i - 1]
+        };
+        if let Some(p) = self.punkte.get(i) {
+            let f = (p.quelle_s - vor.quelle_s) / (p.ziel_s - vor.ziel_s);
+            vor.quelle_s + (ziel_s - vor.ziel_s) * f
+        } else {
+            vor.quelle_s + (ziel_s - vor.ziel_s)
+        }
     }
 
     /// Dehnung an der Stelle `ziel_s` des Inhalts (Inhalt / Original, 1 = unverändert).
     pub fn dehnung_bei(&self, ziel_s: f64) -> f64 {
-        let mut vor = FlexMarker { quelle_s: 0.0, ziel_s: 0.0 };
-        for p in &self.punkte {
-            if ziel_s < p.ziel_s {
-                return (p.ziel_s - vor.ziel_s) / (p.quelle_s - vor.quelle_s);
-            }
-            vor = *p;
+        if ziel_s.is_nan() {
+            return 1.0;
         }
-        1.0
+        let i = self.punkte.partition_point(|p| p.ziel_s <= ziel_s);
+        let Some(p) = self.punkte.get(i) else {
+            return 1.0;
+        };
+        let vor = if i == 0 {
+            FlexMarker { quelle_s: 0.0, ziel_s: 0.0 }
+        } else {
+            self.punkte[i - 1]
+        };
+        (p.ziel_s - vor.ziel_s) / (p.quelle_s - vor.quelle_s)
     }
 }
 
@@ -1909,5 +1926,52 @@ mod tests {
         a.flex_marker = vec![fm(0.5, 0.5), fm(1.0, 1.1)];
         let q = Projekt::aus_json(&p.als_json()).unwrap();
         assert_eq!(p, q);
+    }
+
+    #[test]
+    fn flex_abbildung_binaere_suche_exakt() {
+        let marker: Vec<FlexMarker> = (1..=300)
+            .map(|i| FlexMarker { quelle_s: i as f64 * 0.05, ziel_s: i as f64 * 0.05 + 0.008 * ((i % 4) as f64) })
+            .collect();
+        let f = FlexAbbildung::aus_markern(&marker);
+        // Gegenprobe gegen lineare Referenz inkl. Grenzen, Negativ, Hinter-Ende und NaN
+        let ref_ziel = |q: f64| {
+            let mut vor = FlexMarker { quelle_s: 0.0, ziel_s: 0.0 };
+            for p in &f.punkte {
+                if q < p.quelle_s {
+                    return vor.ziel_s + (q - vor.quelle_s) * ((p.ziel_s - vor.ziel_s) / (p.quelle_s - vor.quelle_s));
+                }
+                vor = *p;
+            }
+            vor.ziel_s + (q - vor.quelle_s)
+        };
+        let ref_quelle = |z: f64| {
+            let mut vor = FlexMarker { quelle_s: 0.0, ziel_s: 0.0 };
+            for p in &f.punkte {
+                if z < p.ziel_s {
+                    return vor.quelle_s + (z - vor.ziel_s) * ((p.quelle_s - vor.quelle_s) / (p.ziel_s - vor.ziel_s));
+                }
+                vor = *p;
+            }
+            vor.quelle_s + (z - vor.ziel_s)
+        };
+        let ref_dehnung = |z: f64| {
+            let mut vor = FlexMarker { quelle_s: 0.0, ziel_s: 0.0 };
+            for p in &f.punkte {
+                if z < p.ziel_s {
+                    return (p.ziel_s - vor.ziel_s) / (p.quelle_s - vor.quelle_s);
+                }
+                vor = *p;
+            }
+            1.0
+        };
+        for x in [-1.0, 0.0, 0.025, 0.05, 3.7, 7.5, 14.99, 15.0, 20.0, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(f.ziel(x).to_bits(), ref_ziel(x).to_bits(), "ziel({x})");
+            assert_eq!(f.quelle(x).to_bits(), ref_quelle(x).to_bits(), "quelle({x})");
+            assert_eq!(f.dehnung_bei(x).to_bits(), ref_dehnung(x).to_bits(), "dehnung({x})");
+        }
+        assert!(f.ziel(f64::NAN).is_nan());
+        assert!(f.quelle(f64::NAN).is_nan());
+        assert_eq!(f.dehnung_bei(f64::NAN), 1.0);
     }
 }

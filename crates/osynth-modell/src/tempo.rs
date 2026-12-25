@@ -369,11 +369,21 @@ impl Zeitkarte {
             let t = self.tempo_anfang();
             aus.push(TempoStueck { von, bis: e, bpm_von: t, bpm_bis: t, sek_von: 0.0 });
         }
-        for s in &self.stuecke {
-            let a = s.von.max(von);
-            let e = s.bis.min(bis);
-            if e > a {
-                aus.push(TempoStueck { von: a, bis: e, bpm_von: s.tempo_bei(a), bpm_bis: if s.ist_rampe() { s.tempo_bei(e) } else { s.bpm_von }, sek_von: 0.0 });
+        if bis > 0.0 {
+            let start = if von <= 0.0 {
+                0
+            } else {
+                self.stuecke.partition_point(|s| s.bis <= von)
+            };
+            for s in &self.stuecke[start..] {
+                if s.von >= bis {
+                    break;
+                }
+                let a = s.von.max(von);
+                let e = s.bis.min(bis);
+                if e > a {
+                    aus.push(TempoStueck { von: a, bis: e, bpm_von: s.tempo_bei(a), bpm_bis: if s.ist_rampe() { s.tempo_bei(e) } else { s.bpm_von }, sek_von: 0.0 });
+                }
             }
         }
         if aus.is_empty() {
@@ -754,5 +764,22 @@ mod tests {
         assert!((z.inhalt_schlag(&a, 4.0, 3.6) - 10.0).abs() < 1e-12);
         a.folgt_tempo = false;
         assert_eq!(a.folgt(), None);
+    }
+
+    #[test]
+    fn ausschnitt_binaere_suche_viele_stuecke() {
+        let punkte: Vec<TempoPunkt> = (1..=200)
+            .map(|i| tp(i as f64 * 4.0, 90.0 + (i % 50) as f64, i % 2 == 0))
+            .collect();
+        let z = Zeitkarte::neu(120.0, VIER, &punkte, &[]);
+        for (von, bis) in [(-4.0, 10.0), (0.0, 0.0), (4.0, 4.0), (100.0, 100.0), (123.5, 147.25), (796.0, 900.0), (950.0, 1000.0)] {
+            let a = z.ausschnitt(von, bis);
+            assert!(!a.is_empty(), "({von}, {bis})");
+            assert!((a[0].von - von).abs() < 1e-12);
+            assert!((a.last().unwrap().bis - bis.max(von)).abs() < 1e-12);
+            let dauer_a = a.last().unwrap().sek_von + a.last().unwrap().sekunden_bis(a.last().unwrap().bis);
+            let dauer_z = z.dauer(von, bis.max(von));
+            assert!((dauer_a - dauer_z).abs() < 1e-9, "({von}, {bis}): {dauer_a} vs {dauer_z}");
+        }
     }
 }
