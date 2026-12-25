@@ -238,7 +238,7 @@ fn phase_bei_1k(h: &[f64], fs: f64, latenz: usize) -> f64 {
     let n = h.len().next_power_of_two().max(1024);
     let mut buf: Vec<rustfft::num_complex::Complex<f64>> = h.iter().map(|&v| rustfft::num_complex::Complex::new(if v.is_finite() { v } else { 0.0 }, 0.0)).collect();
     buf.resize(n, rustfft::num_complex::Complex::new(0.0, 0.0));
-    rustfft::FftPlanner::<f64>::new().plan_fft_forward(n).process(&mut buf);
+    crate::analyse::fft_plan_vorwaerts(n).process(&mut buf);
     let k = ((1000.0 * n as f64 / fs).round() as usize).clamp(1, n / 2 - 1);
     let rest = (k as u64 * latenz as u64) % n as u64;
     let winkel = 2.0 * PI * rest as f64 / n as f64;

@@ -1,10 +1,101 @@
 //! Verfahren 9: Vor- und Nachschwingen der Impulsantwort um ihre Hauptspitze, breitbandig und
 //! je Oktavband.
-use super::{Komplex, fft_reell, rechts_abweichung};
+use super::{Komplex, fft_plan_rueckwaerts, fft_reell_halb, rechts_abweichung};
 use crate::aufnahme::Aufnahme;
 use crate::ergebnis::{BandSchwingen, Huellkurve, Schwingen, Vorecho};
 use crate::{DB_BODEN, db, db_leistung};
-use rustfft::FftPlanner;
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// Signalunabhängige Bandfilter-Vorlage für festes `(n, fs)`:
+/// Gewichtsfunktion `2 · bandgewicht(f, fc)` (nur der nicht-null Träger `k_von..k_bis`) und
+/// Eigen-Vorschwingdauern des Bandfilters allein (spart alle Referenz-IFFTs bei Folgemessungen).
+struct BandVorlage {
+    fc: f64,
+    k_von: usize,
+    gewicht: Vec<f64>,
+    eigen_vor: Vec<f64>,
+    eigen_60: usize,
+}
+
+const VORECHO_CACHE_MAX: usize = 8;
+
+fn band_vorlagen(n: usize, fs: f64) -> Arc<Vec<BandVorlage>> {
+    type CacheEintrag = ((usize, u64), Arc<Vec<BandVorlage>>);
+    static CACHE: OnceLock<Mutex<Vec<CacheEintrag>>> = OnceLock::new();
+    let key = (n, fs.to_bits());
+    let cache = CACHE.get_or_init(|| Mutex::new(Vec::new()));
+    {
+        let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, v)) = guard.iter().find(|(k, _)| *k == key) {
+            return Arc::clone(v);
+        }
+    }
+
+    let halb = n / 2;
+    let rueck = fft_plan_rueckwaerts(n);
+    let mut puffer = vec![Komplex::new(0.0, 0.0); n];
+    let mut scratch = vec![Komplex::new(0.0, 0.0); rueck.get_inplace_scratch_len()];
+    let mut allein = vec![0.0f64; n];
+    let inv_n = 1.0 / n as f64;
+    let inv_sigma = 1.0 / BAND_SIGMA_OKTAVEN;
+    // log2(k) einmal für alle Bänder vorberechnen (statt bis zu 10× je Bin)
+    let log2_k: Vec<f64> = (0..halb).map(|k| if k == 0 { 0.0 } else { (k as f64).log2() }).collect();
+    let grenze_fc = fs / (2.0 * 2f64.powf(1.5));
+
+    let mut vorlagen = Vec::new();
+    for fc in BAND_MITTEN_HZ {
+        if fc >= grenze_fc {
+            continue;
+        }
+        let log2_skala = (fs / (n as f64 * fc)).log2();
+        let mut gewicht = vec![0.0f64; halb];
+        let mut k_von = halb;
+        let mut k_bis = 0usize;
+        for k in 1..halb {
+            let x = (log2_k[k] + log2_skala) * inv_sigma;
+            let g = 2.0 * (-0.5 * x * x).exp();
+            if g > 0.0 {
+                gewicht[k] = g;
+                if k_von == halb {
+                    k_von = k;
+                }
+                k_bis = k + 1;
+            }
+        }
+        if k_von >= k_bis {
+            k_von = 0;
+            k_bis = 0;
+        }
+        puffer.fill(Komplex::new(0.0, 0.0));
+        for k in k_von..k_bis {
+            puffer[k] = Komplex::new(gewicht[k], 0.0);
+        }
+        rueck.process_with_scratch(&mut puffer, &mut scratch);
+        // Mitte des Puffers als τ = 0: Index n/2 + τ (ohne `% n`, ohne langsames `hypot`)
+        for (dst, c) in allein[..halb].iter_mut().zip(&puffer[halb..n]) {
+            *dst = c.norm_sqr().sqrt() * inv_n;
+        }
+        for (dst, c) in allein[halb..n].iter_mut().zip(&puffer[..halb]) {
+            *dst = c.norm_sqr().sqrt() * inv_n;
+        }
+        let (eigen_vor, _) = dauern(&allein, halb, fs);
+        let eigen_60 = (eigen_vor[0] * fs).round() as usize;
+        // Nur den nicht-null Träger [k_von..k_bis] speichern
+        let kompakt = gewicht[k_von..k_bis].to_vec();
+        vorlagen.push(BandVorlage { fc, k_von, gewicht: kompakt, eigen_vor, eigen_60 });
+    }
+
+    let arc = Arc::new(vorlagen);
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, existing)) = guard.iter().find(|(k, _)| *k == key) {
+        return Arc::clone(existing);
+    }
+    if guard.len() >= VORECHO_CACHE_MAX {
+        guard.remove(0);
+    }
+    guard.push((key, Arc::clone(&arc)));
+    arc
+}
 
 /// Schwellen relativ zur Spitze, zu denen Dauern gemeldet werden.
 pub const SCHWELLEN_DB: [f64; 3] = [-60.0, -80.0, -100.0];
@@ -83,41 +174,61 @@ pub(super) fn auswerten(aufnahme: &Aufnahme, vorlauf: usize, hoehe: f64, laenge:
     // Bänder: Spektrum der Impulsantwort mal Bandgewicht, nur positive Frequenzen; die
     // Rücktransformation ist das analytische Signal des Bands, ihr Betrag die Hüllkurve.
     let n = (2 * t).next_power_of_two();
-    let spektrum = fft_reell(h.iter().copied(), n);
-    let rueck = FftPlanner::<f64>::new().plan_fft_inverse(n);
+    let spektrum = fft_reell_halb(h.iter().copied(), n);
+    let rueck = fft_plan_rueckwaerts(n);
+    let vorlagen = band_vorlagen(n, fs);
     let fuellung = n - t;
     let hinten = fuellung / 2;
     let vorn = fuellung - hinten;
-    // geordnete Zeit τ = −vorn … t + hinten − 1 liegt im Puffer bei τ mod n
-    let geordnet = |puffer: &[Komplex]| -> Vec<f64> { (0..n).map(|i| puffer[(i + n - vorn) % n].norm() / n as f64).collect() };
-    let mut baender = Vec::new();
-    for fc in BAND_MITTEN_HZ {
-        if fc * 2f64.powf(1.5) >= fs / 2.0 {
+    let split = n - vorn;
+    let inv_n = 1.0 / n as f64;
+
+    let band_schwelle = BAND_AB * betrag[np];
+    let mut puffer = vec![Komplex::new(0.0, 0.0); n];
+    let mut scratch = vec![Komplex::new(0.0, 0.0); rueck.get_inplace_scratch_len()];
+    let mut e = vec![0.0f64; n];
+    let mut baender = Vec::with_capacity(vorlagen.len());
+    for band in vorlagen.iter() {
+        // Exakte Dreiecksungleichungs-Schranke: max |e| <= (1/N) · Σ |spektrum[k]| · gewicht[k].
+        // Liegt schon diese Schranke unter `BAND_AB * betrag[np]`, entfällt die gesamte N-IFFT.
+        let mut schranke = 0.0f64;
+        for (i, &g) in band.gewicht.iter().enumerate() {
+            let k = band.k_von + i;
+            schranke += spektrum[k].norm_sqr().sqrt() * g;
+        }
+        if schranke * inv_n < band_schwelle {
             continue;
         }
-        let gewicht: Vec<f64> = (0..n / 2).map(|k| if k == 0 { 0.0 } else { 2.0 * bandgewicht(k as f64 * fs / n as f64, fc) }).collect();
-        // Bandfilter allein: Hüllkurve eines einzelnen Impulses bei τ = 0
-        let mut puffer: Vec<Komplex> = (0..n).map(|k| if k < n / 2 { Komplex::new(gewicht[k], 0.0) } else { Komplex::new(0.0, 0.0) }).collect();
-        rueck.process(&mut puffer);
-        // Mitte des Puffers als τ = 0: Index n/2 + τ
-        let allein: Vec<f64> = (0..n).map(|i| puffer[(i + n / 2) % n].norm() / n as f64).collect();
-        let (eigen_vor, _) = dauern(&allein, n / 2, fs);
-        let eigen_60 = (eigen_vor[0] * fs).round() as usize;
-
-        let mut puffer: Vec<Komplex> = (0..n).map(|k| if k < n / 2 { spektrum[k] * gewicht[k] } else { Komplex::new(0.0, 0.0) }).collect();
-        rueck.process(&mut puffer);
-        let e = geordnet(&puffer);
+        puffer.fill(Komplex::new(0.0, 0.0));
+        for (i, &g) in band.gewicht.iter().enumerate() {
+            let k = band.k_von + i;
+            puffer[k] = spektrum[k] * g;
+        }
+        rueck.process_with_scratch(&mut puffer, &mut scratch);
+        // geordnete Zeit τ = −vorn … t + hinten − 1 liegt im Puffer bei τ mod n (ohne `% n`, ohne `hypot`)
+        for (dst, c) in e[..vorn].iter_mut().zip(&puffer[split..n]) {
+            *dst = c.norm_sqr().sqrt() * inv_n;
+        }
+        for (dst, c) in e[vorn..n].iter_mut().zip(&puffer[..split]) {
+            *dst = c.norm_sqr().sqrt() * inv_n;
+        }
         let nb = spitze_von(&e); // Index in der geordneten Folge; τ = nb − vorn
-        if e[nb] < BAND_AB * betrag[np] {
+        if e[nb] < band_schwelle {
             continue;
         }
         let gesamt_b = quadrat(&e);
         let (vor_s, nach_s) = dauern(&e, nb, fs);
-        let vor_bis = nb.saturating_sub(eigen_60);
-        let nach_ab = (nb + eigen_60 + 1).min(n);
+        let vor_bis = nb.saturating_sub(band.eigen_60);
+        let nach_ab = (nb + band.eigen_60 + 1).min(n);
         let schwingen = Schwingen { vor_energie_db: anteil_db(quadrat(&e[..vor_bis]), gesamt_b), nach_energie_db: anteil_db(quadrat(&e[nach_ab..]), gesamt_b), vor_s, nach_s };
         let hoechst = e[nb];
-        baender.push(BandSchwingen { mitte_hz: fc, spitze_versatz: nb as i64 - vorn as i64 - np as i64, eigen_s: eigen_vor, schwingen, pegel_db: block_max(&|i| e[i + vorn], hoechst) });
+        baender.push(BandSchwingen {
+            mitte_hz: band.fc,
+            spitze_versatz: nb as i64 - vorn as i64 - np as i64,
+            eigen_s: band.eigen_vor.clone(),
+            schwingen,
+            pegel_db: block_max(&|i| e[i + vorn], hoechst),
+        });
     }
 
     Vorecho {

@@ -24,6 +24,7 @@ use super::{Traeger, rechts_abweichung};
 use crate::aufnahme::{Aufnahme, PegelSegment};
 use crate::db;
 use crate::ergebnis::{Anpassung, KennPunkt, Kennlinie};
+use std::cell::RefCell;
 
 /// Kleinste und größte Steigung s = 1/Ratio (Ratio höchstens 1000, mindestens 1/1000).
 const S_MIN: f64 = 1e-3;
@@ -95,31 +96,155 @@ struct Aufgabe {
     x: Vec<f64>,
     /// y − x
     d: Vec<f64>,
+    /// (y − x) − d_mittel, einmalig vorberechnet
+    d_zentriert: Vec<f64>,
+    /// Präfixsumme von `d_zentriert` (nur genutzt, wenn `x` aufsteigend sortiert ist)
+    pre_dz: Vec<f64>,
+    sortiert: bool,
+    d_mittel: f64,
+    inv_n: f64,
     x_min: f64,
     x_max: f64,
     w_max: f64,
+    /// Wiederverwendeter Puffer für `phi_werte` (einmalig allokiert, 0 Heap-Allokationen in `loesen`)
+    scratch: RefCell<Vec<f64>>,
 }
 
 impl Aufgabe {
+    fn neu(ein_db: &[f64], aus_db: &[f64], x_min: f64, x_max: f64, w_max: f64) -> Self {
+        let n = ein_db.len();
+        let inv_n = 1.0 / n as f64;
+        let d: Vec<f64> = ein_db.iter().zip(aus_db).map(|(x, y)| y - x).collect();
+        let d_mittel = d.iter().sum::<f64>() * inv_n;
+        let d_zentriert: Vec<f64> = d.iter().map(|v| v - d_mittel).collect();
+        let sortiert = ein_db.windows(2).all(|w| w[0] <= w[1]);
+        let mut pre_dz = Vec::with_capacity(n + 1);
+        pre_dz.push(0.0);
+        let mut acc = 0.0f64;
+        for &v in &d_zentriert {
+            acc += v;
+            pre_dz.push(acc);
+        }
+        Self {
+            x: ein_db.to_vec(),
+            d,
+            d_zentriert,
+            pre_dz,
+            sortiert,
+            d_mittel,
+            inv_n,
+            x_min,
+            x_max,
+            w_max,
+            scratch: RefCell::new(vec![0.0f64; n]),
+        }
+    }
+
     /// Ausgleich in M und s bei festem T und W (beide vorher in ihre Grenzen geholt).
+    /// Null Heap-Allokationen; bei sortiertem `x` (Regelfall) zerlegt in 3 verzweigungsfreie Bereiche.
     fn loesen(&self, t: f64, w: f64) -> Loesung {
         let t = t.clamp(self.x_min, self.x_max);
         let w = w.abs().min(self.w_max);
-        let n = self.x.len() as f64;
-        let phi_werte: Vec<f64> = self.x.iter().map(|x| phi(*x, t, w)).collect();
-        let phi_mittel = phi_werte.iter().sum::<f64>() / n;
-        let d_mittel = self.d.iter().sum::<f64>() / n;
-        let (mut s_pp, mut s_pd) = (0.0f64, 0.0f64);
-        for (p, d) in phi_werte.iter().zip(&self.d) {
-            s_pp += (p - phi_mittel) * (p - phi_mittel);
-            s_pd += (p - phi_mittel) * (d - d_mittel);
+        let n = self.x.len();
+        let mut guard = self.scratch.borrow_mut();
+        let phi_werte = &mut guard[..n];
+
+        if self.sortiert {
+            let (i_lo, i_hi) = if w == 0.0 {
+                let idx = self.x.partition_point(|&xv| xv <= t);
+                (idx, idx)
+            } else {
+                let halb = 0.5 * w;
+                let lo = t - halb;
+                let hi = t + halb;
+                let i_lo = self.x.partition_point(|&xv| xv <= lo);
+                let i_hi = i_lo + self.x[i_lo..].partition_point(|&xv| xv < hi);
+                (i_lo, i_hi)
+            };
+
+            let mut phi_sum = 0.0f64;
+            if i_lo < i_hi {
+                let lo = t - 0.5 * w;
+                let zwei_w = 2.0 * w;
+                for i in i_lo..i_hi {
+                    let v = self.x[i] - lo;
+                    let p = v * v / zwei_w;
+                    phi_werte[i] = p;
+                    phi_sum += p;
+                }
+            }
+            for i in i_hi..n {
+                let p = self.x[i] - t;
+                phi_werte[i] = p;
+                phi_sum += p;
+            }
+            let phi_mittel = phi_sum * self.inv_n;
+
+            // Bereich 0..i_lo hat φ = 0 -> (0 - phi_mittel)^2 in O(1), (0 - phi_mittel)*dz über Präfixsumme!
+            let mut s_pp = (i_lo as f64) * phi_mittel * phi_mittel;
+            let mut s_pd = -phi_mittel * self.pre_dz[i_lo];
+            for i in i_lo..n {
+                let dp = phi_werte[i] - phi_mittel;
+                s_pp += dp * dp;
+                s_pd += dp * self.d_zentriert[i];
+            }
+            let s_frei = if s_pp > 0.0 { 1.0 + s_pd / s_pp } else { 1.0 };
+            let s = if s_frei.is_finite() { s_frei.clamp(S_MIN, S_MAX) } else { 1.0 };
+            let u = s - 1.0;
+            let m = self.d_mittel - u * phi_mittel;
+
+            let mut kosten = 0.0f64;
+            for &d in &self.d[..i_lo] {
+                let r = d - m;
+                kosten += r * r;
+            }
+            for i in i_lo..n {
+                let r = self.d[i] - m - u * phi_werte[i];
+                kosten += r * r;
+            }
+            return Loesung { t, w, s, m, kosten };
         }
-        // φ überall gleich: die Steigung ist nicht bestimmt, dann s = 1
+
+        let mut phi_sum = 0.0f64;
+        if w == 0.0 {
+            for (dst, &xv) in phi_werte.iter_mut().zip(&self.x) {
+                let p = if xv <= t { 0.0 } else { xv - t };
+                *dst = p;
+                phi_sum += p;
+            }
+        } else {
+            let lo = t - 0.5 * w;
+            let hi = t + 0.5 * w;
+            let zwei_w = 2.0 * w;
+            for (dst, &xv) in phi_werte.iter_mut().zip(&self.x) {
+                let p = if xv <= lo {
+                    0.0
+                } else if xv >= hi {
+                    xv - t
+                } else {
+                    let v = xv - lo;
+                    v * v / zwei_w
+                };
+                *dst = p;
+                phi_sum += p;
+            }
+        }
+        let phi_mittel = phi_sum * self.inv_n;
+        let (mut s_pp, mut s_pd) = (0.0f64, 0.0f64);
+        for (&p, &dz) in phi_werte.iter().zip(&self.d_zentriert) {
+            let dp = p - phi_mittel;
+            s_pp += dp * dp;
+            s_pd += dp * dz;
+        }
         let s_frei = if s_pp > 0.0 { 1.0 + s_pd / s_pp } else { 1.0 };
         let s = if s_frei.is_finite() { s_frei.clamp(S_MIN, S_MAX) } else { 1.0 };
         let u = s - 1.0;
-        let m = d_mittel - u * phi_mittel;
-        let kosten = phi_werte.iter().zip(&self.d).map(|(p, d)| (d - m - u * p) * (d - m - u * p)).sum();
+        let m = self.d_mittel - u * phi_mittel;
+        let mut kosten = 0.0f64;
+        for (&p, &d) in phi_werte.iter().zip(&self.d) {
+            let r = d - m - u * p;
+            kosten += r * r;
+        }
         Loesung { t, w, s, m, kosten }
     }
 
@@ -170,7 +295,32 @@ impl Aufgabe {
 impl Aufgabe {
     /// Summe der Fehlerquadrate für T, W, u = s − 1 und M.
     fn kosten(&self, p: [f64; 4]) -> f64 {
-        self.x.iter().zip(&self.d).map(|(x, d)| d - p[3] - p[2] * phi(*x, p[0], p[1])).map(|r| r * r).sum()
+        let (t, w, u, m) = (p[0], p[1], p[2], p[3]);
+        let mut sum = 0.0f64;
+        if w == 0.0 {
+            for (&xv, &d) in self.x.iter().zip(&self.d) {
+                let ph = if xv <= t { 0.0 } else { xv - t };
+                let r = d - m - u * ph;
+                sum += r * r;
+            }
+        } else {
+            let lo = t - 0.5 * w;
+            let hi = t + 0.5 * w;
+            let zwei_w = 2.0 * w;
+            for (&xv, &d) in self.x.iter().zip(&self.d) {
+                let ph = if xv <= lo {
+                    0.0
+                } else if xv >= hi {
+                    xv - t
+                } else {
+                    let v = xv - lo;
+                    v * v / zwei_w
+                };
+                let r = d - m - u * ph;
+                sum += r * r;
+            }
+        }
+        sum
     }
 
     /// Feinschliff mit Levenberg-Marquardt über alle vier Größen, mit den Ableitungen des
@@ -189,15 +339,19 @@ impl Aufgabe {
             let mut jtj = [[0.0f64; 4]; 4];
             let mut jtr = [0.0f64; 4];
             let (t, w, u, m) = (p[0], p[1], p[2], p[3]);
+            let halb = 0.5 * w;
+            let inv_w = if w > 0.0 { 1.0 / w } else { 0.0 };
+            let inv_2w = 0.5 * inv_w;
+            let inv_2ww = inv_2w * inv_w;
             for (x, d) in self.x.iter().zip(&self.d) {
                 let abstand = x - t;
-                let (phi_wert, phi_t, phi_w) = if abstand <= -w / 2.0 {
+                let (phi_wert, phi_t, phi_w) = if abstand <= -halb {
                     (0.0, 0.0, 0.0)
-                } else if abstand >= w / 2.0 {
+                } else if abstand >= halb {
                     (abstand, -1.0, 0.0)
                 } else {
-                    let v = abstand + w / 2.0;
-                    (v * v / (2.0 * w), -v / w, v * (w - v) / (2.0 * w * w))
+                    let v = abstand + halb;
+                    (v * v * inv_2w, -v * inv_w, v * (w - v) * inv_2ww)
                 };
                 let r = d - m - u * phi_wert;
                 let zeile = [-u * phi_t, -u * phi_w, -phi_wert, -1.0];
@@ -371,7 +525,7 @@ pub fn anpassen(ein_db: &[f64], aus_db: &[f64]) -> Option<Anpassung> {
     if g_max - g_min < 0.01 {
         return None;
     }
-    let aufgabe = Aufgabe { x: ein_db.to_vec(), d: ein_db.iter().zip(aus_db).map(|(x, y)| y - x).collect(), x_min, x_max, w_max: 4.0 * spanne };
+    let aufgabe = Aufgabe::neu(ein_db, aus_db, x_min, x_max, 4.0 * spanne);
 
     let hart = aufgabe.hartes_knie();
 

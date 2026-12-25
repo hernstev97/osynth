@@ -1,5 +1,5 @@
 //! Verfahren 1 und 2: Frequenzgang aus der Impulsantwort und aus einem Sweep.
-use super::{Komplex, fft_reell, rechts_abweichung};
+use super::{Komplex, fft_reell_paar_halb, rechts_abweichung};
 use crate::aufnahme::Aufnahme;
 use crate::ergebnis::Frequenzgang;
 use crate::{db, db_leistung, runden, wickeln};
@@ -47,8 +47,7 @@ pub(super) fn impuls(aufnahme: &Aufnahme, vorlauf: usize, hoehe: f64, laenge: us
     let latenz = fall.latenz_gemeldet as usize;
     let h: Vec<f64> = aufnahme.antwort.l[vorlauf..vorlauf + laenge + latenz].iter().map(|v| *v as f64 / hoehe).collect();
     let n = h.len().next_power_of_two();
-    let hh = fft_reell(h.iter().copied(), n);
-    let gg = fft_reell(h.iter().enumerate().map(|(i, v)| i as f64 * v), n);
+    let (hh, gg) = fft_reell_paar_halb(h.iter().copied(), h.iter().enumerate().map(|(i, v)| i as f64 * v), n);
 
     let punkte = raster(fs, n);
     let mut ergebnis = leer("impuls", n, fall.latenz_gemeldet, rechts_abweichung(&aufnahme.antwort));
@@ -113,10 +112,8 @@ pub(super) fn sweep(aufnahme: &Aufnahme) -> Frequenzgang {
     let x = &aufnahme.stimulus.l;
     let y = &aufnahme.antwort.l;
     let n = x.len().next_power_of_two();
-    let xx = fft_reell(x.iter().map(|v| *v as f64), n);
-    let yy = fft_reell(y.iter().map(|v| *v as f64), n);
-    let xn = fft_reell(x.iter().enumerate().map(|(i, v)| i as f64 * *v as f64), n);
-    let yn = fft_reell(y.iter().enumerate().map(|(i, v)| i as f64 * *v as f64), n);
+    let (xx, yy) = fft_reell_paar_halb(x.iter().map(|v| *v as f64), y.iter().map(|v| *v as f64), n);
+    let (xn, yn) = fft_reell_paar_halb(x.iter().enumerate().map(|(i, v)| i as f64 * *v as f64), y.iter().enumerate().map(|(i, v)| i as f64 * *v as f64), n);
 
     let groesste = xx.iter().fold(0.0f64, |a, v| a.max(v.norm()));
     let grenze = 1e-3 * groesste;

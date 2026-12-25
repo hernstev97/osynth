@@ -1,8 +1,7 @@
 //! Farina-Log-Sine-Sweep (Angelo Farina, 2000): trennt lineare Impulsantwort und harmonische
 //! Verzerrungs-Impulsantworten (`H2`, `H3`, `H4`, …) in einem einzigen Messdurchlauf.
-use crate::analyse::fft_reell;
+use crate::analyse::{fft_plan_rueckwaerts, fft_plan_vorwaerts, fft_reell_paar_halb};
 use crate::{DB_BODEN, db, db_leistung};
-use rustfft::FftPlanner;
 use rustfft::num_complex::Complex;
 use std::f64::consts::PI;
 
@@ -161,8 +160,7 @@ pub fn invers_erzeugen(abtastrate: u32, plan: &FarinaPlan) -> Vec<f64> {
     }
 
     let n_fft = (2 * plan.dauer).next_power_of_two();
-    let ss = fft_reell(sweep.iter().copied(), n_fft);
-    let ii = fft_reell(inv.iter().copied(), n_fft);
+    let (ss, ii) = fft_reell_paar_halb(sweep.iter().copied(), inv.iter().copied(), n_fft);
     let f_mitte = (plan.f_start_hz * plan.f_ende_hz).sqrt();
     let k_mitte = ((f_mitte * n_fft as f64 / fs).round() as usize).clamp(1, n_fft / 2 - 1);
     let mut mittel_betrag = 0.0f64;
@@ -188,12 +186,38 @@ pub fn entfalten(antwort: &[f32], abtastrate: u32, plan: &FarinaPlan, max_ordnun
     }
     let inv = invers_erzeugen(abtastrate, plan);
     let n_fft = (antwort.len() + inv.len()).next_power_of_two();
-    let yy = fft_reell(antwort.iter().map(|v| if v.is_finite() { *v as f64 } else { 0.0 }), n_fft);
-    let ii = fft_reell(inv.iter().copied(), n_fft);
-    let mut prod: Vec<Complex<f64>> = yy.iter().zip(&ii).map(|(y, i)| y * i).collect();
-    FftPlanner::<f64>::new().plan_fft_inverse(n_fft).process(&mut prod);
+    // Antwort und Inversfilter gemeinsam in eine komplexe Vorwärts-FFT packen und Produkt direkt in-place bilden
+    let mut buf = vec![Complex::new(0.0, 0.0); n_fft];
+    for (dst, &v) in buf.iter_mut().zip(antwort) {
+        if v.is_finite() {
+            dst.re = v as f64;
+        }
+    }
+    for (dst, &v) in buf.iter_mut().zip(&inv) {
+        dst.im = v;
+    }
+    let fwd = fft_plan_vorwaerts(n_fft);
+    let bwd = fft_plan_rueckwaerts(n_fft);
+    let mut scratch = vec![Complex::new(0.0, 0.0); fwd.get_inplace_scratch_len().max(bwd.get_inplace_scratch_len())];
+    fwd.process_with_scratch(&mut buf, &mut scratch);
+
+    let halb = n_fft / 2;
+    buf[0] = Complex::new(buf[0].re * buf[0].im, 0.0);
+    if halb > 0 {
+        buf[halb] = Complex::new(buf[halb].re * buf[halb].im, 0.0);
+    }
+    for k in 1..halb {
+        let z1 = buf[k];
+        let z2 = buf[n_fft - k];
+        let yk = Complex::new(0.5 * (z1.re + z2.re), 0.5 * (z1.im - z2.im));
+        let ik = Complex::new(0.5 * (z1.im + z2.im), 0.5 * (z2.re - z1.re));
+        let prod = yk * ik;
+        buf[k] = prod;
+        buf[n_fft - k] = prod.conj();
+    }
+    bwd.process_with_scratch(&mut buf, &mut scratch);
     let scale = 1.0 / n_fft as f64;
-    let gesamt: Vec<f64> = prod.iter().map(|c| c.re * scale).collect();
+    let gesamt: Vec<f64> = buf.iter().map(|c| c.re * scale).collect();
 
     let nullpunkt = plan.vorlauf + plan.dauer - 1;
     let such_von = nullpunkt.saturating_sub(plan.dauer / 20);
@@ -259,7 +283,7 @@ mod tests {
 
         // Mit symmetrischem Vorlauf trifft auch `FFT(linear_ir)` bei 1 kHz exakt 0 dB!
         let n_ir = e.linear_ir.len().next_power_of_two();
-        let spec = fft_reell(e.linear_ir.iter().copied(), n_ir);
+        let spec = crate::analyse::fft_reell_halb(e.linear_ir.iter().copied(), n_ir);
         let k_1k = (1000.0 * n_ir as f64 / fs as f64).round() as usize;
         let db_1k = db(spec[k_1k].norm());
         assert!(db_1k.abs() < 0.15, "Symmetrische linear_ir bei 1 kHz muss 0 dB sein, ist {db_1k:.3} dB");
