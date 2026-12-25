@@ -119,27 +119,65 @@ pub fn berechnen(pfad: &Path) -> Result<Uebersicht, String> {
     symphonia_lesen(pfad)
 }
 
+const MAX_AUDIO_SAMPLE_RATE: u32 = 768_000;
+const MAX_AUDIO_CHANNELS: usize = 64;
+const MAX_AUDIO_FRAMES: usize = 120_000_000;
+const MAX_AUDIO_SAMPLES: usize = MAX_AUDIO_FRAMES * 2;
+
+fn sample_puffer_bereiten<'a>(
+    puf: &'a mut Option<symphonia::core::audio::SampleBuffer<f32>>,
+    b: &symphonia::core::audio::AudioBufferRef<'_>,
+    k: usize,
+) -> Result<&'a mut symphonia::core::audio::SampleBuffer<f32>, String> {
+    let spec = *b.spec();
+    let benoetigte_frames = b.capacity().max(b.frames());
+    if benoetigte_frames > MAX_AUDIO_FRAMES {
+        return Err(format!("Audioblock überschreitet das Limit von {MAX_AUDIO_FRAMES} Frames"));
+    }
+    let benoetigte_samples = benoetigte_frames
+        .checked_mul(k)
+        .filter(|&n| n <= MAX_AUDIO_SAMPLES)
+        .ok_or_else(|| "Audiopuffergröße überschreitet das Limit".to_string())?;
+    if puf.as_ref().is_none_or(|sb| sb.capacity() < benoetigte_samples) {
+        *puf = Some(symphonia::core::audio::SampleBuffer::<f32>::new(benoetigte_frames as u64, spec));
+    }
+    Ok(puf.as_mut().unwrap())
+}
+
 fn wav_lesen(pfad: &Path) -> Result<Uebersicht, String> {
     let mut r = hound::WavReader::open(pfad).map_err(|e| format!("{}: {e}", pfad.display()))?;
     let spec = r.spec();
-    let k = spec.channels.max(1) as usize;
+    if spec.sample_rate == 0 || spec.sample_rate > MAX_AUDIO_SAMPLE_RATE {
+        return Err(format!("{}: Abtastrate {} Hz außerhalb des gültigen Bereichs", pfad.display(), spec.sample_rate));
+    }
+    let k = spec.channels as usize;
+    if k == 0 || k > MAX_AUDIO_CHANNELS {
+        return Err(format!("{}: Kanalanzahl {k} außerhalb des gültigen Bereichs", pfad.display()));
+    }
     let mut s = Sammler::neu();
     let (mut lo, mut hi, mut i) = (f32::MAX, f32::MIN, 0usize);
-    let mut ablegen = |v: f32| {
+    let mut ablegen = |v: f32| -> Result<(), String> {
         lo = lo.min(v);
         hi = hi.max(v);
         i += 1;
         if i == k {
+            if s.frames >= MAX_AUDIO_FRAMES as u64 {
+                return Err(format!("{}: Datei überschreitet das Limit von {MAX_AUDIO_FRAMES} Frames", pfad.display()));
+            }
             s.frame(lo, hi);
             lo = f32::MAX;
             hi = f32::MIN;
             i = 0;
         }
+        Ok(())
     };
     match spec.sample_format {
         hound::SampleFormat::Float => {
+            if spec.bits_per_sample != 32 {
+                return Err(format!("{}: ungültige Gleitkomma-Bittiefe {} Bit", pfad.display(), spec.bits_per_sample));
+            }
             for v in r.samples::<f32>() {
-                ablegen(v.map_err(|e| e.to_string())?);
+                ablegen(v.map_err(|e| e.to_string())?)?;
             }
         }
         hound::SampleFormat::Int => {
@@ -148,7 +186,7 @@ fn wav_lesen(pfad: &Path) -> Result<Uebersicht, String> {
             }
             let skala = 1.0 / (1u64 << (spec.bits_per_sample - 1)) as f32;
             for v in r.samples::<i32>() {
-                ablegen(v.map_err(|e| e.to_string())? as f32 * skala);
+                ablegen(v.map_err(|e| e.to_string())? as f32 * skala)?;
             }
         }
     }
@@ -176,6 +214,21 @@ fn symphonia_lesen(pfad: &Path) -> Result<Uebersicht, String> {
     let mut format = probe.format;
     let spur = format.tracks().iter().find(|t| t.codec_params.codec != CODEC_TYPE_NULL).ok_or_else(|| format!("{}: keine Audiospur", pfad.display()))?;
     let spur_id = spur.id;
+    if let Some(r) = spur.codec_params.sample_rate
+        && (r == 0 || r > MAX_AUDIO_SAMPLE_RATE)
+    {
+        return Err(format!("{}: Abtastrate {r} Hz außerhalb des gültigen Bereichs", pfad.display()));
+    }
+    if let Some(c) = spur.codec_params.channels
+        && (c.count() == 0 || c.count() > MAX_AUDIO_CHANNELS)
+    {
+        return Err(format!("{}: Kanalanzahl {} außerhalb des gültigen Bereichs", pfad.display(), c.count()));
+    }
+    if let Some(n) = spur.codec_params.n_frames
+        && n > MAX_AUDIO_FRAMES as u64
+    {
+        return Err(format!("{}: Datei überschreitet das Limit von {MAX_AUDIO_FRAMES} Frames", pfad.display()));
+    }
     let mut rate = spur.codec_params.sample_rate.unwrap_or(48000);
     let mut dec = symphonia::default::get_codecs().make(&spur.codec_params, &DecoderOptions::default()).map_err(|e| format!("{}: Codec ({e})", pfad.display()))?;
     let mut s = Sammler::neu();
@@ -193,14 +246,23 @@ fn symphonia_lesen(pfad: &Path) -> Result<Uebersicht, String> {
         match dec.decode(&paket) {
             Ok(b) => {
                 let spec = *b.spec();
+                if spec.rate == 0 || spec.rate > MAX_AUDIO_SAMPLE_RATE {
+                    return Err(format!("{}: Abtastrate {} Hz außerhalb des gültigen Bereichs", pfad.display(), spec.rate));
+                }
+                let k = spec.channels.count();
+                if k == 0 || k > MAX_AUDIO_CHANNELS {
+                    return Err(format!("{}: Kanalanzahl {k} außerhalb des gültigen Bereichs", pfad.display()));
+                }
                 rate = spec.rate;
-                let k = spec.channels.count().max(1);
-                let sb = match &mut puf {
-                    Some(sb) if sb.capacity() >= b.capacity() => sb,
-                    _ => puf.insert(SampleBuffer::<f32>::new(b.capacity() as u64, spec)),
-                };
+                if b.frames() == 0 {
+                    continue;
+                }
+                if s.frames.saturating_add(b.frames() as u64) > MAX_AUDIO_FRAMES as u64 {
+                    return Err(format!("{}: Datei überschreitet das Limit von {MAX_AUDIO_FRAMES} Frames", pfad.display()));
+                }
+                let sb = sample_puffer_bereiten(&mut puf, &b, k).map_err(|e| format!("{}: {e}", pfad.display()))?;
                 sb.copy_interleaved_ref(b);
-                for frame in sb.samples().chunks(k) {
+                for frame in sb.samples().chunks_exact(k) {
                     let (lo, hi) = frame.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
                     s.frame(lo, hi);
                 }
@@ -331,5 +393,27 @@ mod tests {
         let (_, hi) = u.min_max(0.0, 4410.0).unwrap();
         assert!(hi > 0.99);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn sample_puffer_waechst_bei_stereo_blockgroessenwechsel() {
+        use symphonia::core::audio::{AudioBuffer, AudioBufferRef, Channels, Signal, SignalSpec};
+        let spec = SignalSpec::new(48_000, Channels::FRONT_LEFT | Channels::FRONT_RIGHT);
+        let mut puf = None;
+
+        let mut b1 = AudioBuffer::<f32>::new(1024, spec);
+        b1.render_reserved(Some(1024));
+        let r1 = AudioBufferRef::F32(std::borrow::Cow::Borrowed(&b1));
+        let sb1 = sample_puffer_bereiten(&mut puf, &r1, 2).unwrap();
+        assert_eq!(sb1.capacity(), 2048);
+        sb1.copy_interleaved_ref(r1);
+
+        let mut b2 = AudioBuffer::<f32>::new(2048, spec);
+        b2.render_reserved(Some(2048));
+        let r2 = AudioBufferRef::F32(std::borrow::Cow::Borrowed(&b2));
+        let sb2 = sample_puffer_bereiten(&mut puf, &r2, 2).unwrap();
+        assert!(sb2.capacity() >= 4096);
+        sb2.copy_interleaved_ref(r2);
+        assert_eq!(sb2.samples().len(), 4096);
     }
 }

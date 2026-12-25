@@ -875,6 +875,31 @@ mod audio {
 
     /// Für den Modus-Vorschlag reichen die ersten Sekunden.
     const ANALYSE_S: f64 = 30.0;
+    const MAX_AUDIO_SAMPLE_RATE: u32 = 768_000;
+    const MAX_AUDIO_CHANNELS: usize = 64;
+    const MAX_AUDIO_FRAMES: usize = 120_000_000;
+    const MAX_AUDIO_SAMPLES: usize = MAX_AUDIO_FRAMES * 2;
+    const MAX_ANALYSE_FRAMES: usize = 30 * 192_000;
+
+    pub(super) fn sample_puffer_bereiten<'a>(
+        puf: &'a mut Option<SampleBuffer<f32>>,
+        b: &symphonia::core::audio::AudioBufferRef<'_>,
+        k: usize,
+    ) -> Result<&'a mut SampleBuffer<f32>, String> {
+        let spec = *b.spec();
+        let benoetigte_frames = b.capacity().max(b.frames());
+        if benoetigte_frames > MAX_AUDIO_FRAMES {
+            return Err(format!("Audioblock überschreitet das Limit von {MAX_AUDIO_FRAMES} Frames"));
+        }
+        let benoetigte_samples = benoetigte_frames
+            .checked_mul(k)
+            .filter(|&n| n <= MAX_AUDIO_SAMPLES)
+            .ok_or_else(|| "Audiopuffergröße überschreitet das Limit".to_string())?;
+        if puf.as_ref().is_none_or(|pb| pb.capacity() < benoetigte_samples) {
+            *puf = Some(SampleBuffer::new(benoetigte_frames as u64, spec));
+        }
+        Ok(puf.as_mut().unwrap())
+    }
 
     pub struct Gelesen {
         pub abtastrate: u32,
@@ -938,7 +963,10 @@ mod audio {
             .ok_or_else(|| format!("‚{name}‘ enthält keine Audiospur"))?;
         let spur_id = spur.id;
         let params = spur.codec_params.clone();
-        let rate = params.sample_rate.filter(|&r| r > 0).ok_or_else(|| format!("‚{name}‘: Abtastrate unbekannt"))?;
+        let rate = params
+            .sample_rate
+            .filter(|&r| r > 0 && r <= MAX_AUDIO_SAMPLE_RATE)
+            .ok_or_else(|| format!("‚{name}‘: Abtastrate ungültig oder unbekannt"))?;
         if let Some(n) = aiff_frames(datei).or(params.n_frames) {
             return Ok(n as f64 / rate as f64);
         }
@@ -946,7 +974,12 @@ mod audio {
         let mut summe = 0u64;
         loop {
             match format.next_packet() {
-                Ok(p) if p.track_id() == spur_id => summe += p.dur,
+                Ok(p) if p.track_id() == spur_id => {
+                    summe = summe.saturating_add(p.dur);
+                    if summe > MAX_AUDIO_FRAMES as u64 {
+                        return Err(format!("‚{name}‘: Datei überschreitet das Limit von {MAX_AUDIO_FRAMES} Frames"));
+                    }
+                }
                 Ok(_) => {}
                 Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
                 Err(Error::ResetRequired) => break,
@@ -982,13 +1015,28 @@ mod audio {
             .ok_or_else(|| format!("‚{name}‘ enthält keine Audiospur"))?;
         let spur_id = spur.id;
         let params = spur.codec_params.clone();
+        if let Some(r) = params.sample_rate
+            && (r == 0 || r > MAX_AUDIO_SAMPLE_RATE)
+        {
+            return Err(format!("‚{name}‘: Abtastrate {r} Hz außerhalb des gültigen Bereichs"));
+        }
+        if let Some(c) = params.channels
+            && (c.count() == 0 || c.count() > MAX_AUDIO_CHANNELS)
+        {
+            return Err(format!("‚{name}‘: Kanalanzahl {} außerhalb des gültigen Bereichs", c.count()));
+        }
+        if let Some(n) = params.n_frames
+            && n > MAX_AUDIO_FRAMES as u64
+        {
+            return Err(format!("‚{name}‘: Datei überschreitet das Limit von {MAX_AUDIO_FRAMES} Frames"));
+        }
         let mut decoder = symphonia::default::get_codecs()
             .make(&params, &DecoderOptions::default())
             .map_err(|_| format!("‚{name}‘: dieses Audioformat wird nicht unterstützt"))?;
 
         let mut abtastrate = params.sample_rate.unwrap_or(0);
         let mut kanaele = params.channels.map(|c| c.count() as u16).unwrap_or(0);
-        let analyse_frames = |rate: u32| (ANALYSE_S * rate as f64) as usize;
+        let analyse_frames = |rate: u32| ((ANALYSE_S * rate as f64) as usize).min(MAX_ANALYSE_FRAMES);
         let mut anfang: osynth_stretch::Stereo = [Vec::new(), Vec::new()];
         let mut frames = 0u64;
         let mut puffer: Option<SampleBuffer<f32>> = None;
@@ -1008,18 +1056,31 @@ mod audio {
                 Err(e) => return Err(format!("‚{name}‘ ist beschädigt: {e}")),
             };
             let spec = *block.spec();
-            abtastrate = spec.rate;
-            kanaele = spec.channels.count() as u16;
-            let n = block.frames();
-            let pb = puffer.get_or_insert_with(|| SampleBuffer::new(block.capacity() as u64, spec));
-            if pb.capacity() < block.capacity() * spec.channels.count() {
-                *pb = SampleBuffer::new(block.capacity() as u64, spec);
+            if spec.rate == 0 || spec.rate > MAX_AUDIO_SAMPLE_RATE {
+                return Err(format!("‚{name}‘: Abtastrate {} Hz außerhalb des gültigen Bereichs", spec.rate));
             }
-            frames += n as u64;
-            if anfang[0].len() < analyse_frames(abtastrate) {
+            let k = spec.channels.count();
+            if k == 0 || k > MAX_AUDIO_CHANNELS {
+                return Err(format!("‚{name}‘: Kanalanzahl {k} außerhalb des gültigen Bereichs"));
+            }
+            abtastrate = spec.rate;
+            kanaele = k as u16;
+            let n = block.frames();
+            if n == 0 {
+                continue;
+            }
+            frames = frames.saturating_add(n as u64);
+            if frames > MAX_AUDIO_FRAMES as u64 {
+                return Err(format!("‚{name}‘: Datei überschreitet das Limit von {MAX_AUDIO_FRAMES} Frames"));
+            }
+            let ziel = analyse_frames(abtastrate);
+            if anfang[0].len() < ziel {
+                let pb = sample_puffer_bereiten(&mut puffer, &block, k).map_err(|e| format!("‚{name}‘: {e}"))?;
                 pb.copy_interleaved_ref(block);
-                let c = kanaele.max(1) as usize;
-                for frame in pb.samples().chunks(c) {
+                for frame in pb.samples().chunks_exact(k) {
+                    if anfang[0].len() >= ziel {
+                        break;
+                    }
                     anfang[0].push(frame[0]);
                     anfang[1].push(*frame.get(1).unwrap_or(&frame[0]));
                 }
@@ -1036,7 +1097,10 @@ mod audio {
         if let Some(n) = aiff_frames(datei) {
             frames = n;
         }
-        if abtastrate == 0 || kanaele == 0 {
+        if frames > MAX_AUDIO_FRAMES as u64 {
+            return Err(format!("‚{name}‘: Datei überschreitet das Limit von {MAX_AUDIO_FRAMES} Frames"));
+        }
+        if abtastrate == 0 || abtastrate > MAX_AUDIO_SAMPLE_RATE || kanaele == 0 || (kanaele as usize) > MAX_AUDIO_CHANNELS {
             return Err(format!("‚{name}‘: Abtastrate oder Kanäle unbekannt"));
         }
         Ok(Gelesen { abtastrate, kanaele, frames, anfang })
@@ -1565,5 +1629,27 @@ mod tests {
         assert_eq!(s.projekt.tempo, 123.0);
         assert!(s.hinweise().iter().any(|h| h.contains("beschädigt")), "Hinweis fehlt: {:?}", s.hinweise());
         assert_eq!(std::fs::read(ordner.join("projekt.json.kaputt")).unwrap(), b"altes-backup");
+    }
+
+    #[test]
+    fn audio_sample_puffer_waechst_bei_stereo_blockgroessenwechsel() {
+        use symphonia::core::audio::{AudioBuffer, AudioBufferRef, Channels, Signal, SignalSpec};
+        let spec = SignalSpec::new(48_000, Channels::FRONT_LEFT | Channels::FRONT_RIGHT);
+        let mut puf = None;
+
+        let mut b1 = AudioBuffer::<f32>::new(1024, spec);
+        b1.render_reserved(Some(1024));
+        let r1 = AudioBufferRef::F32(std::borrow::Cow::Borrowed(&b1));
+        let sb1 = audio::sample_puffer_bereiten(&mut puf, &r1, 2).unwrap();
+        assert_eq!(sb1.capacity(), 2048);
+        sb1.copy_interleaved_ref(r1);
+
+        let mut b2 = AudioBuffer::<f32>::new(2048, spec);
+        b2.render_reserved(Some(2048));
+        let r2 = AudioBufferRef::F32(std::borrow::Cow::Borrowed(&b2));
+        let sb2 = audio::sample_puffer_bereiten(&mut puf, &r2, 2).unwrap();
+        assert!(sb2.capacity() >= 4096);
+        sb2.copy_interleaved_ref(r2);
+        assert_eq!(sb2.samples().len(), 4096);
     }
 }

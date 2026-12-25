@@ -73,25 +73,98 @@ fn aiff_frames(pfad: &Path) -> Option<usize> {
     None
 }
 
+const MAX_AUDIO_SAMPLE_RATE: u32 = 768_000;
+const MAX_AUDIO_CHANNELS: usize = 64;
+const MAX_AUDIO_FRAMES: usize = 120_000_000;
+const MAX_AUDIO_SAMPLES: usize = MAX_AUDIO_FRAMES * 2;
+const MAX_INITIAL_CAPACITY: usize = 65_536;
+
+fn sample_puffer_bereiten<'a>(
+    puf: &'a mut Option<symphonia::core::audio::SampleBuffer<f32>>,
+    b: &symphonia::core::audio::AudioBufferRef<'_>,
+    k: usize,
+) -> Result<&'a mut symphonia::core::audio::SampleBuffer<f32>, String> {
+    let spec = *b.spec();
+    let benoetigte_frames = b.capacity().max(b.frames());
+    if benoetigte_frames > MAX_AUDIO_FRAMES {
+        return Err(format!("Audioblock überschreitet das Limit von {MAX_AUDIO_FRAMES} Frames"));
+    }
+    let benoetigte_samples = benoetigte_frames
+        .checked_mul(k)
+        .filter(|&n| n <= MAX_AUDIO_SAMPLES)
+        .ok_or_else(|| "Audiopuffergröße überschreitet das Limit".to_string())?;
+    if puf.as_ref().is_none_or(|sb| sb.capacity() < benoetigte_samples) {
+        *puf = Some(symphonia::core::audio::SampleBuffer::<f32>::new(benoetigte_frames as u64, spec));
+    }
+    Ok(puf.as_mut().unwrap())
+}
+
 fn wav_lesen(pfad: &Path) -> Result<Roh, String> {
     let mut r = hound::WavReader::open(pfad).map_err(|e| e.to_string())?;
     let spec = r.spec();
-    let k = spec.channels.max(1) as usize;
-    let werte: Vec<f32> = match spec.sample_format {
-        hound::SampleFormat::Float => r.samples::<f32>().collect::<Result<_, _>>().map_err(|e| e.to_string())?,
+    if spec.sample_rate == 0 || spec.sample_rate > MAX_AUDIO_SAMPLE_RATE {
+        return Err(format!("{}: Abtastrate {} Hz außerhalb des gültigen Bereichs", pfad.display(), spec.sample_rate));
+    }
+    let k = spec.channels as usize;
+    if k == 0 || k > MAX_AUDIO_CHANNELS {
+        return Err(format!("{}: Kanalanzahl {k} außerhalb des gültigen Bereichs", pfad.display()));
+    }
+    let bytes_per_sample = match spec.sample_format {
+        hound::SampleFormat::Float => {
+            if spec.bits_per_sample != 32 {
+                return Err(format!("{}: ungültige Gleitkomma-Bittiefe {} Bit", pfad.display(), spec.bits_per_sample));
+            }
+            4usize
+        }
         hound::SampleFormat::Int => {
-            let skala = 1.0 / (1u64 << (spec.bits_per_sample.clamp(1, 32) - 1)) as f32;
-            r.samples::<i32>().map(|s| s.map(|v| v as f32 * skala)).collect::<Result<_, _>>().map_err(|e| e.to_string())?
+            if spec.bits_per_sample == 0 || spec.bits_per_sample > 32 {
+                return Err(format!("{}: ungültige Bittiefe {} Bit", pfad.display(), spec.bits_per_sample));
+            }
+            (spec.bits_per_sample as usize).div_ceil(8).max(1)
         }
     };
-    let mut kanaele = vec![Vec::with_capacity(werte.len() / k); k];
-    for (i, v) in werte.into_iter().enumerate() {
-        kanaele[i % k].push(v);
+    let max_frames = MAX_AUDIO_FRAMES.min(MAX_AUDIO_SAMPLES / k);
+    let bytes_per_frame = k.saturating_mul(bytes_per_sample).max(1);
+    let datei_frames = std::fs::metadata(pfad).map(|m| m.len() as usize / bytes_per_frame).unwrap_or(0);
+    let anfang_kap = datei_frames.min(r.duration() as usize).min(max_frames).min(MAX_INITIAL_CAPACITY);
+    let mut kanaele: Vec<Vec<f32>> = (0..k).map(|_| Vec::with_capacity(anfang_kap)).collect();
+    let mut frame = vec![0.0f32; k];
+    let mut ch = 0usize;
+    let mut schieben = |v: f32| -> Result<(), String> {
+        frame[ch] = v;
+        ch += 1;
+        if ch == k {
+            if kanaele[0].len() >= max_frames {
+                return Err(format!("{}: Datei überschreitet das Limit von {max_frames} Frames", pfad.display()));
+            }
+            for (c, &s) in frame.iter().enumerate() {
+                kanaele[c].push(s);
+            }
+            ch = 0;
+        }
+        Ok(())
+    };
+    match spec.sample_format {
+        hound::SampleFormat::Float => {
+            for s in r.samples::<f32>() {
+                schieben(s.map_err(|e| e.to_string())?)?;
+            }
+        }
+        hound::SampleFormat::Int => {
+            let skala = 1.0 / (1u64 << (spec.bits_per_sample - 1)) as f32;
+            for s in r.samples::<i32>() {
+                schieben(s.map_err(|e| e.to_string())? as f32 * skala)?;
+            }
+        }
     }
     Ok(Roh { kanaele, rate: spec.sample_rate })
 }
 
 fn symphonia_lesen(pfad: &Path) -> Result<Roh, String> {
+    symphonia_lesen_mit_grenze(pfad, MAX_AUDIO_FRAMES)
+}
+
+fn symphonia_lesen_mit_grenze(pfad: &Path, max_frames: usize) -> Result<Roh, String> {
     use symphonia::core::audio::SampleBuffer;
     use symphonia::core::codecs::{CODEC_TYPE_NULL, DecoderOptions};
     use symphonia::core::errors::Error;
@@ -116,6 +189,23 @@ fn symphonia_lesen(pfad: &Path) -> Result<Roh, String> {
         .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
         .ok_or_else(|| format!("{}: keine Audiospur", pfad.display()))?;
     let spur_id = spur.id;
+    if let Some(r) = spur.codec_params.sample_rate
+        && (r == 0 || r > MAX_AUDIO_SAMPLE_RATE)
+    {
+        return Err(format!("{}: Abtastrate {r} Hz außerhalb des gültigen Bereichs", pfad.display()));
+    }
+    if let Some(c) = spur.codec_params.channels
+        && (c.count() == 0 || c.count() > MAX_AUDIO_CHANNELS)
+    {
+        return Err(format!("{}: Kanalanzahl {} außerhalb des gültigen Bereichs", pfad.display(), c.count()));
+    }
+    if let Some(n) = spur.codec_params.n_frames {
+        let k_hinweis = spur.codec_params.channels.map(|c| c.count().max(1)).unwrap_or(1);
+        let max_f = max_frames.min(MAX_AUDIO_SAMPLES / k_hinweis);
+        if n > max_f as u64 {
+            return Err(format!("{}: Datei überschreitet das Limit von {max_f} Frames", pfad.display()));
+        }
+    }
     let mut rate = spur.codec_params.sample_rate.unwrap_or(0);
     let mut dec = symphonia::default::get_codecs()
         .make(&spur.codec_params, &DecoderOptions::default())
@@ -135,18 +225,30 @@ fn symphonia_lesen(pfad: &Path) -> Result<Roh, String> {
         match dec.decode(&paket) {
             Ok(b) => {
                 let spec = *b.spec();
+                if spec.rate == 0 || spec.rate > MAX_AUDIO_SAMPLE_RATE {
+                    return Err(format!("{}: Abtastrate {} Hz außerhalb des gültigen Bereichs", pfad.display(), spec.rate));
+                }
+                let k = spec.channels.count();
+                if k == 0 || k > MAX_AUDIO_CHANNELS {
+                    return Err(format!("{}: Kanalanzahl {k} außerhalb des gültigen Bereichs", pfad.display()));
+                }
                 rate = spec.rate;
-                let k = spec.channels.count().max(1);
+                if b.frames() == 0 {
+                    continue;
+                }
+                let max_f = max_frames.min(MAX_AUDIO_SAMPLES / k);
                 if kanaele.len() != k {
                     kanaele = vec![Vec::new(); k];
                 }
-                let sb = match &mut puf {
-                    Some(sb) if sb.capacity() >= b.capacity() => sb,
-                    _ => puf.insert(SampleBuffer::<f32>::new(b.capacity() as u64, spec)),
-                };
+                if kanaele[0].len().saturating_add(b.frames()) > max_f {
+                    return Err(format!("{}: Datei überschreitet das Limit von {max_f} Frames", pfad.display()));
+                }
+                let sb = sample_puffer_bereiten(&mut puf, &b, k).map_err(|e| format!("{}: {e}", pfad.display()))?;
                 sb.copy_interleaved_ref(b);
-                for (i, v) in sb.samples().iter().enumerate() {
-                    kanaele[i % k].push(*v);
+                for frame in sb.samples().chunks_exact(k) {
+                    for (ch, &v) in frame.iter().enumerate() {
+                        kanaele[ch].push(v);
+                    }
                 }
             }
             Err(Error::DecodeError(_)) => continue,
@@ -764,6 +866,200 @@ mod tests {
         assert!((r.kanaele[0][10] - 10000.0 / 8388608.0).abs() < 1e-7);
         assert!((r.kanaele[1][10] + 10000.0 / 8388608.0).abs() < 1e-7);
         let _ = std::fs::remove_file(d);
+    }
+
+    fn flac_crc8(d: &[u8]) -> u8 {
+        let mut c = 0u8;
+        for &b in d {
+            c ^= b;
+            for _ in 0..8 {
+                c = if c & 0x80 != 0 { (c << 1) ^ 0x07 } else { c << 1 };
+            }
+        }
+        c
+    }
+
+    fn flac_crc16(d: &[u8]) -> u16 {
+        let mut c = 0u16;
+        for &b in d {
+            c ^= (b as u16) << 8;
+            for _ in 0..8 {
+                c = if c & 0x8000 != 0 { (c << 1) ^ 0x8005 } else { c << 1 };
+            }
+        }
+        c
+    }
+
+    fn flac_utf8_u64(n: u64, aus: &mut Vec<u8>) {
+        if n < 0x80 {
+            aus.push(n as u8);
+        } else if n < 0x800 {
+            aus.push(0xC0 | (n >> 6) as u8);
+            aus.push(0x80 | (n & 0x3F) as u8);
+        } else if n < 0x1_0000 {
+            aus.push(0xE0 | (n >> 12) as u8);
+            aus.push(0x80 | ((n >> 6) & 0x3F) as u8);
+            aus.push(0x80 | (n & 0x3F) as u8);
+        } else {
+            aus.push(0xF0 | (n >> 18) as u8);
+            aus.push(0x80 | ((n >> 12) & 0x3F) as u8);
+            aus.push(0x80 | ((n >> 6) & 0x3F) as u8);
+            aus.push(0x80 | (n & 0x3F) as u8);
+        }
+    }
+
+    #[test]
+    fn variable_blocksize_stereo_flac_kein_panic() {
+        let mut d = Vec::new();
+        d.extend_from_slice(b"fLaC");
+        d.extend_from_slice(&[0x80, 0x00, 0x00, 0x22]);
+        d.extend_from_slice(&1024u16.to_be_bytes());
+        d.extend_from_slice(&2048u16.to_be_bytes());
+        d.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+        let packed: u64 = (48_000u64 << 44) | (1u64 << 41) | (15u64 << 36) | 3072u64;
+        d.extend_from_slice(&packed.to_be_bytes());
+        d.extend_from_slice(&[0u8; 16]);
+        let mut frame = |bs_code: u8, sample_nr: u64, l_val: i16, r_val: i16| {
+            let start = d.len();
+            d.extend_from_slice(&[0xFF, 0xF9]);
+            d.push((bs_code << 4) | 0b1010);
+            d.push(0x18);
+            flac_utf8_u64(sample_nr, &mut d);
+            let c8 = flac_crc8(&d[start..]);
+            d.push(c8);
+            d.push(0x00);
+            d.extend_from_slice(&l_val.to_be_bytes());
+            d.push(0x00);
+            d.extend_from_slice(&r_val.to_be_bytes());
+            let c16 = flac_crc16(&d[start..]);
+            d.extend_from_slice(&c16.to_be_bytes());
+        };
+        frame(0b1010, 0, 4096, -4096);
+        frame(0b1011, 1024, 8192, -8192);
+
+        let p = std::env::temp_dir().join(format!("osynth-varbs-{}.flac", std::process::id()));
+        std::fs::write(&p, &d).unwrap();
+        let roh = dekodieren(&p).expect("variable Stereo-FLAC muss dekodierbar sein");
+        let _ = std::fs::remove_file(&p);
+        assert_eq!(roh.rate, 48_000);
+        assert_eq!(roh.kanaele.len(), 2);
+        assert_eq!(roh.kanaele[0].len(), 3072);
+        assert_eq!(roh.kanaele[1].len(), 3072);
+        assert!((roh.kanaele[0][0] - 4096.0 / 32768.0).abs() < 1e-4);
+        assert!((roh.kanaele[1][1024] + 8192.0 / 32768.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn sample_puffer_waechst_bei_stereo_blockgroessenwechsel() {
+        use symphonia::core::audio::{AudioBuffer, AudioBufferRef, Channels, Signal, SignalSpec};
+        let spec = SignalSpec::new(48_000, Channels::FRONT_LEFT | Channels::FRONT_RIGHT);
+        let mut puf = None;
+
+        // Paket 1: 1024 Stereo-Frames -> SampleBuffer hat Kapazität 2048 Samples
+        let mut b1 = AudioBuffer::<f32>::new(1024, spec);
+        b1.render_reserved(Some(1024));
+        b1.chan_mut(0).fill(0.25);
+        b1.chan_mut(1).fill(-0.25);
+        let r1 = AudioBufferRef::F32(std::borrow::Cow::Borrowed(&b1));
+        let sb1 = sample_puffer_bereiten(&mut puf, &r1, 2).unwrap();
+        assert_eq!(sb1.capacity(), 2048);
+        sb1.copy_interleaved_ref(r1);
+        assert_eq!(sb1.samples().len(), 2048);
+
+        // Paket 2: 2048 Stereo-Frames -> braucht 4096 Samples (alte Prüfung 2048 >= 2048 panikte!)
+        let mut b2 = AudioBuffer::<f32>::new(2048, spec);
+        b2.render_reserved(Some(2048));
+        b2.chan_mut(0).fill(0.5);
+        b2.chan_mut(1).fill(-0.5);
+        let r2 = AudioBufferRef::F32(std::borrow::Cow::Borrowed(&b2));
+        let sb2 = sample_puffer_bereiten(&mut puf, &r2, 2).unwrap();
+        assert!(sb2.capacity() >= 4096);
+        sb2.copy_interleaved_ref(r2);
+        assert_eq!(sb2.samples().len(), 4096);
+        assert_eq!(sb2.samples()[0], 0.5);
+        assert_eq!(sb2.samples()[1], -0.5);
+    }
+
+    #[test]
+    fn flac_dekompressionsbombe_abgelehnt() {
+        // 1) Deklarierte Überlänge in STREAMINFO (> MAX_AUDIO_FRAMES) wird vor dem Dekodieren abgelehnt
+        let mut decl = Vec::new();
+        decl.extend_from_slice(b"fLaC");
+        decl.extend_from_slice(&[0x80, 0x00, 0x00, 0x22]);
+        decl.extend_from_slice(&1024u16.to_be_bytes());
+        decl.extend_from_slice(&1024u16.to_be_bytes());
+        decl.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+        let packed_decl: u64 = (48_000u64 << 44) | (1u64 << 41) | (15u64 << 36) | ((MAX_AUDIO_FRAMES as u64) + 1);
+        decl.extend_from_slice(&packed_decl.to_be_bytes());
+        decl.extend_from_slice(&[0u8; 16]);
+        let p_decl = std::env::temp_dir().join(format!("osynth-bomb-decl-{}.flac", std::process::id()));
+        std::fs::write(&p_decl, &decl).unwrap();
+        let erg_decl = dekodieren(&p_decl);
+        let _ = std::fs::remove_file(&p_decl);
+        assert!(erg_decl.is_err(), "FLAC mit n_frames > MAX_AUDIO_FRAMES muss abgelehnt werden");
+
+        // 2) Unangekündigte Streaming-Bombe (total_samples = 0) bricht während des Dekodierens sauber ab
+        const BS: usize = 4096;
+        let mut d = Vec::new();
+        d.extend_from_slice(b"fLaC");
+        d.extend_from_slice(&[0x80, 0x00, 0x00, 0x22]);
+        d.extend_from_slice(&(BS as u16).to_be_bytes());
+        d.extend_from_slice(&(BS as u16).to_be_bytes());
+        d.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+        let packed: u64 = (48_000u64 << 44) | (1u64 << 41) | (15u64 << 36);
+        d.extend_from_slice(&packed.to_be_bytes());
+        d.extend_from_slice(&[0u8; 16]);
+        for nr in 0..4u64 {
+            let start = d.len();
+            d.extend_from_slice(&[0xFF, 0xF8]);
+            d.push(0b1100_1010); // 4096 Frames, 48 kHz
+            d.push(0x18);
+            flac_utf8_u64(nr, &mut d);
+            let c8 = flac_crc8(&d[start..]);
+            d.push(c8);
+            d.extend_from_slice(&[0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+            let c16 = flac_crc16(&d[start..]);
+            d.extend_from_slice(&c16.to_be_bytes());
+        }
+        let p = std::env::temp_dir().join(format!("osynth-bomb-{}.flac", std::process::id()));
+        std::fs::write(&p, &d).unwrap();
+        // 4 * 4096 = 16384 Frames > Grenze 8192 -> bricht nach dem 2. Rahmen sauber ab
+        let erg = symphonia_lesen_mit_grenze(&p, 8192);
+        let _ = std::fs::remove_file(&p);
+        assert!(erg.is_err(), "Streaming-Dekompressionsbombe muss sauber abgelehnt werden");
+    }
+
+    #[test]
+    fn wav_ungueltige_rate_kanaele_und_bittiefe_abgelehnt() {
+        let wav_44 = |channels: u16, sample_rate: u32, bits: u16| -> Vec<u8> {
+            let block_align = channels.saturating_mul(bits / 8).max(1);
+            let byte_rate = sample_rate.saturating_mul(block_align as u32);
+            let mut d = Vec::with_capacity(44);
+            d.extend_from_slice(b"RIFF");
+            d.extend_from_slice(&36u32.to_le_bytes());
+            d.extend_from_slice(b"WAVEfmt ");
+            d.extend_from_slice(&16u32.to_le_bytes());
+            d.extend_from_slice(&1u16.to_le_bytes());
+            d.extend_from_slice(&channels.to_le_bytes());
+            d.extend_from_slice(&sample_rate.to_le_bytes());
+            d.extend_from_slice(&byte_rate.to_le_bytes());
+            d.extend_from_slice(&block_align.to_le_bytes());
+            d.extend_from_slice(&bits.to_le_bytes());
+            d.extend_from_slice(b"data");
+            d.extend_from_slice(&0u32.to_le_bytes());
+            d
+        };
+        let p = std::env::temp_dir().join(format!("osynth-badwav-{}.wav", std::process::id()));
+        // Rate > 768 kHz
+        std::fs::write(&p, wav_44(1, u32::MAX, 8)).unwrap();
+        assert!(dekodieren(&p).is_err());
+        // Kanäle > 64
+        std::fs::write(&p, wav_44(65, 48_000, 16)).unwrap();
+        assert!(dekodieren(&p).is_err());
+        // Bittiefe = 128
+        std::fs::write(&p, wav_44(1, 48_000, 128)).unwrap();
+        assert!(dekodieren(&p).is_err());
+        let _ = std::fs::remove_file(&p);
     }
 }
 

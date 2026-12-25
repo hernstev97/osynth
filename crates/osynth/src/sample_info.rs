@@ -117,7 +117,7 @@ pub fn wav_meta(pfad: &Path) -> Option<WavMeta> {
         pos = naechste;
     }
 
-    if rate == 0 {
+    if rate == 0 || rate > MAX_AUDIO_SAMPLE_RATE || kanaele == 0 || (kanaele as usize) > MAX_AUDIO_CHANNELS {
         return None;
     }
     let db = data_bytes?;
@@ -282,16 +282,63 @@ fn mono_anfang_lesen(pfad: &Path, max_s: f64) -> Option<(u32, Vec<f32>, f64)> {
     symphonia_mono_lesen(pfad, max_s)
 }
 
+const MAX_AUDIO_SAMPLE_RATE: u32 = 768_000;
+const MAX_AUDIO_CHANNELS: usize = 64;
+const MAX_AUDIO_FRAMES: usize = 120_000_000;
+const MAX_AUDIO_SAMPLES: usize = MAX_AUDIO_FRAMES * 2;
+const MAX_ANALYSE_FRAMES: usize = 12 * 192_000;
+const MAX_INITIAL_CAPACITY: usize = 65_536;
+
+fn sample_puffer_bereiten<'a>(
+    puf: &'a mut Option<symphonia::core::audio::SampleBuffer<f32>>,
+    b: &symphonia::core::audio::AudioBufferRef<'_>,
+    k: usize,
+) -> Option<&'a mut symphonia::core::audio::SampleBuffer<f32>> {
+    let spec = *b.spec();
+    let benoetigte_frames = b.capacity().max(b.frames());
+    if benoetigte_frames > MAX_AUDIO_FRAMES {
+        return None;
+    }
+    let benoetigte_samples = benoetigte_frames.checked_mul(k).filter(|&n| n <= MAX_AUDIO_SAMPLES)?;
+    if puf.as_ref().is_none_or(|sb| sb.capacity() < benoetigte_samples) {
+        *puf = Some(symphonia::core::audio::SampleBuffer::<f32>::new(benoetigte_frames as u64, spec));
+    }
+    puf.as_mut()
+}
+
 fn wav_mono_lesen(pfad: &Path, max_s: f64) -> Option<(u32, Vec<f32>, f64)> {
+    if !(max_s.is_finite() && max_s > 0.0) {
+        return None;
+    }
     let mut r = hound::WavReader::open(pfad).ok()?;
     let spec = r.spec();
     let rate = spec.sample_rate;
-    let k = spec.channels.max(1) as usize;
-    if rate == 0 {
+    let k = spec.channels as usize;
+    if rate == 0 || rate > MAX_AUDIO_SAMPLE_RATE || k == 0 || k > MAX_AUDIO_CHANNELS {
         return None;
     }
-    let max_frames = (max_s * rate as f64).ceil() as usize;
-    let mut mono = Vec::with_capacity(max_frames.min(rate as usize * 12));
+    let bytes_per_sample = match spec.sample_format {
+        hound::SampleFormat::Float => {
+            if spec.bits_per_sample != 32 {
+                return None;
+            }
+            4usize
+        }
+        hound::SampleFormat::Int => {
+            if spec.bits_per_sample == 0 || spec.bits_per_sample > 32 {
+                return None;
+            }
+            (spec.bits_per_sample as usize).div_ceil(8).max(1)
+        }
+    };
+    let max_frames = ((max_s * rate as f64).ceil() as usize).min(MAX_ANALYSE_FRAMES);
+    if max_frames == 0 {
+        return None;
+    }
+    let bytes_per_frame = k.saturating_mul(bytes_per_sample).max(1);
+    let datei_frames = std::fs::metadata(pfad).map(|m| m.len() as usize / bytes_per_frame).unwrap_or(0);
+    let anfang_kap = max_frames.min(r.duration() as usize).min(datei_frames).min(MAX_INITIAL_CAPACITY);
+    let mut mono = Vec::with_capacity(anfang_kap);
     let mut sum = 0.0f32;
     let mut ch = 0usize;
     let inv_k = 1.0 / k as f32;
@@ -316,8 +363,7 @@ fn wav_mono_lesen(pfad: &Path, max_s: f64) -> Option<(u32, Vec<f32>, f64)> {
             }
         }
         hound::SampleFormat::Int => {
-            let bits = spec.bits_per_sample.clamp(1, 32);
-            let skala = 1.0 / (1u64 << (bits - 1)) as f32;
+            let skala = 1.0 / (1u64 << (spec.bits_per_sample - 1)) as f32;
             for s in r.samples::<i32>() {
                 let v = match s {
                     Ok(v) => v as f32 * skala,
@@ -352,6 +398,9 @@ fn symphonia_mono_lesen(pfad: &Path, max_s: f64) -> Option<(u32, Vec<f32>, f64)>
     use symphonia::core::meta::MetadataOptions;
     use symphonia::core::probe::Hint;
 
+    if !(max_s.is_finite() && max_s > 0.0) {
+        return None;
+    }
     let datei = File::open(pfad).ok()?;
     let mss = MediaSourceStream::new(Box::new(datei), Default::default());
     let mut hint = Hint::new();
@@ -362,11 +411,20 @@ fn symphonia_mono_lesen(pfad: &Path, max_s: f64) -> Option<(u32, Vec<f32>, f64)>
     let mut format = probe.format;
     let spur = format.tracks().iter().find(|t| t.codec_params.codec != CODEC_TYPE_NULL)?;
     let spur_id = spur.id;
+    if let Some(r) = spur.codec_params.sample_rate
+        && (r == 0 || r > MAX_AUDIO_SAMPLE_RATE)
+    {
+        return None;
+    }
+    if let Some(c) = spur.codec_params.channels
+        && (c.count() == 0 || c.count() > MAX_AUDIO_CHANNELS)
+    {
+        return None;
+    }
     let mut rate = spur.codec_params.sample_rate.unwrap_or(48_000);
     let mut dec = symphonia::default::get_codecs().make(&spur.codec_params, &DecoderOptions::default()).ok()?;
     let mut mono = Vec::new();
     let mut puf: Option<SampleBuffer<f32>> = None;
-    let max_frames = (max_s * rate.max(1) as f64).ceil() as usize;
     loop {
         let paket = match format.next_packet() {
             Ok(p) => p,
@@ -379,19 +437,29 @@ fn symphonia_mono_lesen(pfad: &Path, max_s: f64) -> Option<(u32, Vec<f32>, f64)>
         match dec.decode(&paket) {
             Ok(b) => {
                 let spec = *b.spec();
+                if spec.rate == 0 || spec.rate > MAX_AUDIO_SAMPLE_RATE {
+                    return None;
+                }
+                let k = spec.channels.count();
+                if k == 0 || k > MAX_AUDIO_CHANNELS {
+                    return None;
+                }
                 rate = spec.rate;
-                let k = spec.channels.count().max(1);
-                let sb = match &mut puf {
-                    Some(sb) if sb.capacity() >= b.capacity() => sb,
-                    _ => puf.insert(SampleBuffer::<f32>::new(b.capacity() as u64, spec)),
-                };
+                if b.frames() == 0 {
+                    continue;
+                }
+                let max_frames = ((max_s * rate as f64).ceil() as usize).min(MAX_ANALYSE_FRAMES);
+                if max_frames == 0 {
+                    return None;
+                }
+                let sb = sample_puffer_bereiten(&mut puf, &b, k)?;
                 sb.copy_interleaved_ref(b);
                 let inv_k = 1.0 / k as f32;
-                for frame in sb.samples().chunks(k) {
+                for frame in sb.samples().chunks_exact(k) {
                     let s: f32 = frame.iter().map(|&v| if v.is_finite() { v } else { 0.0 }).sum::<f32>() * inv_k;
                     mono.push(s);
                     if mono.len() >= max_frames {
-                        let d = mono.len() as f64 / rate.max(1) as f64;
+                        let d = mono.len() as f64 / rate as f64;
                         return Some((rate, mono, d));
                     }
                 }
@@ -403,7 +471,7 @@ fn symphonia_mono_lesen(pfad: &Path, max_s: f64) -> Option<(u32, Vec<f32>, f64)>
     if mono.is_empty() {
         return None;
     }
-    let d = mono.len() as f64 / rate.max(1) as f64;
+    let d = mono.len() as f64 / rate as f64;
     Some((rate, mono, d))
 }
 
@@ -1114,5 +1182,27 @@ mod tests {
         let (bh, ch) = spektrum_analysieren(&hoch, sr);
         assert!(bt[0] > 0.8 && ct < 150.0, "Sub-Band: {bt:?}, centroid={ct}");
         assert!(bh[5] > 0.8 && ch > 7000.0, "High-Band: {bh:?}, centroid={ch}");
+    }
+
+    #[test]
+    fn sample_puffer_waechst_bei_stereo_blockgroessenwechsel() {
+        use symphonia::core::audio::{AudioBuffer, AudioBufferRef, Channels, Signal, SignalSpec};
+        let spec = SignalSpec::new(48_000, Channels::FRONT_LEFT | Channels::FRONT_RIGHT);
+        let mut puf = None;
+
+        let mut b1 = AudioBuffer::<f32>::new(1024, spec);
+        b1.render_reserved(Some(1024));
+        let r1 = AudioBufferRef::F32(std::borrow::Cow::Borrowed(&b1));
+        let sb1 = sample_puffer_bereiten(&mut puf, &r1, 2).unwrap();
+        assert_eq!(sb1.capacity(), 2048);
+        sb1.copy_interleaved_ref(r1);
+
+        let mut b2 = AudioBuffer::<f32>::new(2048, spec);
+        b2.render_reserved(Some(2048));
+        let r2 = AudioBufferRef::F32(std::borrow::Cow::Borrowed(&b2));
+        let sb2 = sample_puffer_bereiten(&mut puf, &r2, 2).unwrap();
+        assert!(sb2.capacity() >= 4096);
+        sb2.copy_interleaved_ref(r2);
+        assert_eq!(sb2.samples().len(), 4096);
     }
 }
