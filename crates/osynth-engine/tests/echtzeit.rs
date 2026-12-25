@@ -383,3 +383,31 @@ fn tempo_karte_reserviert_nichts() {
     assert!(klick, "es klingt etwas");
     assert_eq!(violation_count() - vorher, 0, "Reservierungen im Audio-Kern mit Tempo-Karte");
 }
+
+/// Paralleler `DspPool`-Pfad (>= 4 Spuren, >= 8 eigene Geräte) reserviert im Audio-Thread nichts.
+#[test]
+fn dsp_pool_pfad_reserviert_nichts() {
+    let d = ordner("echtzeit-dsp-pool");
+    let s = wav(&d, "ton.wav", &gleich(0.15, -0.15, 1.0), SR);
+    let mut p = Projekt::neu("DspPool", 120.0);
+    for idx in 0..6 {
+        let t = p.spur_hinzufuegen(&format!("S{idx}"), SpurArt::Audio);
+        let mut c = AudioClip::neu(s.clone());
+        c.wiederholen = true;
+        t.clip_hinzufuegen("Clip", 0.0, 16.0, ClipInhalt::Audio(c));
+        t.kanal.eigenes_geraet_hinzufuegen(EigenArt::KanalEq);
+        t.kanal.eigenes_geraet_hinzufuegen(EigenArt::Kompressor);
+    }
+    let mut ps = pruefstand(&d);
+    starten(&mut ps, &p);
+    let mut l = vec![0f32; 256];
+    let mut r = vec![0f32; 256];
+    let vorher = violation_count();
+    for _ in 0..200 {
+        ps.pflegen();
+        assert_no_alloc(|| ps.block(&mut l, &mut r));
+        assert!(l.iter().chain(r.iter()).all(|x| x.is_finite()));
+    }
+    assert_eq!(violation_count() - vorher, 0, "Reservierungen im parallelen DspPool-Audio-Pfad");
+    assert!(l.iter().any(|x| x.abs() > 0.01), "Ausgang ist unerwartet still");
+}
