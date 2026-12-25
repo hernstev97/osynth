@@ -552,7 +552,7 @@ pub fn so_path(bundle: &str) -> Result<String, String> {
 
 fn parse_cid(s: &str) -> Option<TUID> {
     let s = s.trim();
-    if s.len() != 32 {
+    if s.len() != 32 || !s.is_ascii() {
         return None;
     }
     let mut t: TUID = [0; 16];
@@ -620,7 +620,7 @@ unsafe impl Send for Vst3Audio {}
 
 pub fn load(bundle: &str, cid_hex: Option<&str>, sr: f64, rl: RunLoopRef) -> Result<(Box<dyn MainSide>, Box<dyn AudioProc>), String> {
     let so = so_path(bundle)?;
-    let cso = CString::new(so.clone()).unwrap();
+    let cso = CString::new(so.clone()).map_err(|e| format!("Ungültiger Bibliothekspfad: {e}"))?;
     let handle = unsafe { libc::dlopen(cso.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
     if handle.is_null() {
         return Err(format!("dlopen {so}: {}", unsafe { CStr::from_ptr(libc::dlerror()) }.to_string_lossy()));
@@ -1314,5 +1314,22 @@ impl AudioProc for Vst3Audio {
             self.ctx.projectTimeSamples += n as i64;
         }
         self.ctx.continousTimeSamples += n as i64;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_cid_mehrbyte_utf8_ohne_panik() {
+        // 1 + 2 + 29 = 32 Bytes, aber kein ASCII: darf nicht beim Slicing paniken.
+        let non_ascii_32b = format!("aä{}", "a".repeat(29));
+        assert_eq!(non_ascii_32b.len(), 32);
+        assert_eq!(parse_cid(&non_ascii_32b), None);
+
+        // Gültige 32-Hex-Zeichen-CID bleibt unverändert funktionsfähig.
+        let valid = "0123456789abcdefABCDEF0123456789";
+        assert!(parse_cid(valid).is_some());
     }
 }

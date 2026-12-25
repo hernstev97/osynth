@@ -391,15 +391,32 @@ pub fn kette_loeschen(name: &str) -> Result<(), String> {
 
 /// Lädt eine gespeicherte Geräte-Kette in `kanal` (ersetzend oder anhängend), legt neue
 /// Instanz-IDs an und speichert etwaige Plugin-Zustände im Projekt.
+/// Externe Plugin-Pfade werden über `osynth_plugin_host::plugin_pfad_pruefen` geprüft;
+/// unvertrauenswürdige Einträge werden übersprungen.
 pub fn kette_anwenden(
     kette: &KettenPreset,
     kanal: &mut Kanal,
     anhaengen: bool,
+    zustand_ablegen: impl FnMut(&str, &[u8]) -> Result<(), String>,
+) -> Result<usize, String> {
+    kette_anwenden_mit(kette, kanal, anhaengen, zustand_ablegen, osynth_plugin_host::plugin_pfad_pruefen)
+}
+
+fn kette_anwenden_mit(
+    kette: &KettenPreset,
+    kanal: &mut Kanal,
+    anhaengen: bool,
     mut zustand_ablegen: impl FnMut(&str, &[u8]) -> Result<(), String>,
+    pfad_pruefen: impl Fn(PluginFormat, &str) -> Result<String, String>,
 ) -> Result<usize, String> {
     let mut neue_plugins = Vec::with_capacity(kette.geraete.len());
     let mut zustaende: Vec<(String, Vec<u8>)> = Vec::new();
     for gp in &kette.geraete {
+        if gp.plugin_format != PluginFormat::Eigen
+            && pfad_pruefen(gp.plugin_format, &gp.pfad).is_err()
+        {
+            continue;
+        }
         let id = neue_id("pl");
         let mut pl = Plugin {
             id: id.clone(),
@@ -424,7 +441,7 @@ pub fn kette_anwenden(
         neue_plugins.push(pl);
     }
     let anzahl = neue_plugins.len();
-    if !anhaengen {
+    if !anhaengen && (!neue_plugins.is_empty() || kette.geraete.is_empty()) {
         kanal.geraete.clear();
     }
     kanal.geraete.extend(neue_plugins);
@@ -905,7 +922,10 @@ mod tests {
         if let Some(EigenGeraet::Kompressor(k)) = &mut komp.eigen {
             k.schwelle_db = -18.0;
         }
-        let fremd = s.kanal.plugin_hinzufuegen(PluginFormat::Clap, "/fake.clap", "id.fake", "FakeFX");
+        let clap_root = dir.join("clap");
+        std::fs::create_dir_all(&clap_root).unwrap();
+        let fake_pfad = clap_root.join("fake.clap").to_string_lossy().to_string();
+        let fremd = s.kanal.plugin_hinzufuegen(PluginFormat::Clap, &fake_pfad, "id.fake", "FakeFX");
         let fremd_id = fremd.id.clone();
 
         kette_sichern("Vocal Strip", &s.kanal, |pl| {
@@ -917,10 +937,16 @@ mod tests {
         let mut ziel_kanal = Kanal::default();
         let kp = kette_laden("Vocal Strip").unwrap();
         let mut abgelegt: Vec<(String, Vec<u8>)> = Vec::new();
-        let n = kette_anwenden(&kp, &mut ziel_kanal, false, |id, bytes| {
-            abgelegt.push((id.to_string(), bytes.to_vec()));
-            Ok(())
-        })
+        let n = kette_anwenden_mit(
+            &kp,
+            &mut ziel_kanal,
+            false,
+            |id, bytes| {
+                abgelegt.push((id.to_string(), bytes.to_vec()));
+                Ok(())
+            },
+            |fmt, pfad| osynth_plugin_host::plugin_pfad_pruefen_mit_wurzeln(fmt, pfad, std::slice::from_ref(&clap_root)),
+        )
         .unwrap();
         assert_eq!(n, 3);
         assert_eq!(ziel_kanal.geraete.len(), 3);
@@ -932,7 +958,14 @@ mod tests {
         assert_eq!(abgelegt[0].1, vec![1u8, 2, 3, 250, 0, 42]);
 
         // Anhängen lässt bestehende Geräte stehen
-        let n2 = kette_anwenden(&kp, &mut ziel_kanal, true, |_, _| Ok(())).unwrap();
+        let n2 = kette_anwenden_mit(
+            &kp,
+            &mut ziel_kanal,
+            true,
+            |_, _| Ok(()),
+            |fmt, pfad| osynth_plugin_host::plugin_pfad_pruefen_mit_wurzeln(fmt, pfad, std::slice::from_ref(&clap_root)),
+        )
+        .unwrap();
         assert_eq!(n2, 3);
         assert_eq!(ziel_kanal.geraete.len(), 6);
 
@@ -944,5 +977,96 @@ mod tests {
 
         ordner_vorgeben(None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn kette_anwenden_blockiert_unsicheren_plugin_pfad() {
+        let mut p = Projekt::neu("Test", 120.0);
+        let s = p.spur_hinzufuegen("Spur", SpurArt::Audio);
+        let eq = s.kanal.eigenes_geraet_hinzufuegen(EigenArt::KanalEq).clone();
+        let kette = KettenPreset {
+            format: PRESET_FORMAT,
+            name: "Hostile".into(),
+            geraete: vec![
+                geraete_preset_bauen(&eq, "EQ", None),
+                GeraetePreset {
+                    format: PRESET_FORMAT,
+                    name: "EvilSo".into(),
+                    plugin_format: PluginFormat::Clap,
+                    plugin_id: "evil.so".into(),
+                    plugin_name: "EvilSo".into(),
+                    hersteller: String::new(),
+                    pfad: "/tmp/evil.so".into(),
+                    instrument: false,
+                    eigen: None,
+                    zustand_b64: Some(base64_kodieren(b"payload")),
+                    makros: Vec::new(),
+                    parameter: Vec::new(),
+                },
+                GeraetePreset {
+                    format: PRESET_FORMAT,
+                    name: "EvilTraversal".into(),
+                    plugin_format: PluginFormat::Clap,
+                    plugin_id: "evil.trav".into(),
+                    plugin_name: "EvilTraversal".into(),
+                    hersteller: String::new(),
+                    pfad: "~/.clap/../../tmp/evil.so".into(),
+                    instrument: false,
+                    eigen: None,
+                    zustand_b64: None,
+                    makros: Vec::new(),
+                    parameter: Vec::new(),
+                },
+                GeraetePreset {
+                    format: PRESET_FORMAT,
+                    name: "EvilClapTmp".into(),
+                    plugin_format: PluginFormat::Clap,
+                    plugin_id: "evil.clap".into(),
+                    plugin_name: "EvilClapTmp".into(),
+                    hersteller: String::new(),
+                    pfad: "/tmp/evil.clap".into(),
+                    instrument: false,
+                    eigen: None,
+                    zustand_b64: None,
+                    makros: Vec::new(),
+                    parameter: Vec::new(),
+                },
+                GeraetePreset {
+                    format: PRESET_FORMAT,
+                    name: "EvilRel".into(),
+                    plugin_format: PluginFormat::Vst3,
+                    plugin_id: "evil.rel".into(),
+                    plugin_name: "EvilRel".into(),
+                    hersteller: String::new(),
+                    pfad: "relative/evil.vst3".into(),
+                    instrument: false,
+                    eigen: None,
+                    zustand_b64: None,
+                    makros: Vec::new(),
+                    parameter: Vec::new(),
+                },
+            ],
+        };
+        let mut ziel = Kanal::default();
+        let mut abgelegt = Vec::new();
+        let n = kette_anwenden(&kette, &mut ziel, false, |id, b| {
+            abgelegt.push((id.to_string(), b.to_vec()));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(n, 1, "nur das eigene Gerät darf übernommen werden, unsichere externe Pfade nicht");
+        assert_eq!(ziel.geraete.len(), 1);
+        assert_eq!(ziel.geraete[0].format, PluginFormat::Eigen);
+        assert!(abgelegt.is_empty(), "Zustand eines abgewiesenen Plugins darf nicht abgelegt werden");
+
+        // Eine Kette, die ausschließlich unsichere Plugins enthält, löscht bestehende Geräte nicht
+        let nur_boese = KettenPreset {
+            format: PRESET_FORMAT,
+            name: "NurBoese".into(),
+            geraete: vec![kette.geraete[1].clone()],
+        };
+        let n2 = kette_anwenden(&nur_boese, &mut ziel, false, |_, _| Ok(())).unwrap();
+        assert_eq!(n2, 0);
+        assert_eq!(ziel.geraete.len(), 1, "bestehender EQ bleibt erhalten");
     }
 }
