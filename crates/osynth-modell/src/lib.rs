@@ -24,6 +24,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+mod endlich;
+use endlich::EndlichPruefer;
 mod midi_regler;
 pub use midi_regler::{PITCHBEND_MAX, PITCHBEND_MITTE, ReglerArt, ReglerPunkt, ReglerSpur};
 // OSY-26: Step-Sequencer (Muster, Zeilen, Drum-Kit)
@@ -1270,14 +1272,18 @@ impl Projekt {
         s
     }
 
-    /// Wie [`als_json`](Self::als_json), prüft aber zusätzlich, dass das erzeugte JSON
-    /// frei von unlesbaren `NaN`/`Inf`-Werten (die `serde_json` als `null` schreibt) ist
-    /// und sich verlustfrei wieder mit [`aus_json`](Self::aus_json) einlesen lässt.
+    /// Wie [`als_json`](Self::als_json), prüft aber zusätzlich beim Serialisieren, dass kein
+    /// `f32`/`f64`-Feld unlesbares `NaN`/`Inf` (das `serde_json` still als `null` schriebe)
+    /// enthält. Erzeugt byte-gleiches JSON zu [`als_json`](Self::als_json), ohne das Dokument
+    /// ein zweites Mal parsen zu müssen.
     pub fn als_json_geprueft(&self) -> Result<String, String> {
-        let json = self.als_json();
-        Projekt::aus_json(&json)
-            .map_err(|e| format!("Projekt enthält ungültige Werte (z. B. NaN/Inf) und wäre nicht wieder lesbar: {e}"))?;
-        Ok(json)
+        let mut buf = Vec::new();
+        let mut json_ser = serde_json::Serializer::pretty(&mut buf);
+        self.serialize(EndlichPruefer(&mut json_ser)).map_err(|e| {
+            format!("Projekt enthält ungültige Werte (z. B. NaN/Inf) und wäre nicht wieder lesbar: {e}")
+        })?;
+        buf.push(b'\n');
+        String::from_utf8(buf).map_err(|e| format!("Ungültiges UTF-8 im Projekt-JSON: {e}"))
     }
 
     pub fn aus_json(text: &str) -> Result<Self, serde_json::Error> {

@@ -109,8 +109,12 @@ pub(crate) fn schreiben_falls_anders(
     ziel: &Path,
     inhalt: &[u8],
 ) -> io::Result<bool> {
-    match fs::read(ziel) {
-        Ok(alt) if alt == inhalt => Ok(false),
-        _ => atomar_schreiben(tmp_ordner, ziel, inhalt).map(|_| true),
+    if let Ok(meta) = fs::metadata(ziel)
+        && meta.len() == inhalt.len() as u64
+        && let Ok(alt) = fs::read(ziel)
+        && alt == inhalt
+    {
+        return Ok(false);
     }
+    atomar_schreiben(tmp_ordner, ziel, inhalt).map(|_| true)
 }

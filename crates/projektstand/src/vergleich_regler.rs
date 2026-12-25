@@ -3,8 +3,10 @@
 //!
 //! Regler-Spuren werden über Regler und MIDI-Kanal zugeordnet. Punkte haben keine IDs: Vergleich
 //! als Menge wie bei den Noten (ein weggefallener und ein neuer Punkt ergeben „geändert“).
-use crate::vergleich::Art;
-use osynth_modell::{MidiClip, ReglerPunkt, ReglerSpur};
+use std::collections::{HashMap, HashSet};
+
+use crate::vergleich::{Art, f64_schluessel, mengen_unterschied};
+use osynth_modell::{MidiClip, ReglerArt, ReglerPunkt, ReglerSpur};
 
 fn name(r: &ReglerSpur) -> String {
     if r.kanal == 0 { r.art.name() } else { format!("{} (Kanal {})", r.art.name(), r.kanal + 1) }
@@ -21,30 +23,28 @@ pub(crate) fn aenderungen(spur: &str, clip: &str, alt: &MidiClip, neu: &MidiClip
         return aus;
     }
     let wo = format!("in ‚{clip}‘ ({spur})");
-    let belegt = |m: &MidiClip| -> Vec<ReglerSpur> {
-        let mut v: Vec<ReglerSpur> = m.regler.iter().filter(|r| !r.punkte.is_empty()).cloned().collect();
+    fn belegt(m: &MidiClip) -> Vec<&ReglerSpur> {
+        let mut v: Vec<&ReglerSpur> = m.regler.iter().filter(|r| !r.punkte.is_empty()).collect();
         v.sort_by_key(|r| (r.art, r.kanal));
         v
-    };
+    }
     let (a, n) = (belegt(alt), belegt(neu));
+    let mut a_map: HashMap<(ReglerArt, u8), &ReglerSpur> = HashMap::with_capacity(a.len());
+    for x in &a {
+        a_map.entry((x.art, x.kanal)).or_insert(*x);
+    }
+    let n_set: HashSet<(ReglerArt, u8)> = n.iter().map(|r| (r.art, r.kanal)).collect();
     for r in &n {
-        match a.iter().find(|x| x.art == r.art && x.kanal == r.kanal) {
+        match a_map.get(&(r.art, r.kanal)).copied() {
             None => aus.push((Art::Neu, format!("{} neu {wo}: {}", name(r), punkte(r.punkte.len())))),
             Some(x) if x.punkte != r.punkte => {
-                let mut uebrig: Vec<&ReglerPunkt> = x.punkte.iter().collect();
-                let mut dazu = 0usize;
-                for p in &r.punkte {
-                    match uebrig.iter().position(|q| *q == p) {
-                        Some(i) => {
-                            uebrig.swap_remove(i);
-                        }
-                        None => dazu += 1,
-                    }
-                }
-                let weg = uebrig.len();
-                let geaendert = dazu.min(weg);
-                let (dazu, weg) = (dazu - geaendert, weg - geaendert);
-                let teile: Vec<(usize, &str)> = [(dazu, "neu"), (geaendert, "geändert"), (weg, "gelöscht")].into_iter().filter(|t| t.0 > 0).collect();
+                let (dazu, geaendert, weg) = mengen_unterschied(&x.punkte, &r.punkte, |p: &ReglerPunkt| {
+                    f64_schluessel(p.zeit).map(|z| (z, p.wert))
+                });
+                let teile: Vec<(usize, &str)> = [(dazu, "neu"), (geaendert, "geändert"), (weg, "gelöscht")]
+                    .into_iter()
+                    .filter(|t| t.0 > 0)
+                    .collect();
                 if teile.is_empty() {
                     continue; // nur die Reihenfolge gleichzeitiger Punkte
                 }
@@ -65,7 +65,7 @@ pub(crate) fn aenderungen(spur: &str, clip: &str, alt: &MidiClip, neu: &MidiClip
             Some(_) => {}
         }
     }
-    for x in a.iter().filter(|x| !n.iter().any(|r| r.art == x.art && r.kanal == x.kanal)) {
+    for x in a.iter().filter(|x| !n_set.contains(&(x.art, x.kanal))) {
         aus.push((Art::Geloescht, format!("{} gelöscht {wo}", name(x))));
     }
     aus

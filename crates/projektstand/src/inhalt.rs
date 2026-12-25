@@ -76,15 +76,23 @@ impl Objektlager {
     /// Legt Bytes ab. Gibt die Prüfsumme zurück und ob das Objekt neu war.
     pub fn ablegen_bytes(&self, bytes: &[u8]) -> Ergebnis<(Inhalt, bool)> {
         let inhalt = Inhalt::von_bytes(bytes);
-        if self.pruefen(&inhalt)
+        let neu = self.ablegen_bytes_mit_inhalt(bytes, &inhalt)?;
+        Ok((inhalt, neu))
+    }
+
+    /// Wie [`ablegen_bytes`](Self::ablegen_bytes), aber mit bereits berechneter Prüfsumme
+    /// (spart erneutes BLAKE3-Hashen derselben Bytes).
+    pub fn ablegen_bytes_mit_inhalt(&self, bytes: &[u8], inhalt: &Inhalt) -> Ergebnis<bool> {
+        debug_assert_eq!(Inhalt::von_bytes(bytes), *inhalt);
+        if self.pruefen(inhalt)
             == (Objektzustand::InOrdnung {
                 bytes: bytes.len() as u64,
             })
         {
-            return Ok((inhalt, false));
+            return Ok(false);
         }
         let (tmp, mut f) = datei::tmp_datei(&self.tmp()).mit_pfad(self.tmp())?;
-        let ziel = self.pfad(&inhalt);
+        let ziel = self.pfad(inhalt);
         let r = f
             .write_all(bytes)
             .and_then(|_| datei::abschliessen(&tmp, f, &ziel, true));
@@ -92,7 +100,7 @@ impl Objektlager {
             let _ = fs::remove_file(&tmp);
         }
         r.mit_pfad(&ziel)?;
-        Ok((inhalt, true))
+        Ok(true)
     }
 
     /// Übernimmt eine Datei (z. B. ein Sample) ins Lager. Wird beim Kopieren gleich

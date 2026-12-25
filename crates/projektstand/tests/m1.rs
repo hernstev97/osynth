@@ -820,3 +820,107 @@ fn klartext_varispeed() {
     assert_eq!(texte(&vergleiche(&c, &d)), ["Varispeed aus", "Varispeed-Anzeige: Prozent → Tempo"]);
     assert!(vergleiche(&d, &d).is_empty());
 }
+
+/// Multiset-Vergleich für Noten und MIDI-Regler: `-0.0 == +0.0`, `NaN != NaN`, Duplikate,
+/// reine Umordnung und große Clips mit vielen Spuren/Clips.
+#[test]
+fn noten_und_regler_multiset_randfaelle() {
+    use projektstand::modell::{ReglerArt, ReglerPunkt, ReglerSpur};
+    let mut a = Projekt::neu("Rand", 120.0);
+    let spur = a.spur_hinzufuegen("Piano", SpurArt::Midi);
+    let mut noten = Vec::new();
+    for i in 0..200 {
+        noten.push(note(48 + (i % 24) as u8, i as f64 * 0.25));
+    }
+    // Identische Duplikate + +0.0
+    noten.push(note(60, 0.0));
+    noten.push(note(60, 0.0));
+    let mut punkte = Vec::new();
+    for i in 0..100 {
+        punkte.push(ReglerPunkt { zeit: i as f64 * 0.5, wert: (i % 128) as u16 });
+    }
+    punkte.push(ReglerPunkt { zeit: 0.0, wert: 64 });
+    punkte.push(ReglerPunkt { zeit: 0.0, wert: 64 });
+    spur.clip_hinzufuegen(
+        "Take",
+        0.0,
+        64.0,
+        ClipInhalt::Midi(MidiClip {
+            noten,
+            regler: vec![ReglerSpur { art: ReglerArt::MODULATION, kanal: 0, punkte }],
+            skala: None,
+        }),
+    );
+
+    // 1a. `-0.0` statt `+0.0` in gleicher Reihenfolge: semantisch gleich -> keine Änderungen
+    let mut b_null = a.clone();
+    if let ClipInhalt::Midi(m) = &mut b_null.spuren[0].clips[0].inhalt {
+        for n in &mut m.noten {
+            if n.start == 0.0 {
+                n.start = -0.0;
+            }
+        }
+        for p in &mut m.regler[0].punkte {
+            if p.zeit == 0.0 {
+                p.zeit = -0.0;
+            }
+        }
+    }
+    assert_eq!(texte(&vergleiche(&a, &b_null)), Vec::<String>::new(), "-0.0 ist gleich +0.0");
+
+    // 1b. Reine Umordnung + `-0.0` statt `+0.0`: Noten-/Regler-Menge unverändert
+    // (Vollständigkeits-Fallback meldet nur „Einstellungen geändert“, aber 0 Noten-/Regler-Änderungen)
+    let mut b = b_null.clone();
+    if let ClipInhalt::Midi(m) = &mut b.spuren[0].clips[0].inhalt {
+        m.noten.reverse();
+        m.regler[0].punkte.reverse();
+    }
+    assert_eq!(
+        texte(&vergleiche(&a, &b)),
+        ["Clip ‚Take‘ auf ‚Piano‘: Einstellungen geändert"],
+        "reine Umordnung darf keine Noten- oder Regler-Änderung zählen"
+    );
+
+    // 2. Duplikate gezählt: eines von zwei Duplikaten ändern + 2 neue + 1 gelöscht
+    let mut c = b.clone();
+    if let ClipInhalt::Midi(m) = &mut c.spuren[0].clips[0].inhalt {
+        // Das letzte Element (vorher erstes Duplikat bei 0.0) auf andere Tonhöhe setzen -> 1 geändert
+        m.noten[0].tonhoehe = 77;
+        // 2 neue hinzufügen, 1 löschen -> netto +1 neu, +1 geändert (insgesamt 1 neu, 2 geändert)
+        m.noten.pop();
+        m.noten.push(note(90, 99.0));
+        m.noten.push(note(91, 100.0));
+        // Regler: 1 Duplikat geändert + 1 gelöscht
+        m.regler[0].punkte[0].wert = 127;
+        m.regler[0].punkte.pop();
+    }
+    assert_eq!(
+        texte(&vergleiche(&a, &c)),
+        [
+            "1 Note neu und 2 geändert in ‚Take‘ (Piano)",
+            "Modulation: 1 Punkt geändert und 1 gelöscht in ‚Take‘ (Piano)",
+        ]
+    );
+
+    // 3. NaN-Semantik (gemäß PartialEq: NaN != NaN -> bleibt als geändert sichtbar)
+    let mut d1 = Projekt::neu("NaN", 120.0);
+    d1.spur_hinzufuegen("S", SpurArt::Midi).clip_hinzufuegen(
+        "C",
+        0.0,
+        4.0,
+        ClipInhalt::Midi(MidiClip {
+            noten: vec![note(60, f64::NAN)],
+            regler: vec![ReglerSpur {
+                art: ReglerArt::SUSTAIN,
+                kanal: 0,
+                punkte: vec![ReglerPunkt { zeit: f64::NAN, wert: 127 }],
+            }],
+            skala: None,
+        }),
+    );
+    let d2 = d1.clone();
+    assert_eq!(
+        texte(&vergleiche(&d1, &d2)),
+        ["1 Note geändert in ‚C‘ (S)", "Sustain: 1 Punkt geändert in ‚C‘ (S)"]
+    );
+}

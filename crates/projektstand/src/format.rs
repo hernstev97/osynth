@@ -30,6 +30,14 @@ fn eins() -> u32 {
 
 /// Liest ein Projekt in einem beliebigen bekannten Format.
 pub fn projekt_lesen(bytes: &[u8]) -> Ergebnis<Projekt> {
+    // Einmal-Durchlauf für das aktuelle Format (Format 2..=FORMAT): `Projekt::format` hat
+    // keinen Default, daher fallen Format 1 (ohne Feld oder format == 1) sowie inkompatible
+    // neuere Formate sauber in den Kopf-Fallback zurück.
+    match serde_json::from_slice::<Projekt>(bytes) {
+        Ok(p) if (2..=FORMAT).contains(&p.format) => return Ok(p),
+        Ok(p) if p.format > FORMAT => return Err(Fehler::FormatZuNeu(p.format)),
+        Ok(_) | Err(_) => {}
+    }
     let kopf: Kopf = serde_json::from_slice(bytes)?;
     match kopf.format {
         0 | 1 => Ok(anheben(serde_json::from_slice::<Projekt1>(bytes)?)),
