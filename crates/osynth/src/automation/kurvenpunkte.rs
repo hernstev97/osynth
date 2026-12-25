@@ -21,6 +21,7 @@ use crate::raster::{RasterWahl, Zeitachse};
 use crate::theme;
 use eframe::egui::{self, Align2, Color32, CursorIcon, Id, Mesh, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 use osynth_modell::{Kurvenform, Punkt, Zeitkarte};
+use std::collections::HashSet;
 
 /// Werkzeug in der Kurve.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,8 +104,20 @@ pub fn wert_von(rect: Rect, y: f32) -> f64 {
 
 #[derive(Clone, Debug)]
 enum Ziehen {
-    Punkte { start: Pos2, urspruenge: Vec<Punkt>, griff: usize },
-    Gummiband { start: Pos2, vorher: Vec<usize> },
+    Punkte {
+        start: Pos2,
+        /// (Index, ursprünglicher Schlag, ursprünglicher Wert) aller gewählten Punkte
+        ausgewaehlt: Vec<(usize, f64, f64)>,
+        griff: usize,
+        griff_schlag: f64,
+        dx_min: f64,
+        dx_max: f64,
+    },
+    Gummiband {
+        start: Pos2,
+        vorher: Vec<usize>,
+        vorher_set: HashSet<usize>,
+    },
     Bereich { anker: f64 },
     Zeichnen { von: f64, letzter: f64 },
     Linie { von: (f64, f64) },
@@ -160,12 +173,17 @@ impl Editor {
         if self.auswahl.is_empty() {
             return false;
         }
+        let mut weg = vec![false; punkte.len()];
+        for &idx in &self.auswahl {
+            if let Some(b) = weg.get_mut(idx) {
+                *b = true;
+            }
+        }
         let mut i = 0;
-        let weg = &self.auswahl;
         punkte.retain(|_| {
             let k = i;
             i += 1;
-            !weg.contains(&k)
+            !weg[k]
         });
         self.auswahl.clear();
         self.bereich = None;
@@ -178,8 +196,14 @@ impl Editor {
 
     fn treffer(f: &Flaeche, punkte: &[Punkt], m: Pos2) -> Treffer {
         // nächster Punkt in Greifweite (der spätere gewinnt bei gleichem Abstand: oben liegt der Sprung)
+        // `punkte` ist nach `schlag` sortiert → Binärsuche auf das horizontale Greiffester O(log N)
+        let min_s = f.achse.schlag(m.x - GREIF_PUNKT - 1.0 - f.rect.min.x);
+        let max_s = f.achse.schlag(m.x + GREIF_PUNKT + 1.0 - f.rect.min.x);
+        let lo = punkte.partition_point(|p| p.schlag < min_s);
+        let hi = punkte.partition_point(|p| p.schlag <= max_s);
         let mut best: Option<(usize, f32)> = None;
-        for (i, p) in punkte.iter().enumerate() {
+        for (offset, p) in punkte[lo..hi].iter().enumerate() {
+            let i = lo + offset;
             let d = f.lage(p).distance(m);
             if d <= GREIF_PUNKT && best.is_none_or(|b| d <= b.1) {
                 best = Some((i, d));
@@ -224,7 +248,40 @@ impl Editor {
                         self.auswahl.push(i);
                     }
                     self.bereich = None;
-                    Ziehen::Punkte { start: m, urspruenge: punkte.clone(), griff: i }
+                    let n = punkte.len();
+                    let mut gew = vec![false; n];
+                    for &idx in &self.auswahl {
+                        if let Some(b) = gew.get_mut(idx) {
+                            *b = true;
+                        }
+                    }
+                    // Nachbargrenzen einmalig in O(N) vorwärts + rückwärts berechnen,
+                    // damit jeder Zieh-Schritt O(M) statt O(N³) ist
+                    let mut dx_min = f64::NEG_INFINITY;
+                    let mut dx_max = f64::INFINITY;
+                    let mut prev_ungew: Option<f64> = None;
+                    let mut ausgewaehlt = Vec::with_capacity(self.auswahl.len());
+                    for (idx, p) in punkte.iter().enumerate() {
+                        if !gew[idx] {
+                            prev_ungew = Some(p.schlag);
+                        } else {
+                            if let Some(v) = prev_ungew {
+                                dx_min = dx_min.max(v - p.schlag);
+                            }
+                            dx_min = dx_min.max(-p.schlag);
+                            ausgewaehlt.push((idx, p.schlag, p.wert));
+                        }
+                    }
+                    let mut next_ungew: Option<f64> = None;
+                    for (idx, p) in punkte.iter().enumerate().rev() {
+                        if !gew[idx] {
+                            next_ungew = Some(p.schlag);
+                        } else if let Some(nach) = next_ungew {
+                            dx_max = dx_max.min(nach - p.schlag);
+                        }
+                    }
+                    let griff_schlag = punkte.get(i).map_or(0.0, |p| p.schlag);
+                    Ziehen::Punkte { start: m, ausgewaehlt, griff: i, griff_schlag, dx_min, dx_max }
                 }
                 (Treffer::Strecke(i, _), Modus::Kurve) => Ziehen::Biegen { strecke: i, start: m, form: punkte[i].form, steigt: punkte[i + 1].wert >= punkte[i].wert },
                 (_, Modus::Stift) if mods.shift => Ziehen::Linie { von: (f.einrasten(f.schlag(m.x), frei), f.wert(m.y)) },
@@ -243,7 +300,11 @@ impl Editor {
                     }
                     Ziehen::Bereich { anker: f.einrasten(f.schlag(m.x), frei) }
                 }
-                _ => Ziehen::Gummiband { start: m, vorher: if mods.shift { self.auswahl.clone() } else { Vec::new() } },
+                _ => {
+                    let vorher = if mods.shift { self.auswahl.clone() } else { Vec::new() };
+                    let vorher_set: HashSet<usize> = vorher.iter().copied().collect();
+                    Ziehen::Gummiband { start: m, vorher, vorher_set }
+                }
             });
         }
 
@@ -253,39 +314,35 @@ impl Editor {
         if resp.dragged()
             && let Some(m) = resp.interact_pointer_pos()
         {
-            match self.ziehen.clone() {
-                Some(Ziehen::Punkte { start, urspruenge, griff }) => {
-                    if (m - start).length() > 0.5 && griff < urspruenge.len() {
-                        let g = urspruenge[griff];
+            match &mut self.ziehen {
+                Some(Ziehen::Punkte { start, ausgewaehlt, griff, griff_schlag, dx_min, dx_max }) => {
+                    if (m - *start).length() > 0.5 && *griff < punkte.len() {
                         // der gegriffene Punkt rastet ein, die anderen behalten ihren Abstand
-                        let ziel = f.einrasten(g.schlag + (f.schlag(m.x) - f.schlag(start.x)), frei);
-                        let mut dx = ziel - g.schlag;
-                        // gewählte Punkte überholen ihre Nachbarn nicht
-                        let gew = |i: usize| self.auswahl.contains(&i);
-                        for (i, p) in urspruenge.iter().enumerate().filter(|(i, _)| gew(*i)) {
-                            if let Some(v) = (0..i).rev().find(|j| !gew(*j)) {
-                                dx = dx.max(urspruenge[v].schlag - p.schlag);
-                            }
-                            if let Some(n) = (i + 1..urspruenge.len()).find(|j| !gew(*j)) {
-                                dx = dx.min(urspruenge[n].schlag - p.schlag);
-                            }
-                            dx = dx.max(-p.schlag);
-                        }
+                        let ziel = f.einrasten(*griff_schlag + (f.schlag(m.x) - f.schlag(start.x)), frei);
+                        // gewählte Punkte überholen ihre Nachbarn nicht (vorberechnete Grenzen)
+                        let dx = (ziel - *griff_schlag).min(*dx_max).max(*dx_min);
                         let dy = wert_von(f.rect, m.y) - wert_von(f.rect, start.y);
-                        *punkte = urspruenge.clone();
-                        for (i, p) in punkte.iter_mut().enumerate().filter(|(i, _)| gew(*i)) {
-                            p.schlag = runden(p.schlag + dx);
-                            let w = (urspruenge[i].wert + dy).clamp(0.0, 1.0);
-                            p.wert = runden(if f.schalter { if w >= 0.5 { 1.0 } else { 0.0 } } else { w });
+                        for &(i, orig_schlag, orig_wert) in ausgewaehlt.iter() {
+                            if let Some(p) = punkte.get_mut(i) {
+                                p.schlag = runden(orig_schlag + dx);
+                                let w = (orig_wert + dy).clamp(0.0, 1.0);
+                                p.wert = runden(if f.schalter { if w >= 0.5 { 1.0 } else { 0.0 } } else { w });
+                            }
                         }
                         aw.geaendert = true;
                     }
                 }
-                Some(Ziehen::Gummiband { start, vorher }) => {
-                    let g = Rect::from_two_pos(start, m);
-                    self.auswahl = vorher;
-                    for (i, p) in punkte.iter().enumerate() {
-                        if g.contains(f.lage(p)) && !self.auswahl.contains(&i) {
+                Some(Ziehen::Gummiband { start, vorher, vorher_set }) => {
+                    let g = Rect::from_two_pos(*start, m);
+                    self.auswahl.clear();
+                    self.auswahl.extend_from_slice(vorher);
+                    let min_s = f.achse.schlag(g.min.x - 1.0 - f.rect.min.x);
+                    let max_s = f.achse.schlag(g.max.x + 1.0 - f.rect.min.x);
+                    let lo = punkte.partition_point(|p| p.schlag < min_s);
+                    let hi = punkte.partition_point(|p| p.schlag <= max_s);
+                    for (offset, p) in punkte[lo..hi].iter().enumerate() {
+                        let i = lo + offset;
+                        if g.contains(f.lage(p)) && !vorher_set.contains(&i) {
                             self.auswahl.push(i);
                         }
                     }
@@ -295,30 +352,34 @@ impl Editor {
                     let s = f.einrasten(f.schlag(m.x), frei);
                     let (a, e) = (anker.min(s), anker.max(s));
                     self.bereich = Some((a, e));
-                    self.auswahl = punkte.iter().enumerate().filter(|(_, p)| p.schlag >= a && p.schlag <= e).map(|(i, _)| i).collect();
+                    let lo = punkte.partition_point(|p| p.schlag < a);
+                    let hi = punkte.partition_point(|p| p.schlag <= e);
+                    self.auswahl.clear();
+                    self.auswahl.extend(lo..hi);
                 }
-                Some(Ziehen::Zeichnen { von, letzter }) => {
+                Some(Ziehen::Zeichnen { letzter, .. }) => {
                     let s = runden(f.einrasten(f.schlag(m.x), frei));
-                    let (a, e) = (letzter.min(s), letzter.max(s));
+                    let alt = *letzter;
+                    let (a, e) = (alt.min(s), alt.max(s));
                     // was überfahren wird, ersetzt die neue Linie
-                    punkte.retain(|p| p.schlag < a || p.schlag > e || p.schlag == letzter && letzter != s);
+                    punkte.retain(|p| p.schlag < a || p.schlag > e || p.schlag == alt && alt != s);
                     let i = punkte.partition_point(|p| p.schlag <= s);
                     punkte.insert(i, Punkt::neu(s, runden(f.wert(m.y))));
-                    self.ziehen = Some(Ziehen::Zeichnen { von, letzter: s });
+                    *letzter = s;
                     aw.geaendert = true;
                 }
                 Some(Ziehen::Linie { von }) => {
                     linie = Some((pos2(f.x(von.0), f.y(von.1)), pos2(f.x(f.einrasten(f.schlag(m.x), frei)), f.y(f.wert(m.y)))));
                 }
                 Some(Ziehen::Biegen { strecke, start, form, steigt }) => {
-                    let d = m - start;
-                    if let Some(p) = punkte.get_mut(strecke) {
+                    let d = m - *start;
+                    if let Some(p) = punkte.get_mut(*strecke) {
                         let neu = if d.length() < 3.0 {
-                            form
+                            *form
                         } else if d.y.abs() >= d.x.abs() {
                             // nach oben ziehen wölbt die Strecke nach oben
                             let hoch = (-d.y / BIEGE_WEG).clamp(-1.0, 1.0) as f64;
-                            Kurvenform::Bogen { biegung: runden(if steigt { -hoch } else { hoch }) }
+                            Kurvenform::Bogen { biegung: runden(if *steigt { -hoch } else { hoch }) }
                         } else {
                             Kurvenform::SBogen { biegung: runden((d.x / BIEGE_WEG).clamp(-1.0, 1.0) as f64) }
                         };
@@ -521,36 +582,64 @@ impl Editor {
             }
         } else {
             let zug = kurvenzug(f, punkte);
-            // Fläche unter der Kurve
-            let mut mesh = Mesh::default();
-            let fuell = farbe.gamma_multiply(0.16);
-            let unten = f.rect.max.y;
-            for w in zug.windows(2) {
-                let n = mesh.vertices.len() as u32;
-                for q in [w[0], w[1], pos2(w[1].x, unten), pos2(w[0].x, unten)] {
+            // Fläche unter der Kurve als Dreiecksstreifen über den sichtbaren Ausschnitt
+            if zug.len() >= 2 {
+                let mut mesh = Mesh::default();
+                mesh.vertices.reserve(zug.len() * 2);
+                mesh.indices.reserve((zug.len() - 1) * 6);
+                let fuell = farbe.gamma_multiply(0.16);
+                let unten = f.rect.max.y;
+                for &q in &zug {
                     mesh.colored_vertex(q, fuell);
+                    mesh.colored_vertex(pos2(q.x, unten), fuell);
                 }
-                mesh.add_triangle(n, n + 1, n + 2);
-                mesh.add_triangle(n, n + 2, n + 3);
+                for k in 0..(zug.len() - 1) as u32 {
+                    let a = k * 2;
+                    mesh.add_triangle(a, a + 2, a + 3);
+                    mesh.add_triangle(a, a + 3, a + 1);
+                }
+                p.add(Shape::mesh(mesh));
             }
-            p.add(Shape::mesh(mesh));
             p.add(Shape::line(zug, Stroke::new(1.6, farbe)));
         }
         if let Some((a, b)) = linie {
             p.line_segment([a, b], Stroke::new(1.6, theme::t_hi()));
         }
-        // Punkte
+        // Punkte (nur sichtbarer Zeitbereich via Binärsuche + O(1)-Auswahlmaske)
         let sichtbar = f.rect.expand(PUNKT_R + 2.0);
-        for (i, q) in punkte.iter().enumerate() {
+        let min_s = f.achse.schlag(sichtbar.min.x - f.rect.min.x);
+        let max_s = f.achse.schlag(sichtbar.max.x - f.rect.min.x);
+        let lo = punkte.partition_point(|q| q.schlag < min_s);
+        let hi = punkte.partition_point(|q| q.schlag <= max_s);
+        let gew_fenster = if f.aktiv && hi > lo && self.auswahl.len() > 8 {
+            let mut m = vec![false; hi - lo];
+            for &idx in &self.auswahl {
+                if idx >= lo && idx < hi {
+                    m[idx - lo] = true;
+                }
+            }
+            Some(m)
+        } else {
+            None
+        };
+        let punkt_rand = Stroke::new(1.5, theme::app());
+        let farbe_gew = theme::amber();
+        let farbe_norm = if f.gedimmt { theme::t_2() } else { theme::t_hi() };
+        for (offset, q) in punkte[lo..hi].iter().enumerate() {
+            let i = lo + offset;
             let l = f.lage(q);
             if !sichtbar.contains(l) {
                 continue;
             }
-            let gewaehlt = f.aktiv && self.auswahl.contains(&i);
+            let gewaehlt = f.aktiv
+                && match &gew_fenster {
+                    Some(m) => m[offset],
+                    None => self.auswahl.contains(&i),
+                };
             let hover = unter_maus == Some(Treffer::Punkt(i));
             let r = if gewaehlt || hover { PUNKT_R + 1.0 } else { PUNKT_R };
-            let fuell = if gewaehlt { theme::amber() } else if f.gedimmt { theme::t_2() } else { theme::t_hi() };
-            p.circle(l, r, fuell, Stroke::new(1.5, theme::app()));
+            let fuell = if gewaehlt { farbe_gew } else { farbe_norm };
+            p.circle(l, r, fuell, punkt_rand);
         }
         if let Some(g) = band {
             p.rect_filled(g, 0.0, theme::deckend(theme::WEISS, 0.06));
@@ -580,27 +669,85 @@ impl Editor {
     }
 }
 
-/// Die Kurve als Linienzug über die ganze Breite der Fläche.
+/// Die Kurve als Linienzug über den sichtbaren Bereich der Fläche (O(V + log N)
+/// mit je einem Nachbarpunkt links/rechts und exakter Kanten-Interpolation).
 fn kurvenzug(f: &Flaeche, punkte: &[Punkt]) -> Vec<Pos2> {
     let (links, rechts) = (f.rect.min.x, f.rect.max.x);
-    let mut zug: Vec<Pos2> = Vec::with_capacity(punkte.len() * 2 + 2);
-    let erster = f.lage(&punkte[0]);
-    if erster.x > links {
-        zug.push(pos2(links, erster.y));
+    let links_x = links - 2.0;
+    let rechts_x = rechts + 2.0;
+    let links_s = f.achse.schlag(links_x - f.rect.min.x);
+    let rechts_s = f.achse.schlag(rechts_x - f.rect.min.x);
+
+    let first_in = punkte.partition_point(|p| p.schlag < links_s);
+    let last_in = punkte.partition_point(|p| p.schlag <= rechts_s);
+
+    // Alle Punkte rechts außerhalb des Sichtbereichs: waagrechte Linie auf Höhe des ersten Punkts
+    if last_in == 0 {
+        let y = f.y(punkte[0].wert);
+        return vec![pos2(links, y), pos2(rechts, y)];
     }
-    for (i, a) in punkte.iter().enumerate() {
-        let la = f.lage(a);
-        zug.push(la);
-        let Some(b) = punkte.get(i + 1) else { break };
-        let lb = f.lage(b);
-        // außerhalb des Sichtbaren: nur die Endpunkte
-        if lb.x < links - 1.0 || la.x > rechts + 1.0 {
-            continue;
+    // Alle Punkte links außerhalb des Sichtbereichs: waagrechte Linie auf Höhe des letzten Punkts
+    if first_in == punkte.len() {
+        let y = f.y(punkte[punkte.len() - 1].wert);
+        return vec![pos2(links, y), pos2(rechts, y)];
+    }
+
+    let start = first_in.saturating_sub(1);
+    let end = (last_in + 1).min(punkte.len());
+    let ausschnitt = &punkte[start..end];
+
+    let mut zug: Vec<Pos2> = Vec::with_capacity(ausschnitt.len() * 2 + 2);
+    if start == 0 {
+        let erster = f.lage(&ausschnitt[0]);
+        if erster.x > links {
+            zug.push(pos2(links, erster.y));
         }
+    }
+
+    for (i, a) in ausschnitt.iter().enumerate() {
+        let la = f.lage(a);
+        let Some(b) = ausschnitt.get(i + 1) else {
+            if zug.last() != Some(&la) {
+                zug.push(la);
+            }
+            break;
+        };
+        let lb = f.lage(b);
         match a.form {
-            Kurvenform::Linear => {}
-            Kurvenform::Sprung => zug.push(pos2(lb.x, la.y)),
+            Kurvenform::Linear => {
+                let p_start = if la.x < links_x && lb.x > links_x && b.schlag > a.schlag {
+                    let t = ((links_s - a.schlag) / (b.schlag - a.schlag)).clamp(0.0, 1.0);
+                    pos2(links_x, f.y(a.wert + (b.wert - a.wert) * t))
+                } else {
+                    la
+                };
+                if zug.last() != Some(&p_start) {
+                    zug.push(p_start);
+                }
+                if lb.x > rechts_x && la.x <= rechts_x && b.schlag > a.schlag {
+                    let t = ((rechts_s - a.schlag) / (b.schlag - a.schlag)).clamp(0.0, 1.0);
+                    zug.push(pos2(rechts_x, f.y(a.wert + (b.wert - a.wert) * t)));
+                    break;
+                }
+            }
+            Kurvenform::Sprung => {
+                let p_start = pos2(la.x.max(links_x), la.y);
+                if zug.last() != Some(&p_start) {
+                    zug.push(p_start);
+                }
+                if lb.x > rechts_x {
+                    zug.push(pos2(rechts_x, la.y));
+                    break;
+                }
+                let ecke = pos2(lb.x, la.y);
+                if zug.last() != Some(&ecke) {
+                    zug.push(ecke);
+                }
+            }
             form => {
+                if zug.last() != Some(&la) {
+                    zug.push(la);
+                }
                 let n = (((lb.x - la.x).abs() / 6.0).ceil() as usize).clamp(8, 64);
                 for k in 1..n {
                     let t = k as f64 / n as f64;
@@ -610,8 +757,10 @@ fn kurvenzug(f: &Flaeche, punkte: &[Punkt]) -> Vec<Pos2> {
             }
         }
     }
-    let letzter = *zug.last().unwrap();
-    if letzter.x < rechts {
+
+    if let Some(&letzter) = zug.last()
+        && letzter.x < rechts
+    {
         zug.push(pos2(rechts, letzter.y));
     }
     zug
@@ -644,5 +793,98 @@ mod tests {
         assert!(e.auswahl.is_empty());
         e.alle_waehlen(&p);
         assert_eq!(e.auswahl, vec![0, 1]);
+    }
+
+    #[test]
+    fn kurvenzug_culling_kanten_und_formen_exakt() {
+        let proj = osynth_modell::Projekt::neu("T", 120.0);
+        let zk = proj.zeitkarte();
+        let achse = Zeitachse { px_pro_schlag: 50.0, links: 10.0 };
+        let rect = Rect::from_min_size(pos2(100.0, 50.0), vec2(500.0, 60.0)); // Schläge 10..20
+        let wt = |w: f64| format!("{w:.2}");
+        let fl = Flaeche {
+            rect,
+            achse: &achse,
+            raster: RasterWahl::default(),
+            takte: &zk,
+            modus: Modus::Zeiger,
+            farbe: theme::amber(),
+            ruhe: None,
+            gedimmt: false,
+            schalter: false,
+            aktiv: true,
+            wert_text: &wt,
+        };
+
+        // 1) Alle Punkte rechts außerhalb: waagrechte Linie auf Höhe des ersten Punkts
+        let z = kurvenzug(&fl, &[Punkt::neu(30.0, 0.75), Punkt::neu(40.0, 0.25)]);
+        assert_eq!(z, vec![pos2(rect.min.x, fl.y(0.75)), pos2(rect.max.x, fl.y(0.75))]);
+
+        // 2) Alle Punkte links außerhalb: waagrechte Linie auf Höhe des letzten Punkts
+        let z = kurvenzug(&fl, &[Punkt::neu(1.0, 0.2), Punkt::neu(5.0, 0.8)]);
+        assert_eq!(z, vec![pos2(rect.min.x, fl.y(0.8)), pos2(rect.max.x, fl.y(0.8))]);
+
+        // 3) Eine lineare Strecke überspannt das gesamte Fenster (0..30): exakte Steigung an beiden Kanten
+        let p_span = vec![Punkt::neu(0.0, 0.0), Punkt::neu(30.0, 0.9)];
+        let z = kurvenzug(&fl, &p_span);
+        assert_eq!(z.len(), 2);
+        for q in &z {
+            let s = fl.achse.schlag(q.x - rect.min.x);
+            let soll = fl.y(osynth_modell::automation::wert_bei(&p_span, s).unwrap());
+            assert!((q.y - soll).abs() < 1e-3, "Kante bei s={s}: {} != {}", q.y, soll);
+        }
+
+        // 4) Gemischte Formen (Linear, Sprung, Bogen, SBogen) über Rand hinaus: nur sichtbarer Ausschnitt
+        let p_mix = vec![
+            Punkt::neu(0.0, 0.1),
+            Punkt::neu(5.0, 0.2),
+            Punkt { schlag: 8.0, wert: 0.2, form: Kurvenform::Linear },
+            Punkt { schlag: 12.0, wert: 0.6, form: Kurvenform::Sprung },
+            Punkt { schlag: 15.0, wert: 0.3, form: Kurvenform::Bogen { biegung: 0.5 } },
+            Punkt { schlag: 18.0, wert: 0.9, form: Kurvenform::SBogen { biegung: -0.4 } },
+            Punkt::neu(24.0, 0.1),
+            Punkt::neu(50.0, 0.5),
+            Punkt::neu(90.0, 0.9),
+        ];
+        let z = kurvenzug(&fl, &p_mix);
+        // Darf keine weit entfernten Punkte (x < 0 oder x > 1000) enthalten
+        assert!(z.iter().all(|q| q.x >= rect.min.x - 10.0 && q.x <= rect.max.x + 300.0), "{z:?}");
+        // Erster Punkt liegt exakt auf der linearen Kante bei links_x
+        let s0 = fl.achse.schlag(z[0].x - rect.min.x);
+        let soll0 = fl.y(osynth_modell::automation::wert_bei(&p_mix, s0).unwrap());
+        assert!((z[0].y - soll0).abs() < 1e-3);
+        // Sprung-Ecke bei Schlag 15 (x = 350, y = fl.y(0.6)) enthalten
+        assert!(z.iter().any(|q| (q.x - fl.x(15.0)).abs() < 1e-3 && (q.y - fl.y(0.6)).abs() < 1e-3));
+        // Endpunkt der SBogen-Strecke bei Schlag 24 enthalten (damit die rechte Kante vollständig bleibt)
+        assert!(z.iter().any(|q| (q.x - fl.x(24.0)).abs() < 1e-3 && (q.y - fl.y(0.1)).abs() < 1e-3));
+    }
+
+    #[test]
+    fn treffer_binaersuche_und_sprung_tiebreak() {
+        let proj = osynth_modell::Projekt::neu("T", 120.0);
+        let zk = proj.zeitkarte();
+        let achse = Zeitachse { px_pro_schlag: 50.0, links: 0.0 };
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 60.0));
+        let wt = |w: f64| format!("{w:.2}");
+        let fl = Flaeche {
+            rect,
+            achse: &achse,
+            raster: RasterWahl::default(),
+            takte: &zk,
+            modus: Modus::Zeiger,
+            farbe: theme::amber(),
+            ruhe: None,
+            gedimmt: false,
+            schalter: false,
+            aktiv: true,
+            wert_text: &wt,
+        };
+        let punkte = vec![Punkt::neu(1.0, 0.2), Punkt::neu(4.0, 0.5), Punkt::neu(4.0, 0.5), Punkt::neu(8.0, 0.8)];
+        // Bei gleichem Abstand gewinnt der spätere Punkt (oben liegender Sprung)
+        assert_eq!(Editor::treffer(&fl, &punkte, fl.lage(&punkte[1])), Treffer::Punkt(2));
+        assert_eq!(Editor::treffer(&fl, &punkte, fl.lage(&punkte[0]) + vec2(3.0, -2.0)), Treffer::Punkt(0));
+        // Linie zwischen Punkt 2 (4.0, 0.5) und Punkt 3 (8.0, 0.8) bei Schlag 6.0 (Wert 0.65)
+        assert_eq!(Editor::treffer(&fl, &punkte, pos2(fl.x(6.0), fl.y(0.65))), Treffer::Strecke(2, true));
+        assert_eq!(Editor::treffer(&fl, &punkte, pos2(fl.x(0.2), fl.y(0.2))), Treffer::Leer);
     }
 }

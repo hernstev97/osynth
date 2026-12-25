@@ -726,11 +726,20 @@ fn noten_anfang_ziehen_grenze(noten: &mut [Note], urspruenge: &[(usize, Note)], 
 
 /// Noten löschen; liefert die übrigen in alter Reihenfolge.
 pub fn noten_loeschen(noten: &mut Vec<Note>, auswahl: &[usize]) {
+    if auswahl.is_empty() {
+        return;
+    }
+    let mut weg = vec![false; noten.len()];
+    for &idx in auswahl {
+        if let Some(b) = weg.get_mut(idx) {
+            *b = true;
+        }
+    }
     let mut i = 0;
     noten.retain(|_| {
-        let weg = auswahl.contains(&i);
+        let loeschen = weg[i];
         i += 1;
-        !weg
+        !loeschen
     });
 }
 
@@ -754,14 +763,15 @@ pub fn noten_teilen(noten: &mut Vec<Note>, ziele: &[usize], schlag: f64) -> Vec<
     if !schlag.is_finite() {
         return Vec::new();
     }
-    let mut gesehene = Vec::with_capacity(ziele.len());
+    let orig_len = noten.len();
+    let mut gesehen = vec![false; orig_len];
     let mut neu = Vec::new();
     for &i in ziele {
-        if gesehene.contains(&i) {
+        if i >= orig_len || gesehen[i] {
             continue;
         }
-        gesehene.push(i);
-        let Some(orig) = noten.get(i).copied() else { continue };
+        gesehen[i] = true;
+        let orig = noten[i];
         let ende = orig.start + orig.laenge;
         if schlag >= orig.start + MIN_NOTE_FEIN && schlag <= ende - MIN_NOTE_FEIN {
             noten[i].laenge = schlag - orig.start;
@@ -809,14 +819,18 @@ pub fn noten_stumm_umschalten(noten: &mut [Note], auswahl: &[usize]) -> bool {
 /// der Auswahl nach dem Kleben.
 pub fn noten_kleben(noten: &mut Vec<Note>, auswahl: &[usize]) -> Vec<usize> {
     let mut gruppen: std::collections::BTreeMap<u8, Vec<usize>> = std::collections::BTreeMap::new();
-    let mut auswahl_eindeutig = Vec::with_capacity(auswahl.len());
+    let mut gesehen = vec![false; noten.len()];
+    let mut hat_eintrag = false;
     for &i in auswahl {
-        if i < noten.len() && !auswahl_eindeutig.contains(&i) {
-            auswahl_eindeutig.push(i);
+        if let Some(g) = gesehen.get_mut(i)
+            && !*g
+        {
+            *g = true;
+            hat_eintrag = true;
             gruppen.entry(noten[i].tonhoehe).or_default().push(i);
         }
     }
-    if auswahl_eindeutig.is_empty() {
+    if !hat_eintrag {
         return Vec::new();
     }
     let mut entfernen = vec![false; noten.len()];

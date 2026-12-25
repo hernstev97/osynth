@@ -19,6 +19,7 @@ use crate::tasten::Taste;
 use crate::theme;
 use eframe::egui::{self, Align2, Color32, CursorIcon, Id, Painter, PointerButton, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, pos2, vec2};
 use osynth_modell::{Clip, ClipInhalt, MidiClip, ReglerArt, ReglerPunkt, ReglerSpur};
+use std::collections::HashSet;
 
 /// Halbe Breite der Trefferzone um einen Punkt in Punkten.
 pub const TREFFER_PX: f32 = 6.0;
@@ -246,14 +247,79 @@ pub fn punkt_setzen(r: &mut ReglerSpur, zeit: f64, wert: u16) -> usize {
     r.einfuegen(zeit, wert)
 }
 
+/// Zwei nach `zeit` sortierte Punktlisten (`ungew` und um `(dt, dw)` verschobene `gew`)
+/// stabil in O(N) zusammenführen; schreibt die neuen Punkte und Auswahlindizes direkt in
+/// `aus_punkte` und `aus_wahl`.
+fn punkte_zusammenfuehren(
+    art: ReglerArt,
+    ungew: &[(usize, ReglerPunkt)],
+    gew: &[(usize, ReglerPunkt)],
+    dt: f64,
+    dw: f64,
+    aus_punkte: &mut Vec<ReglerPunkt>,
+    aus_wahl: &mut Vec<usize>,
+) {
+    aus_punkte.clear();
+    aus_punkte.reserve(ungew.len() + gew.len());
+    aus_wahl.clear();
+    aus_wahl.reserve(gew.len());
+    let (mut ui, mut gi) = (0usize, 0usize);
+    while ui < ungew.len() && gi < gew.len() {
+        let (u_orig, up) = ungew[ui];
+        let (g_orig, gp) = gew[gi];
+        let g_verschoben = ReglerPunkt { zeit: (gp.zeit + dt).max(0.0), wert: art.begrenzen(gp.wert as f64 + dw) };
+        let ord = up.zeit.total_cmp(&g_verschoben.zeit).then(u_orig.cmp(&g_orig));
+        if ord.is_le() {
+            aus_punkte.push(up);
+            ui += 1;
+        } else {
+            aus_wahl.push(aus_punkte.len());
+            aus_punkte.push(g_verschoben);
+            gi += 1;
+        }
+    }
+    while ui < ungew.len() {
+        aus_punkte.push(ungew[ui].1);
+        ui += 1;
+    }
+    while gi < gew.len() {
+        let (_, gp) = gew[gi];
+        aus_wahl.push(aus_punkte.len());
+        aus_punkte.push(ReglerPunkt { zeit: (gp.zeit + dt).max(0.0), wert: art.begrenzen(gp.wert as f64 + dw) });
+        gi += 1;
+    }
+}
+
 /// Gewählte Punkte um `dt` Schläge und `dw` Wertstufen verschieben, ausgehend vom Stand
 /// `vorher` beim Griff (über viele Bilder addiert sich nichts auf). Jeder Punkt wird für sich
 /// begrenzt. Liefert die neuen Punkte (nach Zeit sortiert) und die neuen Indizes der Auswahl.
 pub fn punkte_ziehen(art: ReglerArt, vorher: &[ReglerPunkt], auswahl: &[usize], dt: f64, dw: f64) -> (Vec<ReglerPunkt>, Vec<usize>) {
+    let mut gew_maske = vec![false; vorher.len()];
+    for &i in auswahl {
+        if let Some(b) = gew_maske.get_mut(i) {
+            *b = true;
+        }
+    }
+    let sortiert = vorher.windows(2).all(|w| w[0].zeit.total_cmp(&w[1].zeit).is_le());
+    if sortiert {
+        let mut ungew = Vec::with_capacity(vorher.len());
+        let mut gew = Vec::with_capacity(auswahl.len());
+        for (i, &p) in vorher.iter().enumerate() {
+            if gew_maske[i] {
+                gew.push((i, p));
+            } else {
+                ungew.push((i, p));
+            }
+        }
+        let mut aus_punkte = Vec::with_capacity(vorher.len());
+        let mut aus_wahl = Vec::with_capacity(gew.len());
+        punkte_zusammenfuehren(art, &ungew, &gew, dt, dw, &mut aus_punkte, &mut aus_wahl);
+        return (aus_punkte, aus_wahl);
+    }
     let mut alle: Vec<(ReglerPunkt, bool)> = vorher
         .iter()
         .enumerate()
-        .map(|(i, p)| if auswahl.contains(&i) { (ReglerPunkt { zeit: (p.zeit + dt).max(0.0), wert: art.begrenzen(p.wert as f64 + dw) }, true) } else { (*p, false) })
+        .map(|(i, p)| if gew_maske[i] { (ReglerPunkt { zeit: (p.zeit + dt).max(0.0), wert: art.begrenzen(p.wert as f64 + dw) }, true) } else { (*p, false) })
         .collect();
     alle.sort_by(|a, b| a.0.zeit.total_cmp(&b.0.zeit));
     let neu = alle.iter().enumerate().filter(|(_, x)| x.1).map(|(i, _)| i).collect();
@@ -262,10 +328,20 @@ pub fn punkte_ziehen(art: ReglerArt, vorher: &[ReglerPunkt], auswahl: &[usize], 
 
 /// Punkte löschen.
 pub fn punkte_loeschen(r: &mut ReglerSpur, auswahl: &[usize]) {
+    if auswahl.is_empty() {
+        return;
+    }
+    let mut weg = vec![false; r.punkte.len()];
+    for &idx in auswahl {
+        if let Some(b) = weg.get_mut(idx) {
+            *b = true;
+        }
+    }
     let mut i = 0;
     r.punkte.retain(|_| {
+        let loeschen = weg[i];
         i += 1;
-        !auswahl.contains(&(i - 1))
+        !loeschen
     });
 }
 
@@ -345,15 +421,45 @@ impl Flaeche {
 
     /// Punkt unter `m`: der nächste innerhalb von [`TREFFER_PX`], bei Gleichstand ein gewählter.
     pub fn treffer(&self, punkte: &[ReglerPunkt], auswahl: &[usize], m: Pos2) -> Option<usize> {
-        let mut best: Option<(usize, f32, bool)> = None;
-        for (i, p) in punkte.iter().enumerate() {
+        let min_t = self.zeit(m.x - TREFFER_PX - 1.0);
+        let max_t = self.zeit(m.x + TREFFER_PX + 1.0);
+        let lo = punkte.partition_point(|p| p.zeit < min_t);
+        let hi = punkte.partition_point(|p| p.zeit <= max_t);
+        let mut kandidaten: Vec<(usize, f32)> = Vec::new();
+        for (offset, p) in punkte[lo..hi].iter().enumerate() {
             let q = self.pos(p);
             let (dx, dy) = ((q.x - m.x).abs(), (q.y - m.y).abs());
             if dx > TREFFER_PX || dy > TREFFER_PX {
                 continue;
             }
-            let d = dx + dy;
-            let gew = auswahl.contains(&i);
+            kandidaten.push((lo + offset, dx + dy));
+        }
+        if kandidaten.is_empty() {
+            return None;
+        }
+        if kandidaten.len() == 1 {
+            return Some(kandidaten[0].0);
+        }
+        let gew_fenster = if !auswahl.is_empty() && hi > lo && kandidaten.len().saturating_mul(auswahl.len()) > (hi - lo) + auswahl.len() {
+            let mut m = vec![false; hi - lo];
+            for &idx in auswahl {
+                if idx >= lo && idx < hi {
+                    m[idx - lo] = true;
+                }
+            }
+            Some(m)
+        } else {
+            None
+        };
+        let mut best: Option<(usize, f32, bool)> = None;
+        for (i, d) in kandidaten {
+            let gew = if auswahl.is_empty() {
+                false
+            } else if let Some(ref m) = gew_fenster {
+                m[i - lo]
+            } else {
+                auswahl.contains(&i)
+            };
             if best.is_none_or(|(_, bd, bg)| d < bd - 0.5 || ((d - bd).abs() <= 0.5 && gew && !bg)) {
                 best = Some((i, d, gew));
             }
@@ -409,6 +515,10 @@ pub fn malen(b: &Bild, spur: Option<&ReglerSpur>, z: &Zustand) {
     let punkte = spur.map(|s| s.punkte.as_slice()).unwrap_or(leer);
     let (xa, xe) = (fl.x(0.0), fl.x(b.clip_len));
     let (links, rechts) = (b.bereich.min.x - 20.0, b.bereich.max.x + 20.0);
+    let links_t = fl.zeit(links);
+    let rechts_t = fl.zeit(rechts);
+    let first_in = punkte.partition_point(|p| p.zeit < links_t);
+    let last_in = punkte.partition_point(|p| p.zeit <= rechts_t);
     let ruhe_farbe = b.farbe.gamma_multiply(0.45);
     // Ruhewert, solange kein Punkt gilt: feine Linie über den Clip
     let erster_x = punkte.first().map(|p| fl.x(p.zeit)).unwrap_or(xe);
@@ -421,11 +531,20 @@ pub fn malen(b: &Bild, spur: Option<&ReglerSpur>, z: &Zustand) {
     if art.schalter() {
         // Blöcke von „an“ bis „aus“ (bzw. Clip-Ende), wie die Balken der Anschlag-Spur
         ml::hstrich(&sp, xa.max(links), xe.min(rechts), fl.rect.max.y - 1.0, ruhe_farbe);
-        for (i, p) in punkte.iter().enumerate() {
+        let start = if first_in > 0 && punkte[first_in - 1].wert >= 64 { first_in - 1 } else { first_in };
+        let mut naechstes_aus = start;
+        for (offset, p) in punkte[start..last_in].iter().enumerate() {
+            let i = start + offset;
             if p.wert < 64 {
                 continue;
             }
-            let bis = punkte[i + 1..].iter().find(|q| q.wert < 64).map(|q| fl.x(q.zeit)).unwrap_or(xe);
+            if naechstes_aus <= i {
+                naechstes_aus = i + 1;
+                while naechstes_aus < punkte.len() && punkte[naechstes_aus].wert >= 64 {
+                    naechstes_aus += 1;
+                }
+            }
+            let bis = punkte.get(naechstes_aus).map(|q| fl.x(q.zeit)).unwrap_or(xe);
             let (x0, x1) = (fl.x(p.zeit).max(links), bis.min(rechts));
             if x1 <= x0 {
                 continue;
@@ -434,52 +553,115 @@ pub fn malen(b: &Bild, spur: Option<&ReglerSpur>, z: &Zustand) {
             sp.rect_filled(r, 0.0, b.farbe.gamma_multiply(0.55));
             sp.rect_filled(Rect::from_min_size(r.min, vec2(r.width(), 2.0)), 0.0, b.farbe);
         }
-    } else if !punkte.is_empty() {
-        // Linienzug über alle Punkte, hinter dem letzten waagrecht bis zum Clip-Ende
-        let mut weg: Vec<Pos2> = punkte.iter().map(|p| fl.pos(p)).collect();
-        let letzter = *weg.last().expect("nicht leer");
-        if xe > letzter.x {
-            weg.push(pos2(xe, letzter.y));
+    } else if !punkte.is_empty() && last_in > 0 {
+        // Linienzug nur über den sichtbaren Bereich (mit 1 Nachbarpunkt links/rechts und exakter Kanten-Interpolation)
+        let mut weg: Vec<Pos2> = Vec::new();
+        if first_in == punkte.len() {
+            // Alle Punkte liegen links des Sichtbereichs: hinter dem letzten waagrecht bis Clip-Ende
+            if xe > links {
+                let y = fl.y(punkte[punkte.len() - 1].wert);
+                weg.push(pos2(links, y));
+                weg.push(pos2(xe.min(rechts), y));
+            }
+        } else {
+            let start = first_in.saturating_sub(1);
+            let end = (last_in + 1).min(punkte.len());
+            let ausschnitt = &punkte[start..end];
+            weg.reserve(ausschnitt.len() + 2);
+            for (k, p) in ausschnitt.iter().enumerate() {
+                let q = fl.pos(p);
+                if k == 0 && q.x < links {
+                    if let Some(nach) = ausschnitt.get(1) {
+                        let qn = fl.pos(nach);
+                        if qn.x > links && nach.zeit > p.zeit {
+                            let t = ((links_t - p.zeit) / (nach.zeit - p.zeit)).clamp(0.0, 1.0);
+                            let w = p.wert as f64 + (nach.wert as f64 - p.wert as f64) * t;
+                            let y = fl.rect.max.y - fl.rect.height() * (w as f32) / fl.art.max() as f32;
+                            weg.push(pos2(links, y));
+                            continue;
+                        }
+                    }
+                }
+                if k + 1 == ausschnitt.len() && q.x > rechts {
+                    if let Some(vor) = k.checked_sub(1).and_then(|j| ausschnitt.get(j)) {
+                        if p.zeit > vor.zeit {
+                            let t = ((rechts_t - vor.zeit) / (p.zeit - vor.zeit)).clamp(0.0, 1.0);
+                            let w = vor.wert as f64 + (p.wert as f64 - vor.wert as f64) * t;
+                            let y = fl.rect.max.y - fl.rect.height() * (w as f32) / fl.art.max() as f32;
+                            weg.push(pos2(rechts, y));
+                            continue;
+                        }
+                    }
+                }
+                weg.push(q);
+            }
+            if end == punkte.len()
+                && let Some(&letzter) = weg.last()
+                && xe > letzter.x
+                && letzter.x < rechts
+            {
+                weg.push(pos2(xe.min(rechts), letzter.y));
+            }
         }
         // Fläche zwischen Linie und Grundlinie (Pitchbend: Mitte, sonst unten), ohne Kantenglättung
-        let basis = if art == ReglerArt::Pitchbend { fl.y(osynth_modell::PITCHBEND_MITTE) } else { fl.rect.max.y };
-        let fuellung = b.farbe.gamma_multiply(0.22);
-        let mut mesh = egui::Mesh::default();
-        let mut dreieck = |a: Pos2, b_: Pos2, c: Pos2| {
-            let i = mesh.vertices.len() as u32;
-            mesh.colored_vertex(a, fuellung);
-            mesh.colored_vertex(b_, fuellung);
-            mesh.colored_vertex(c, fuellung);
-            mesh.add_triangle(i, i + 1, i + 2);
-        };
-        for w in weg.windows(2) {
-            let (p, q) = (w[0], w[1]);
-            if q.x < links || p.x > rechts || q.x - p.x < 0.01 {
-                continue;
+        if weg.len() >= 2 {
+            let basis = if art == ReglerArt::Pitchbend { fl.y(osynth_modell::PITCHBEND_MITTE) } else { fl.rect.max.y };
+            let fuellung = b.farbe.gamma_multiply(0.22);
+            let mut mesh = egui::Mesh::default();
+            mesh.vertices.reserve(weg.len() * 6);
+            let mut dreieck = |a: Pos2, b_: Pos2, c: Pos2| {
+                let i = mesh.vertices.len() as u32;
+                mesh.colored_vertex(a, fuellung);
+                mesh.colored_vertex(b_, fuellung);
+                mesh.colored_vertex(c, fuellung);
+                mesh.add_triangle(i, i + 1, i + 2);
+            };
+            for w in weg.windows(2) {
+                let (p, q) = (w[0], w[1]);
+                if q.x < links || p.x > rechts || q.x - p.x < 0.01 {
+                    continue;
+                }
+                let (dp, dq) = (p.y - basis, q.y - basis);
+                if dp * dq < 0.0 {
+                    // Linie kreuzt die Grundlinie: zwei Dreiecke
+                    let k = pos2(p.x + (q.x - p.x) * dp / (dp - dq), basis);
+                    dreieck(p, k, pos2(p.x, basis));
+                    dreieck(k, q, pos2(q.x, basis));
+                } else {
+                    dreieck(p, q, pos2(q.x, basis));
+                    dreieck(p, pos2(q.x, basis), pos2(p.x, basis));
+                }
             }
-            let (dp, dq) = (p.y - basis, q.y - basis);
-            if dp * dq < 0.0 {
-                // Linie kreuzt die Grundlinie: zwei Dreiecke
-                let k = pos2(p.x + (q.x - p.x) * dp / (dp - dq), basis);
-                dreieck(p, k, pos2(p.x, basis));
-                dreieck(k, q, pos2(q.x, basis));
-            } else {
-                dreieck(p, q, pos2(q.x, basis));
-                dreieck(p, pos2(q.x, basis), pos2(p.x, basis));
+            sp.add(Shape::mesh(mesh));
+            sp.add(Shape::line(weg, Stroke::new(1.5, b.farbe)));
+        }
+    }
+    // Punkte: nur sichtbarer Zeitbereich + O(1)-Auswahlmaske; bei dichten Folgen nur jeden, der Platz hat
+    let gew_fenster = if last_in > first_in && z.auswahl.len() > 8 {
+        let mut m = vec![false; last_in - first_in];
+        for &idx in &z.auswahl {
+            if idx >= first_in && idx < last_in {
+                m[idx - first_in] = true;
             }
         }
-        sp.add(Shape::mesh(mesh));
-        let sichtbar: Vec<Pos2> = weg.iter().copied().filter(|p| p.x > links - 2000.0 && p.x < rechts + 2000.0).collect();
-        sp.add(Shape::line(sichtbar, Stroke::new(1.5, b.farbe)));
-    }
-    // Punkte: bei dichten (aufgenommenen) Folgen nur jeden, der Platz hat
+        Some(m)
+    } else {
+        None
+    };
+    let punkt_rand = theme::strich(b.ppp, theme::well());
+    let farbe_hover = schattieren(b.farbe, 0.6);
+    let farbe_norm = schattieren(b.farbe, 0.35);
     let mut letzter_x = f32::MIN;
-    for (i, p) in punkte.iter().enumerate() {
+    for (offset, p) in punkte[first_in..last_in].iter().enumerate() {
+        let i = first_in + offset;
         let q = fl.pos(p);
         if q.x < links || q.x > rechts {
             continue;
         }
-        let gew = z.auswahl.contains(&i);
+        let gew = match &gew_fenster {
+            Some(m) => m[offset],
+            None => z.auswahl.contains(&i),
+        };
         let schwebt = z.schwebend == Some(i);
         if !gew && !schwebt && q.x - letzter_x < 5.0 {
             continue;
@@ -488,11 +670,11 @@ pub fn malen(b: &Bild, spur: Option<&ReglerSpur>, z: &Zustand) {
         let ausserhalb = p.zeit < -GLEICH || p.zeit > b.clip_len + GLEICH;
         let (radius, fl_farbe) = match (gew, schwebt) {
             (true, _) => (3.5, theme::WEISS),
-            (false, true) => (3.5, schattieren(b.farbe, 0.6)),
-            _ => (3.0, schattieren(b.farbe, 0.35)),
+            (false, true) => (3.5, farbe_hover),
+            _ => (3.0, farbe_norm),
         };
         let fl_farbe = if ausserhalb { fl_farbe.gamma_multiply(0.4) } else { fl_farbe };
-        sp.circle(q, radius, fl_farbe, theme::strich(b.ppp, theme::well()));
+        sp.circle(q, radius, fl_farbe, punkt_rand);
     }
     // außerhalb des Clips abdunkeln wie im Notengitter
     let dunkel = theme::deckend(theme::SCHWARZ, 0.27);
@@ -580,11 +762,21 @@ pub fn menue(ui: &mut egui::Ui, z: &mut Zustand, vorhanden: &[ReglerArt]) -> boo
 
 #[derive(Clone, Debug)]
 enum Ziehen {
-    /// gewählte Punkte verschieben; `vorher` = alle Punkte beim Griff
-    Punkte { start: Pos2, vorher: Vec<ReglerPunkt>, auswahl: Vec<usize>, gegriffen: usize },
+    /// gewählte Punkte verschieben; einmalig beim Griff in gewählte/ungewählte getrennt
+    Punkte {
+        start: Pos2,
+        vorher_len: usize,
+        ungew: Vec<(usize, ReglerPunkt)>,
+        gew: Vec<(usize, ReglerPunkt)>,
+        griff: ReglerPunkt,
+        sortiert: bool,
+        dt_min: f64,
+        dt_max: f64,
+        hat_ueberholt: bool,
+    },
     /// Stift: letzte Stelle (Zeit, Wert)
     Stift { letzter: (f64, f64) },
-    Gummiband { start: Pos2, jetzt: Pos2, vorher: Vec<usize> },
+    Gummiband { start: Pos2, jetzt: Pos2, vorher: Vec<usize>, vorher_set: HashSet<usize> },
 }
 
 /// Kopierte Punkte.
@@ -706,7 +898,57 @@ impl Zustand {
                     self.auswahl = vec![i];
                     noten_auswahl.clear();
                 }
-                self.ziehen = Some(Ziehen::Punkte { start: p, vorher: self.punkte(m).to_vec(), auswahl: self.auswahl.clone(), gegriffen: i });
+                let pts = self.punkte(m);
+                let mut gew_maske = vec![false; pts.len()];
+                for &idx in &self.auswahl {
+                    if let Some(b) = gew_maske.get_mut(idx) {
+                        *b = true;
+                    }
+                }
+                let sortiert = pts.windows(2).all(|w| w[0].zeit.total_cmp(&w[1].zeit).is_le());
+                let mut ungew = Vec::with_capacity(pts.len().saturating_sub(self.auswahl.len()));
+                let mut gew = Vec::with_capacity(self.auswahl.len());
+                let mut dt_min = f64::NEG_INFINITY;
+                let mut dt_max = f64::INFINITY;
+                let mut prev_ungew: Option<f64> = None;
+                for (idx, &q) in pts.iter().enumerate() {
+                    if gew_maske[idx] {
+                        if let Some(v) = prev_ungew
+                            && v > 0.0
+                        {
+                            dt_min = dt_min.max(v - q.zeit);
+                        }
+                        gew.push((idx, q));
+                    } else {
+                        prev_ungew = Some(q.zeit);
+                        ungew.push((idx, q));
+                    }
+                }
+                let mut next_ungew: Option<f64> = None;
+                for (idx, &q) in pts.iter().enumerate().rev() {
+                    if !gew_maske[idx] {
+                        next_ungew = Some(q.zeit);
+                    } else if let Some(nach) = next_ungew {
+                        if nach < 0.0 {
+                            dt_max = f64::NEG_INFINITY;
+                        } else {
+                            dt_max = dt_max.min(nach - q.zeit);
+                        }
+                    }
+                }
+                if let Some(&griff) = pts.get(i) {
+                    self.ziehen = Some(Ziehen::Punkte {
+                        start: p,
+                        vorher_len: pts.len(),
+                        ungew,
+                        gew,
+                        griff,
+                        sortiert,
+                        dt_min,
+                        dt_max,
+                        hat_ueberholt: false,
+                    });
+                }
             } else if resp.clicked() {
                 // Klick ins Leere setzt einen Punkt (wie bei der Automation)
                 if !mods.shift {
@@ -716,7 +958,8 @@ impl Zustand {
                 }
             } else {
                 let vorher = if mods.shift { self.auswahl.clone() } else { Vec::new() };
-                self.ziehen = Some(Ziehen::Gummiband { start: p, jetzt: p, vorher });
+                let vorher_set: HashSet<usize> = vorher.iter().copied().collect();
+                self.ziehen = Some(Ziehen::Gummiband { start: p, jetzt: p, vorher, vorher_set });
             }
         }
         // ---- Ziehen
@@ -725,14 +968,30 @@ impl Zustand {
             && let Some(p) = resp.interact_pointer_pos().or(ui.ctx().pointer_latest_pos())
         {
             match &mut self.ziehen {
-                Some(Ziehen::Punkte { start, vorher, auswahl, gegriffen }) if resp.dragged() || resp.drag_stopped() => {
-                    if let Some(g) = vorher.get(*gegriffen).copied() {
-                        let dt = rast(g.zeit + fl.zeit(p.x) - fl.zeit(start.x)) - g.zeit;
-                        let dw = fl.wert_roh(p.y) - fl.wert_roh(start.y);
-                        let (neu, wahl) = punkte_ziehen(art, vorher, auswahl, dt, dw);
-                        tipp = Some(art.begrenzen(g.wert as f64 + dw));
-                        m.regler_spur_mut(art).punkte = neu;
-                        self.auswahl = wahl;
+                Some(Ziehen::Punkte { start, vorher_len, ungew, gew, griff, sortiert, dt_min, dt_max, hat_ueberholt }) if resp.dragged() || resp.drag_stopped() => {
+                    let dt = rast(griff.zeit + fl.zeit(p.x) - fl.zeit(start.x)) - griff.zeit;
+                    let dw = fl.wert_roh(p.y) - fl.wert_roh(start.y);
+                    tipp = Some(art.begrenzen(griff.wert as f64 + dw));
+                    let spur = m.regler_spur_mut(art);
+                    if *sortiert && !*hat_ueberholt && dt >= *dt_min && dt <= *dt_max && spur.punkte.len() == *vorher_len {
+                        // Kein Überholen von Nachbarn: O(M) In-Place-Update ohne Allokation
+                        for &(idx, gp) in gew.iter() {
+                            if let Some(ziel) = spur.punkte.get_mut(idx) {
+                                ziel.zeit = (gp.zeit + dt).max(0.0);
+                                ziel.wert = art.begrenzen(gp.wert as f64 + dw);
+                            }
+                        }
+                    } else if *sortiert {
+                        *hat_ueberholt = true;
+                        punkte_zusammenfuehren(art, ungew, gew, dt, dw, &mut spur.punkte, &mut self.auswahl);
+                    } else {
+                        *hat_ueberholt = true;
+                        let mut alle: Vec<(ReglerPunkt, bool)> = Vec::with_capacity(ungew.len() + gew.len());
+                        alle.extend(ungew.iter().map(|&(_, q)| (q, false)));
+                        alle.extend(gew.iter().map(|&(_, q)| (ReglerPunkt { zeit: (q.zeit + dt).max(0.0), wert: art.begrenzen(q.wert as f64 + dw) }, true)));
+                        alle.sort_by(|a, b| a.0.zeit.total_cmp(&b.0.zeit));
+                        self.auswahl = alle.iter().enumerate().filter(|(_, x)| x.1).map(|(i, _)| i).collect();
+                        spur.punkte = alle.into_iter().map(|x| x.0).collect();
                     }
                 }
                 Some(Ziehen::Stift { letzter }) => {
@@ -745,17 +1004,22 @@ impl Zustand {
                     let r = m.regler_spur_mut(art);
                     self.auswahl = r.punkte.iter().rposition(|q| (q.zeit - jetzt.0).abs() < GLEICH).into_iter().collect();
                 }
-                Some(Ziehen::Gummiband { start, jetzt, vorher }) => {
+                Some(Ziehen::Gummiband { start, jetzt, vorher, vorher_set }) => {
                     *jetzt = p;
                     let g = Rect::from_two_pos(*start, p);
-                    let mut neu = vorher.clone();
+                    self.auswahl.clear();
+                    self.auswahl.extend_from_slice(vorher);
                     let punkte = self.wahl.art().and_then(|a| m.regler_spur(a)).map(|r| r.punkte.as_slice()).unwrap_or(&[]);
-                    for (i, q) in punkte.iter().enumerate() {
-                        if g.contains(fl.pos(q)) && !neu.contains(&i) {
-                            neu.push(i);
+                    let min_t = fl.zeit(g.min.x - 1.0);
+                    let max_t = fl.zeit(g.max.x + 1.0);
+                    let lo = punkte.partition_point(|q| q.zeit < min_t);
+                    let hi = punkte.partition_point(|q| q.zeit <= max_t);
+                    for (offset, q) in punkte[lo..hi].iter().enumerate() {
+                        let i = lo + offset;
+                        if g.contains(fl.pos(q)) && !vorher_set.contains(&i) {
+                            self.auswahl.push(i);
                         }
                     }
-                    self.auswahl = neu;
                 }
                 _ => {}
             }
@@ -1099,5 +1363,24 @@ mod tests {
         assert_eq!(werte(&m.regler[0]), vec![(0.0, 1)]);
         z.einfuegen(&mut m, 2.0);
         assert_eq!(werte(&m.regler[0]), vec![(0.0, 1), (2.0, 2)]);
+    }
+
+    #[test]
+    fn punkte_ziehen_stabil_bei_negativen_zeiten_und_gleichstand() {
+        // Negative Zeit (gekürzter Clipanfang), Überholen, Gleichstand und unsortierter Rückfall
+        let vorher = vec![
+            ReglerPunkt { zeit: -0.5, wert: 10 },
+            ReglerPunkt { zeit: 1.0, wert: 40 },
+            ReglerPunkt { zeit: 2.0, wert: 80 },
+            ReglerPunkt { zeit: 2.0, wert: 100 },
+        ];
+        // Punkt 0 (-0.5) wird auf 0.0 geklemmt, bleibt nach -0.5 nicht vorhanden -> vor 1.0
+        let (neu, wahl) = punkte_ziehen(ReglerArt::MODULATION, &vorher, &[0, 2], 0.2, 10.0);
+        assert_eq!(neu.iter().map(|p| (p.zeit, p.wert)).collect::<Vec<_>>(), vec![(0.0, 20), (1.0, 40), (2.0, 100), (2.2, 90)]);
+        assert_eq!(wahl, vec![0, 3]);
+        // Doppelte & ungültige Indizes in auswahl
+        let mut r = spur(ReglerArt::MODULATION, &[(0.0, 1), (1.0, 2), (2.0, 3)]);
+        punkte_loeschen(&mut r, &[1, 1, 99]);
+        assert_eq!(werte(&r), vec![(0.0, 1), (2.0, 3)]);
     }
 }
