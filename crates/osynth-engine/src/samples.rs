@@ -1323,6 +1323,11 @@ impl Samples {
         self.pfade.insert(inhalt.clone(), pfad);
     }
 
+    #[inline]
+    pub fn hat_pfad(&self, inhalt: &Inhalt) -> bool {
+        self.pfade.get(inhalt).is_some_and(|p| !p.as_os_str().is_empty())
+    }
+
     /// Fertiges Sample zu einem Schlüssel holen oder das Rendern anstoßen.
     pub fn holen(&mut self, k: &RenderSchluessel) -> Option<Arc<Gerendert>> {
         if let Some(g) = self.gerendert.get(k) {

@@ -7,7 +7,7 @@ use crate::aufnahme::{AufnahmeSpur, SchreibBefehl, Schreiber};
 use crate::sampler_aufnahme::{SamplerCache, SamplerSchreibBefehl, SamplerSchreiber};
 use crate::clips::ClipListe;
 use crate::gemeinsam::*;
-use crate::graph::{self, BauUmgebung, Layout, MASTER_ID, Stummschaltung, send_schluessel};
+use crate::graph::{self, BauUmgebung, Layout, MASTER_ID, Stummschaltung};
 use crate::kern::{Kern, KernOptionen};
 use crate::messung::Lautheit;
 use crate::samples::{GeteilterSampleCache, RenderSchluessel, Samples};
@@ -139,6 +139,38 @@ fn sends_schl(k: &osynth_modell::Kanal) -> Vec<SendSchl> {
     k.sends.iter().map(|s| (s.id.clone(), s.ziel.clone(), s.vor_fader)).collect()
 }
 
+fn geraet_schl_gleich(a: &GeraetSchluessel, g: &Plugin, sr: u32) -> bool {
+    a.0 == g.id
+        && a.1 == g.format
+        && a.2 == g.pfad
+        && a.3 == g.plugin_id
+        && a.4 == g.instrument
+        && a.5 == g.sidechain
+        && a.6 == crate::eigen::struktur(g, sr)
+}
+
+fn geraete_schl_gleich(a: &[GeraetSchluessel], k: &osynth_modell::Kanal, sr: u32) -> bool {
+    a.len() == k.geraete.len() && a.iter().zip(&k.geraete).all(|(x, g)| geraet_schl_gleich(x, g, sr))
+}
+
+fn geraete_schl_spur_gleich(a: &[GeraetSchluessel], s: &osynth_modell::Spur, sr: u32) -> bool {
+    let mut it = s.kanal.geraete.iter().filter(|g| !s.geraet_eingefroren(g));
+    for x in a {
+        let Some(g) = it.next() else { return false };
+        if !geraet_schl_gleich(x, g, sr) {
+            return false;
+        }
+    }
+    it.next().is_none()
+}
+
+fn sends_schl_gleich(a: &[SendSchl], k: &osynth_modell::Kanal) -> bool {
+    a.len() == k.sends.len()
+        && a.iter()
+            .zip(&k.sends)
+            .all(|((id, ziel, vf), s)| id == &s.id && ziel == &s.ziel && *vf == s.vor_fader)
+}
+
 /// Haben zwei Drum-Kits dieselben klangerzeugenden Parameter (ohne Zeilen-Mixerkanal und
 /// UI-Aufklappzustand)? So schickt ein Faderzug auf einer Drum-Kit-Zeile keine unnötige `KitDef`.
 fn kit_klang_gleich(a: &osynth_modell::DrumKit, b: &osynth_modell::DrumKit) -> bool {
@@ -156,12 +188,78 @@ fn kit_klang_gleich(a: &osynth_modell::DrumKit, b: &osynth_modell::DrumKit) -> b
 }
 
 impl Struktur {
+    /// Zero-Alloc-Strukturvergleich gegen ein Projekt, bevor `Struktur::aus` überhaupt
+    /// allokiert wird.
+    fn gleich(&self, p: &Projekt, sr: u32) -> bool {
+        if self.spuren.len() != p.spuren.len() || self.busse.len() != p.busse.len() {
+            return false;
+        }
+        if !geraete_schl_gleich(&self.master, &p.master, sr) {
+            return false;
+        }
+        for (a, b) in self.busse.iter().zip(&p.busse) {
+            if a.0 != b.id
+                || a.3 != b.kanal.ausgang
+                || !geraete_schl_gleich(&a.1, &b.kanal, sr)
+                || !sends_schl_gleich(&a.2, &b.kanal)
+            {
+                return false;
+            }
+        }
+        let mut ki = 0usize;
+        let mut ni = 0usize;
+        for (a, s) in self.spuren.iter().zip(&p.spuren) {
+            let live_kit = graph::drumkit_live(s);
+            if a.0 != s.id
+                || a.1 != s.art
+                || a.4 != s.kanal.ausgang
+                || a.5 != live_kit.is_some()
+                || a.6 != s.ordner.as_ref().map(|o| o.art)
+                || a.7 != s.eltern_id
+                || a.8 != s.eingefroren
+                || !geraete_schl_spur_gleich(&a.2, s, sr)
+                || !sends_schl_gleich(&a.3, &s.kanal)
+            {
+                return false;
+            }
+            if let Some(kit) = live_kit {
+                for kl in crate::drumkit::aktive_klaenge_iter(kit) {
+                    let Some(ak) = self.kit_zeilen.get(ki) else { return false };
+                    if ak.0 != s.id
+                        || ak.1 != kl.id
+                        || !geraete_schl_gleich(&ak.2, &kl.kanal, sr)
+                        || !sends_schl_gleich(&ak.3, &kl.kanal)
+                    {
+                        return false;
+                    }
+                    ki += 1;
+                }
+            }
+            if !s.ist_eingefroren() {
+                for na in &s.neben_ausgaenge {
+                    let Some(an) = self.neben_ausgaenge.get(ni) else { return false };
+                    if an.0 != s.id
+                        || an.1 != na.id
+                        || an.2 != na.bus
+                        || an.5 != na.kanal.ausgang
+                        || !geraete_schl_gleich(&an.3, &na.kanal, sr)
+                        || !sends_schl_gleich(&an.4, &na.kanal)
+                    {
+                        return false;
+                    }
+                    ni += 1;
+                }
+            }
+        }
+        ki == self.kit_zeilen.len() && ni == self.neben_ausgaenge.len()
+    }
+
     fn aus(p: &Projekt, sr: u32) -> Struktur {
         let mut kit_zeilen = Vec::new();
         let mut neben_ausgaenge = Vec::new();
         for s in &p.spuren {
             if let Some(kit) = graph::drumkit_live(s) {
-                for kl in crate::drumkit::aktive_klaenge(kit) {
+                for kl in crate::drumkit::aktive_klaenge_iter(kit) {
                     kit_zeilen.push((s.id.clone(), kl.id.clone(), geraete_schl(&kl.kanal, sr), sends_schl(&kl.kanal)));
                 }
             }
@@ -417,7 +515,7 @@ pub(crate) struct Steuerung {
     layout: Arc<Layout>,
     alte_layouts: VecDeque<Arc<Layout>>,
     kanal_steuer: HashMap<String, Arc<KanalSteuerung>>,
-    send_steuer: HashMap<String, Arc<SendSteuerung>>,
+    send_steuer: HashMap<String, HashMap<String, Arc<SendSteuerung>>>,
     plugins: HashMap<String, PluginEintrag>,
     /// eigene Geräte (OSY-29): geteilter Zustand je `Plugin::id`; sie gehen nicht an den Host
     eigene: crate::eigen::EigeneGeraete,
@@ -431,7 +529,6 @@ pub(crate) struct Steuerung {
     pub host: Arc<Host>,
     lader: Lader,
     samples: Samples,
-    spur_clips: HashMap<String, Vec<osynth_modell::Clip>>,
     /// Drum-Kit je Spur, wie es zuletzt an den Kern ging (OSY-26)
     spur_kits: HashMap<String, osynth_modell::DrumKit>,
     tw: Option<TransportWerte>,
@@ -582,7 +679,6 @@ pub(crate) fn paar_mit(
         host: Arc::new(Host::neu(sr)),
         lader: Lader::neu(3),
         samples: Samples::neu_mit_cache(sr, sample_cache),
-        spur_clips: HashMap::new(),
         spur_kits: HashMap::new(),
         tw: None,
         bezug: None,
@@ -686,7 +782,493 @@ impl Steuerung {
         }
     }
 
+    fn kanal_feld_abgleichen_schnell(
+        id: &str,
+        alt_k: &mut osynth_modell::Kanal,
+        p_k: &osynth_modell::Kanal,
+        kanal_steuer: &mut HashMap<String, Arc<KanalSteuerung>>,
+        send_steuer: &mut HashMap<String, HashMap<String, Arc<SendSteuerung>>>,
+        stumm_neu: &mut bool,
+        geraete_neu: &mut bool,
+        samples_geaendert: &mut bool,
+        auto_geaendert: &mut Vec<String>,
+    ) {
+        if alt_k.lautstaerke_db != p_k.lautstaerke_db {
+            alt_k.lautstaerke_db = p_k.lautstaerke_db;
+            let st = if let Some(st) = kanal_steuer.get(id) {
+                st
+            } else {
+                kanal_steuer.entry(id.to_string()).or_insert_with(|| Arc::new(KanalSteuerung::neu()))
+            };
+            let db = if p_k.lautstaerke_db.is_finite() { p_k.lautstaerke_db.min(24.0) } else { -200.0 };
+            st.faktor.setzen(osynth_modell::db_zu_faktor(db) as f32);
+        }
+        if alt_k.pan != p_k.pan {
+            alt_k.pan = p_k.pan;
+            let st = if let Some(st) = kanal_steuer.get(id) {
+                st
+            } else {
+                kanal_steuer.entry(id.to_string()).or_insert_with(|| Arc::new(KanalSteuerung::neu()))
+            };
+            st.pan.setzen(if p_k.pan.is_finite() { p_k.pan as f32 } else { 0.0 });
+        }
+        if alt_k.stumm != p_k.stumm {
+            alt_k.stumm = p_k.stumm;
+            *stumm_neu = true;
+        }
+        if alt_k.solo != p_k.solo {
+            alt_k.solo = p_k.solo;
+            *stumm_neu = true;
+        }
+        if alt_k.sends.len() == p_k.sends.len() {
+            for (alt_s, p_s) in alt_k.sends.iter_mut().zip(&p_k.sends) {
+                if alt_s.pegel_db != p_s.pegel_db {
+                    alt_s.pegel_db = p_s.pegel_db;
+                    let ss = send_steuer
+                        .get(id)
+                        .and_then(|m| m.get(p_s.id.as_str()))
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            send_steuer
+                                .entry(id.to_string())
+                                .or_default()
+                                .entry(p_s.id.clone())
+                                .or_insert_with(|| Arc::new(SendSteuerung::neu()))
+                                .clone()
+                        });
+                    let db = if p_s.pegel_db.is_finite() { p_s.pegel_db.min(24.0) } else { -200.0 };
+                    ss.faktor.setzen(osynth_modell::db_zu_faktor(db) as f32);
+                }
+                if alt_s.aus != p_s.aus {
+                    alt_s.aus = p_s.aus;
+                    *stumm_neu = true;
+                }
+            }
+        } else {
+            alt_k.sends.clone_from(&p_k.sends);
+            *stumm_neu = true;
+        }
+        if alt_k.geraete != p_k.geraete {
+            if alt_k.geraete.len() != p_k.geraete.len() {
+                *samples_geaendert = true;
+            } else {
+                for (ag, pg) in alt_k.geraete.iter().zip(&p_k.geraete) {
+                    if matches!(
+                        (&ag.eigen, &pg.eigen),
+                        (Some(osynth_modell::EigenGeraet::Sampler(a)), Some(osynth_modell::EigenGeraet::Sampler(b))) if a.sample != b.sample
+                    ) {
+                        *samples_geaendert = true;
+                    }
+                }
+            }
+            alt_k.geraete.clone_from(&p_k.geraete);
+            *geraete_neu = true;
+        }
+        if alt_k.automation != p_k.automation {
+            if alt_k.automation.modus != p_k.automation.modus
+                || alt_k.automation.kurve(&osynth_modell::AutomationsZiel::Stumm)
+                    != p_k.automation.kurve(&osynth_modell::AutomationsZiel::Stumm)
+            {
+                *stumm_neu = true;
+            }
+            alt_k.automation.clone_from(&p_k.automation);
+            auto_geaendert.push(id.to_string());
+        }
+    }
+
+    fn spur_mono(&self, s: &osynth_modell::Spur) -> bool {
+        if s.art != SpurArt::Audio || s.ist_eingefroren() {
+            return false;
+        }
+        let mut hat_audio = false;
+        for c in &s.clips {
+            if let ClipInhalt::Audio(a) = &c.inhalt {
+                hat_audio = true;
+                if !self.samples.mono(&a.sample.inhalt).unwrap_or(false) {
+                    return false;
+                }
+            }
+        }
+        if hat_audio {
+            true
+        } else {
+            matches!(s.eingang, Eingang::Audio { stereo: false, .. })
+        }
+    }
+
+    fn stumm_anwenden(&mut self, p: &Projekt) {
+        let auto = &self.auto;
+        let kanal_steuer = &mut self.kanal_steuer;
+        let send_steuer = &mut self.send_steuer;
+        Stummschaltung::anwenden(
+            p,
+            &|id, k| auto.stumm_fest(id, k),
+            |id, st| {
+                if let Some(ks) = kanal_steuer.get(id) {
+                    ks.stumm_haupt.store(st, Ordering::Relaxed);
+                }
+            },
+            |kid, sid, st| {
+                if let Some(ss) = send_steuer.get(kid).and_then(|m| m.get(sid)) {
+                    ss.stumm.store(st, Ordering::Relaxed);
+                }
+            },
+        );
+    }
+
+    fn eingaenge_setzen(&mut self, p: &Projekt) {
+        let mut gebraucht = 0u32;
+        for s in &p.spuren {
+            let Some(st) = self.kanal_steuer.get(&s.id) else { continue };
+            let eingefroren = s.ist_eingefroren();
+            st.scharf.store(s.aufnahme && !eingefroren, Ordering::Relaxed);
+            st.ausgewaehlt.store(self.ausgewaehlt.as_deref() == Some(s.id.as_str()) && !eingefroren, Ordering::Relaxed);
+            st.mithoeren.store(s.mithoeren && s.art == SpurArt::Audio && !eingefroren, Ordering::Relaxed);
+            let (erster, anzahl) = match &s.eingang {
+                Eingang::Audio { erster, stereo } => (*erster as usize, if *stereo { 2 } else { 1 }),
+                _ => (0, standard_eingaenge(self.n_ein, self.ein_erstes_geraet)),
+            };
+            let anzahl = if erster + anzahl <= self.n_ein { anzahl } else { 0 };
+            st.ein_erster.store(erster as u32, Ordering::Relaxed);
+            st.ein_anzahl.store(anzahl as u32, Ordering::Relaxed);
+            if s.art == SpurArt::Audio && !eingefroren && (s.aufnahme || s.mithoeren) {
+                gebraucht |= eingang_maske(erster, anzahl);
+            }
+            let filter = match &s.eingang {
+                Eingang::Midi { kanal: Some(k), .. } => (*k).clamp(1, 16) as u32,
+                _ => 0,
+            };
+            st.midi_kanal.store(filter, Ordering::Relaxed);
+            st.midi_quelle.store(midi_quelle_filter(&s.eingang, &self.midi_quellen, &self.midi_vorhanden), Ordering::Relaxed);
+            st.mono.store(self.spur_mono(s), Ordering::Relaxed);
+        }
+        // OSY-99 / OSY-74: Eingänge für den Sampler-Recorder NUR öffnen, solange Aufnahme oder
+        // ausdrückliches Mithören aktiv ist (niemals im Ruhezustand oder beim bloßen Öffnen).
+        if let Some(sr) = &self.sampler_rec
+            && (sr.aufnahme || sr.mithoeren)
+        {
+            let e = sr.erster as usize;
+            let a = sr.anzahl as usize;
+            if e + a <= self.n_ein {
+                gebraucht |= eingang_maske(e, a);
+            }
+        }
+        self.ein_gebraucht = gebraucht;
+    }
+
     fn projekt_abgleichen(&mut self, p: &Projekt, quelle: &dyn SampleQuelle) {
+        // Schnellpfad bei unveränderter Struktur (z. B. 60-Hz-Fader/Pan/Send-Ziehen):
+        // Kein `Projekt::clone()`, kein `Struktur::aus()`, kein `Stummschaltung::neu_mit()`,
+        // kein `p.samples()`-Scan und kein `samples_aufraeumen()`, wenn nur Regler bewegt wurden.
+        if !self.neu_bauen
+            && !self.zustaende_uebernehmen
+            && self.letztes.is_some()
+            && self.struktur.as_ref().is_some_and(|st| st.gleich(p, self.sr))
+        {
+            let mut alt = self.letztes.take().expect("oben geprüft");
+            let tempo_neu = alt.tempo != p.tempo;
+            let karte_felder_neu = tempo_neu
+                || alt.taktart != p.taktart
+                || alt.tempo_punkte != p.tempo_punkte
+                || alt.taktwechsel != p.taktwechsel
+                || alt.varispeed != p.varispeed;
+            let muster_neu = alt.muster != p.muster;
+
+            let mut stumm_neu = false;
+            let mut geraete_neu = false;
+            let mut eingang_neu = false;
+            let mut samples_geaendert = false;
+            let mut clips_geaendert: Vec<usize> = Vec::new();
+            let mut kits_geaendert: Vec<usize> = Vec::new();
+            let mut auto_geaendert: Vec<String> = Vec::new();
+
+            for (si, (alt_s, p_s)) in alt.spuren.iter_mut().zip(&p.spuren).enumerate() {
+                Self::kanal_feld_abgleichen_schnell(
+                    &p_s.id,
+                    &mut alt_s.kanal,
+                    &p_s.kanal,
+                    &mut self.kanal_steuer,
+                    &mut self.send_steuer,
+                    &mut stumm_neu,
+                    &mut geraete_neu,
+                    &mut samples_geaendert,
+                    &mut auto_geaendert,
+                );
+                if alt_s.aufnahme != p_s.aufnahme || alt_s.mithoeren != p_s.mithoeren || alt_s.eingang != p_s.eingang {
+                    alt_s.aufnahme = p_s.aufnahme;
+                    alt_s.mithoeren = p_s.mithoeren;
+                    alt_s.eingang.clone_from(&p_s.eingang);
+                    eingang_neu = true;
+                }
+                if alt_s.clips != p_s.clips {
+                    alt_s.clips.clone_from(&p_s.clips);
+                    clips_geaendert.push(si);
+                    samples_geaendert = true;
+                }
+                if alt_s.drumkit != p_s.drumkit {
+                    let klang_anders = match (graph::drumkit_live(alt_s), graph::drumkit_live(p_s)) {
+                        (Some(a), Some(b)) => !kit_klang_gleich(a, b),
+                        (None, None) => false,
+                        _ => true,
+                    };
+                    if klang_anders {
+                        kits_geaendert.push(si);
+                        samples_geaendert = true;
+                    }
+                    if let (Some(a_kit), Some(p_kit)) = (alt_s.drumkit.as_mut(), p_s.drumkit.as_ref()) {
+                        if a_kit.klaenge.len() == p_kit.klaenge.len()
+                            && a_kit.klaenge.iter().zip(&p_kit.klaenge).all(|(a, b)| a.id == b.id)
+                        {
+                            for (a_kl, p_kl) in a_kit.klaenge.iter_mut().zip(&p_kit.klaenge) {
+                                Self::kanal_feld_abgleichen_schnell(
+                                    &p_kl.id,
+                                    &mut a_kl.kanal,
+                                    &p_kl.kanal,
+                                    &mut self.kanal_steuer,
+                                    &mut self.send_steuer,
+                                    &mut stumm_neu,
+                                    &mut geraete_neu,
+                                    &mut samples_geaendert,
+                                    &mut auto_geaendert,
+                                );
+                                if a_kl.name != p_kl.name {
+                                    a_kl.name.clone_from(&p_kl.name);
+                                }
+                                a_kl.ton = p_kl.ton;
+                                if a_kl.sample != p_kl.sample {
+                                    a_kl.sample.clone_from(&p_kl.sample);
+                                    samples_geaendert = true;
+                                }
+                                a_kl.lautstaerke_db = p_kl.lautstaerke_db;
+                                a_kl.pan = p_kl.pan;
+                                a_kl.halbtoene = p_kl.halbtoene;
+                                a_kl.choke = p_kl.choke;
+                                a_kl.farbe = p_kl.farbe;
+                                a_kl.huellkurve = p_kl.huellkurve;
+                            }
+                            a_kit.werk = p_kit.werk;
+                            a_kit.aufgeklappt = p_kit.aufgeklappt;
+                        } else {
+                            alt_s.drumkit.clone_from(&p_s.drumkit);
+                            stumm_neu = true;
+                            geraete_neu = true;
+                            samples_geaendert = true;
+                        }
+                    } else {
+                        alt_s.drumkit.clone_from(&p_s.drumkit);
+                        stumm_neu = true;
+                        geraete_neu = true;
+                        samples_geaendert = true;
+                    }
+                }
+                if alt_s.neben_ausgaenge != p_s.neben_ausgaenge {
+                    if alt_s.neben_ausgaenge.len() == p_s.neben_ausgaenge.len()
+                        && alt_s.neben_ausgaenge.iter().zip(&p_s.neben_ausgaenge).all(|(a, b)| a.id == b.id)
+                    {
+                        for (a_na, p_na) in alt_s.neben_ausgaenge.iter_mut().zip(&p_s.neben_ausgaenge) {
+                            Self::kanal_feld_abgleichen_schnell(
+                                &p_na.id,
+                                &mut a_na.kanal,
+                                &p_na.kanal,
+                                &mut self.kanal_steuer,
+                                &mut self.send_steuer,
+                                &mut stumm_neu,
+                                &mut geraete_neu,
+                                &mut samples_geaendert,
+                                &mut auto_geaendert,
+                            );
+                            if a_na.name != p_na.name {
+                                a_na.name.clone_from(&p_na.name);
+                            }
+                            a_na.farbe = p_na.farbe;
+                        }
+                    } else {
+                        alt_s.neben_ausgaenge.clone_from(&p_s.neben_ausgaenge);
+                        stumm_neu = true;
+                        geraete_neu = true;
+                    }
+                }
+                if alt_s.name != p_s.name {
+                    alt_s.name.clone_from(&p_s.name);
+                }
+                alt_s.farbe = p_s.farbe;
+                alt_s.hoehe = p_s.hoehe;
+                alt_s.skala = p_s.skala;
+                if alt_s.ordner != p_s.ordner {
+                    alt_s.ordner.clone_from(&p_s.ordner);
+                }
+                alt_s.versteckt = p_s.versteckt;
+            }
+            for (alt_b, p_b) in alt.busse.iter_mut().zip(&p.busse) {
+                Self::kanal_feld_abgleichen_schnell(
+                    &p_b.id,
+                    &mut alt_b.kanal,
+                    &p_b.kanal,
+                    &mut self.kanal_steuer,
+                    &mut self.send_steuer,
+                    &mut stumm_neu,
+                    &mut geraete_neu,
+                    &mut samples_geaendert,
+                    &mut auto_geaendert,
+                );
+                if alt_b.name != p_b.name {
+                    alt_b.name.clone_from(&p_b.name);
+                }
+                alt_b.farbe = p_b.farbe;
+                alt_b.ist_return = p_b.ist_return;
+                alt_b.im_arrangement = p_b.im_arrangement;
+            }
+            Self::kanal_feld_abgleichen_schnell(
+                MASTER_ID,
+                &mut alt.master,
+                &p.master,
+                &mut self.kanal_steuer,
+                &mut self.send_steuer,
+                &mut stumm_neu,
+                &mut geraete_neu,
+                &mut samples_geaendert,
+                &mut auto_geaendert,
+            );
+
+            // Globale Felder in `alt` in-place nachführen
+            alt.format = p.format;
+            if alt.titel != p.titel {
+                alt.titel.clone_from(&p.titel);
+            }
+            alt.tempo = p.tempo;
+            alt.taktart = p.taktart;
+            if alt.tonart != p.tonart {
+                alt.tonart.clone_from(&p.tonart);
+            }
+            alt.loop_bereich = p.loop_bereich;
+            alt.metronom = p.metronom;
+            if alt.marker != p.marker {
+                alt.marker.clone_from(&p.marker);
+            }
+            alt.master_im_arrangement = p.master_im_arrangement;
+            alt.versteckte_spuren_ausblenden = p.versteckte_spuren_ausblenden;
+            if muster_neu {
+                alt.muster.clone_from(&p.muster);
+            }
+            if karte_felder_neu {
+                alt.tempo_punkte.clone_from(&p.tempo_punkte);
+                alt.taktwechsel.clone_from(&p.taktwechsel);
+                alt.varispeed = p.varispeed;
+            }
+
+            if samples_geaendert {
+                for (_, s) in p.samples() {
+                    if !self.samples.hat_pfad(&s.inhalt) {
+                        self.samples.pfad_merken(&s.inhalt, quelle.pfad(s));
+                    }
+                }
+            }
+
+            let mut karte_neu = false;
+            let mut lauf_neu = false;
+            if karte_felder_neu || self.bezug.is_none() {
+                let v = p.varispeed;
+                let (lauf, band) = match (v.wirksam(), v.modus) {
+                    (false, _) => (Tempolauf::Normal, 1.0),
+                    (true, osynth_modell::VarispeedModus::NurGeschwindigkeit) => (Tempolauf::Tempo(v.faktor()), 1.0),
+                    (true, osynth_modell::VarispeedModus::Band) => (Tempolauf::Normal, v.faktor()),
+                    (true, osynth_modell::VarispeedModus::BandUndMidi) => (Tempolauf::Band(v.faktor()), 1.0),
+                };
+                self.lauf = lauf;
+                if self.band != band {
+                    self.band = band;
+                    self.senden(ZuKern::Band(band));
+                }
+                let bezug = Bezug::aus(p, self.lauf);
+                karte_neu = self.bezug.as_ref() != Some(&bezug);
+                lauf_neu = self.bezug.as_ref().map(|b| b.lauf) != Some(bezug.lauf);
+                if karte_neu {
+                    self.bezug = Some(bezug);
+                }
+            }
+
+            if geraete_neu {
+                self.eigene.abgleichen(p);
+                self.sampler_cache.abgleichen(p, self.sr, &mut self.samples, &self.eigene);
+                if let Some(sr) = &self.sampler_rec
+                    && !self.eigene.hat(&sr.plugin_id)
+                {
+                    self.sampler_rec = None;
+                    self.senden(ZuKern::SamplerAufnahme(None));
+                }
+                if !self.plugins.is_empty() {
+                    for (_, k) in p.kanaele_mit_id() {
+                        for g in &k.geraete {
+                            if let Some(pl) = self.plugins.get(&g.id).and_then(|e| e.platz.as_ref()) {
+                                pl.umgangen.store(g.umgangen, Ordering::Relaxed);
+                            }
+                        }
+                    }
+                }
+            } else if tempo_neu {
+                self.sampler_cache.abgleichen(p, self.sr, &mut self.samples, &self.eigene);
+            }
+
+            if stumm_neu {
+                self.stumm_anwenden(p);
+            }
+            if eingang_neu {
+                self.eingaenge_setzen(p);
+            } else if !clips_geaendert.is_empty() {
+                for &si in &clips_geaendert {
+                    let s = &p.spuren[si];
+                    if let Some(st) = self.kanal_steuer.get(&s.id) {
+                        st.mono.store(self.spur_mono(s), Ordering::Relaxed);
+                    }
+                }
+            }
+
+            if karte_neu || lauf_neu || muster_neu {
+                for (si, s) in p.spuren.iter().enumerate() {
+                    let hat_audio = s.clips.iter().any(|c| matches!(c.inhalt, ClipInhalt::Audio(_)));
+                    let hat_muster = muster_neu && s.clips.iter().any(|c| matches!(c.inhalt, ClipInhalt::Muster(_)));
+                    if clips_geaendert.contains(&si) || (karte_neu && hat_audio) || lauf_neu || hat_muster {
+                        self.clips_senden(s, &p.muster);
+                    }
+                }
+            } else {
+                for &si in &clips_geaendert {
+                    self.clips_senden(&p.spuren[si], &p.muster);
+                }
+            }
+            for &si in &kits_geaendert {
+                self.kit_senden(&p.spuren[si]);
+            }
+
+            if self.auto.hat_neu() {
+                self.automation_senden(p);
+            } else if !auto_geaendert.is_empty() {
+                for (id, k) in p.kanaele_mit_id() {
+                    if auto_geaendert.iter().any(|x| x == id)
+                        && let Some(m) = self.auto.abgleichen_kanal(id, k, &self.layout, self.generation)
+                    {
+                        self.senden(m);
+                    }
+                }
+            }
+
+            if karte_neu && let Some(b) = &self.bezug {
+                let achse = Zeitachse::aus_karte(self.sr as f64, b.karte.clone());
+                self.senden(ZuKern::Zeit(Box::new(achse)));
+            }
+            let tw = TransportWerte::aus(p);
+            if self.tw != Some(tw) {
+                self.tw = Some(tw);
+                self.senden(ZuKern::Transport(tw));
+            }
+            self.letztes = Some(alt);
+            if samples_geaendert || karte_neu || lauf_neu {
+                self.samples_aufraeumen();
+            }
+            return;
+        }
+
+        // Vollpfad: erster Abgleich, Strukturänderung oder `PluginZustaendeUebernehmen`
         if self.letztes.as_ref() == Some(p) && !self.zustaende_uebernehmen {
             return;
         }
@@ -694,9 +1276,8 @@ impl Steuerung {
             self.samples.pfad_merken(&s.inhalt, quelle.pfad(s));
         }
         self.plugins_abgleichen(p, quelle);
-        let st = Struktur::aus(p, self.sr);
-        if self.struktur.as_ref() != Some(&st) {
-            self.struktur = Some(st);
+        if !self.struktur.as_ref().is_some_and(|st| st.gleich(p, self.sr)) {
+            self.struktur = Some(Struktur::aus(p, self.sr));
             self.neu_bauen = true;
         }
         let tw = TransportWerte::aus(p);
@@ -727,7 +1308,8 @@ impl Steuerung {
             for s in &p.spuren {
                 let hat_audio = s.clips.iter().any(|c| matches!(c.inhalt, ClipInhalt::Audio(_)));
                 let hat_muster = muster_neu && s.clips.iter().any(|c| matches!(c.inhalt, ClipInhalt::Muster(_)));
-                if self.spur_clips.get(&s.id) != Some(&s.clips) || (karte_neu && hat_audio) || lauf_neu || hat_muster {
+                let clips_anders = self.letztes.as_ref().and_then(|l| l.spur(&s.id)).is_none_or(|alt| alt.clips != s.clips);
+                if clips_anders || (karte_neu && hat_audio) || lauf_neu || hat_muster {
                     self.clips_senden(s, &p.muster);
                 }
                 if let Some(k) = graph::drumkit_live(s)
@@ -764,7 +1346,6 @@ impl Steuerung {
         let Some(&kanal) = self.layout.index.get(&s.id) else { return };
         let Some(bezug) = self.bezug.clone() else { return };
         let liste = self.clip_liste(s, muster, &bezug);
-        self.spur_clips.insert(s.id.clone(), s.clips.clone());
         let generation = self.generation;
         self.senden(ZuKern::Clips { generation, kanal, liste: Box::new(liste) });
     }
@@ -803,23 +1384,34 @@ impl Steuerung {
 
     fn samples_aufraeumen(&mut self) {
         let (Some(p), Some(bezug)) = (&self.letztes, &self.bezug) else { return };
-        let freeze_schl = p
-            .spuren
-            .iter()
-            .filter_map(|s| s.eingefroren.as_ref().map(|ef| crate::clips::freeze_schluessel(ef, bezug, self.sr)));
-        let gebraucht: HashSet<RenderSchluessel> = p
-            .spuren
-            .iter()
-            .filter(|s| !s.ist_eingefroren())
-            .flat_map(|s| s.clips.iter().map(move |c| (s, c)))
-            .flat_map(|(s, c)| match &c.inhalt {
-                ClipInhalt::Audio(a) => crate::tempoclips::schluessel(s, c, a, bezug, self.sr, self.samples.dauer(&a.sample.inhalt)),
-                _ => Vec::new(),
-            })
-            .chain(kit_schluessel(p, self.sr).map(|(_, k)| k))
-            .chain(crate::sampler_aufnahme::alle_schluessel(p, self.sr))
-            .chain(freeze_schl)
-            .collect();
+        let mut gebraucht: HashSet<RenderSchluessel> = HashSet::new();
+        for s in &p.spuren {
+            if let Some(ef) = &s.eingefroren {
+                gebraucht.insert(crate::clips::freeze_schluessel(ef, bezug, self.sr));
+                continue;
+            }
+            let mut ueber = None;
+            for c in &s.clips {
+                if let ClipInhalt::Audio(a) = &c.inhalt {
+                    crate::tempoclips::schluessel_eintragen(
+                        s,
+                        c,
+                        a,
+                        bezug,
+                        self.sr,
+                        self.samples.dauer(&a.sample.inhalt),
+                        &mut ueber,
+                        &mut gebraucht,
+                    );
+                }
+            }
+        }
+        for (_, k) in kit_schluessel(p, self.sr) {
+            gebraucht.insert(k);
+        }
+        for k in crate::sampler_aufnahme::alle_schluessel(p, self.sr) {
+            gebraucht.insert(k);
+        }
         self.samples.aufraeumen(&gebraucht);
     }
 
@@ -922,85 +1514,38 @@ impl Steuerung {
             self.sampler_rec = None;
             self.senden(ZuKern::SamplerAufnahme(None));
         }
-        let auto = &self.auto;
-        let stumm = Stummschaltung::neu_mit(p, &|id, k| auto.stumm_fest(id, k));
         for (id, k) in p.kanaele_mit_id() {
-            let st = self.kanal_steuer.entry(id.to_string()).or_insert_with(|| Arc::new(KanalSteuerung::neu()));
+            let st = if let Some(st) = self.kanal_steuer.get(id) {
+                st
+            } else {
+                self.kanal_steuer.entry(id.to_string()).or_insert_with(|| Arc::new(KanalSteuerung::neu()))
+            };
             let db = if k.lautstaerke_db.is_finite() { k.lautstaerke_db.min(24.0) } else { -200.0 };
             st.faktor.setzen(osynth_modell::db_zu_faktor(db) as f32);
             st.pan.setzen(if k.pan.is_finite() { k.pan as f32 } else { 0.0 });
-            st.stumm_haupt.store(stumm.haupt.get(id).copied().unwrap_or(k.stumm), Ordering::Relaxed);
             for s in &k.sends {
-                let key = send_schluessel(id, &s.id);
-                let ss = self.send_steuer.entry(key.clone()).or_insert_with(|| Arc::new(SendSteuerung::neu()));
+                let ss = if let Some(ss) = self.send_steuer.get(id).and_then(|m| m.get(s.id.as_str())) {
+                    ss
+                } else {
+                    self.send_steuer
+                        .entry(id.to_string())
+                        .or_default()
+                        .entry(s.id.clone())
+                        .or_insert_with(|| Arc::new(SendSteuerung::neu()))
+                };
                 let db = if s.pegel_db.is_finite() { s.pegel_db.min(24.0) } else { -200.0 };
                 ss.faktor.setzen(osynth_modell::db_zu_faktor(db) as f32);
-                ss.stumm.store(stumm.sends.get(&key).copied().unwrap_or(true), Ordering::Relaxed);
             }
-            for g in &k.geraete {
-                if let Some(pl) = self.plugins.get(&g.id).and_then(|e| e.platz.as_ref()) {
-                    pl.umgangen.store(g.umgangen, Ordering::Relaxed);
+            if !self.plugins.is_empty() {
+                for g in &k.geraete {
+                    if let Some(pl) = self.plugins.get(&g.id).and_then(|e| e.platz.as_ref()) {
+                        pl.umgangen.store(g.umgangen, Ordering::Relaxed);
+                    }
                 }
             }
         }
-        let tempo = TransportWerte::aus(p).tempo;
-        let mut gebraucht = 0u32;
-        for s in &p.spuren {
-            let Some(st) = self.kanal_steuer.get(&s.id) else { continue };
-            let eingefroren = s.ist_eingefroren();
-            st.scharf.store(s.aufnahme && !eingefroren, Ordering::Relaxed);
-            st.ausgewaehlt.store(self.ausgewaehlt.as_deref() == Some(s.id.as_str()) && !eingefroren, Ordering::Relaxed);
-            st.mithoeren.store(s.mithoeren && s.art == SpurArt::Audio && !eingefroren, Ordering::Relaxed);
-            let (erster, anzahl) = match &s.eingang {
-                Eingang::Audio { erster, stereo } => (*erster as usize, if *stereo { 2 } else { 1 }),
-                _ => (0, standard_eingaenge(self.n_ein, self.ein_erstes_geraet)),
-            };
-            let anzahl = if erster + anzahl <= self.n_ein { anzahl } else { 0 };
-            st.ein_erster.store(erster as u32, Ordering::Relaxed);
-            st.ein_anzahl.store(anzahl as u32, Ordering::Relaxed);
-            if s.art == SpurArt::Audio && !eingefroren && (s.aufnahme || s.mithoeren) {
-                gebraucht |= eingang_maske(erster, anzahl);
-            }
-            let filter = match &s.eingang {
-                Eingang::Midi { kanal: Some(k), .. } => (*k).clamp(1, 16) as u32,
-                _ => 0,
-            };
-            st.midi_kanal.store(filter, Ordering::Relaxed);
-            st.midi_quelle.store(midi_quelle_filter(&s.eingang, &self.midi_quellen, &self.midi_vorhanden), Ordering::Relaxed);
-            let mono = if s.art != SpurArt::Audio || eingefroren {
-                false
-            } else {
-                let audio: Vec<_> = s
-                    .clips
-                    .iter()
-                    .filter_map(|c| match &c.inhalt {
-                        ClipInhalt::Audio(a) => Some(a),
-                        _ => None,
-                    })
-                    .collect();
-                if audio.is_empty() {
-                    matches!(s.eingang, Eingang::Audio { stereo: false, .. })
-                } else {
-                    audio.iter().all(|a| {
-                        let _ = tempo;
-                        self.samples.mono(&a.sample.inhalt).unwrap_or(false)
-                    })
-                }
-            };
-            st.mono.store(mono, Ordering::Relaxed);
-        }
-        // OSY-99 / OSY-74: Eingänge für den Sampler-Recorder NUR öffnen, solange Aufnahme oder
-        // ausdrückliches Mithören aktiv ist (niemals im Ruhezustand oder beim bloßen Öffnen).
-        if let Some(sr) = &self.sampler_rec
-            && (sr.aufnahme || sr.mithoeren)
-        {
-            let e = sr.erster as usize;
-            let a = sr.anzahl as usize;
-            if e + a <= self.n_ein {
-                gebraucht |= eingang_maske(e, a);
-            }
-        }
-        self.ein_gebraucht = gebraucht;
+        self.stumm_anwenden(p);
+        self.eingaenge_setzen(p);
     }
 
     /// Welche Audio-Eingänge das Projekt gerade braucht (Bit i = Eingang i+1). Ohne scharfe
@@ -1046,7 +1591,6 @@ impl Steuerung {
         let (mut g, layout, meldungen) = graph::bauen(&p, &mut u);
         self.auto.einsetzen(&mut g, &layout, &p);
         self.latenz_gebaut = latenz_gebaut;
-        self.spur_clips = p.spuren.iter().map(|s| (s.id.clone(), s.clips.clone())).collect();
         self.spur_kits = p.spuren.iter().filter_map(|s| graph::drumkit_live(s).map(|k| (s.id.clone(), k.clone()))).collect();
         self.senden(ZuKern::Graph(g));
         self.alte_layouts.push_back(std::mem::replace(&mut self.layout, Arc::new(layout)));
@@ -1062,6 +1606,7 @@ impl Steuerung {
         // Sends/Kanäle, die es nicht mehr gibt, vergessen
         let ids: HashSet<&String> = self.layout.kanal_ids.iter().collect();
         self.kanal_steuer.retain(|k, _| ids.contains(k));
+        self.send_steuer.retain(|k, _| ids.contains(k));
         self.neu_bauen = false;
         self.sampler_rec_an_kern();
         self.letztes = Some(p);
@@ -1412,8 +1957,9 @@ impl Steuerung {
             return;
         }
         self.ein_erstes_geraet = eingaenge;
-        if let Some(p) = self.letztes.clone() {
+        if let Some(p) = self.letztes.take() {
             self.werte_setzen(&p);
+            self.letztes = Some(p);
         }
     }
 
@@ -1422,8 +1968,9 @@ impl Steuerung {
             return;
         }
         self.midi_quellen = quellen;
-        if let Some(p) = self.letztes.clone() {
+        if let Some(p) = self.letztes.take() {
             self.werte_setzen(&p);
+            self.letztes = Some(p);
         }
     }
 
@@ -1435,8 +1982,9 @@ impl Steuerung {
             return;
         }
         self.midi_vorhanden = ports;
-        if let Some(p) = self.letztes.clone() {
+        if let Some(p) = self.letztes.take() {
             self.werte_setzen(&p);
+            self.letztes = Some(p);
         }
     }
 

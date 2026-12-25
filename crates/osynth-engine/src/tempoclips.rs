@@ -14,9 +14,10 @@
 //!   Tempo, gedehnt wird nichts.
 //!
 //! Der Audio-Thread spielt weiter nur fertige Puffer ab.
-use crate::clips::{Gerendert, KANTENBLENDE_S, RtAudioClip, ueber_wunsch, ueberblendung};
+use crate::clips::{Gerendert, KANTENBLENDE_S, RtAudioClip, UeberIndex, ueberblendung_mit};
 use crate::samples::RenderSchluessel;
 use osynth_modell::{AudioClip, Clip, Inhalt, Projekt, Spur, TempoStueck, Zeitkarte};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// Holt die fertige Fassung zu einem Render-Schlüssel (oder stößt das Rendern an).
@@ -300,20 +301,45 @@ fn festes_tempo(c: &Clip, a: &AudioClip, bz: &Bezug) -> Option<f64> {
     bz.karte.tempo_im_bereich(von, c.position + c.laenge + a.ueber_ende.max(0.0))
 }
 
-/// Alle Render-Schlüssel, die ein Clip braucht (zum Aufräumen und um fertige Fassungen
-/// ihrer Spur zuzuordnen). Dieselbe Rechnung wie in [`audio`].
+/// Alle Render-Schlüssel, die ein Clip braucht, direkt in `aus` eintragen (ohne Zwischen-`Vec`,
+/// mit vorberechnetem/träge gebautem O(log C)-`UeberIndex` je Spur).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn schluessel_eintragen<'a>(
+    spur: &'a Spur,
+    c: &Clip,
+    a: &AudioClip,
+    bz: &Bezug,
+    rate: u32,
+    dauer: Option<f64>,
+    ueber: &mut Option<UeberIndex<'a>>,
+    aus: &mut HashSet<RenderSchluessel>,
+) {
+    if let Some(tempo) = festes_tempo(c, a, bz) {
+        aus.insert(RenderSchluessel::fest(a, bz.zeitfaktor(a, tempo), bz.band(), rate));
+        return;
+    }
+    let qt = a.folgt().unwrap_or(120.0);
+    let idx = ueber.get_or_insert_with(|| UeberIndex::neu(spur));
+    for s in plan(c, a, qt, bz, rate, idx.wunsch(c, a), dauer).stuecke {
+        aus.insert(s.schluessel);
+    }
+}
+
+/// Alle Render-Schlüssel, die ein Clip braucht (Tests). Dieselbe Rechnung wie in [`audio`].
+#[cfg(test)]
 pub(crate) fn schluessel(spur: &Spur, c: &Clip, a: &AudioClip, bz: &Bezug, rate: u32, dauer: Option<f64>) -> Vec<RenderSchluessel> {
     if let Some(tempo) = festes_tempo(c, a, bz) {
         return vec![RenderSchluessel::fest(a, bz.zeitfaktor(a, tempo), bz.band(), rate)];
     }
     let qt = a.folgt().unwrap_or(120.0);
-    plan(c, a, qt, bz, rate, ueber_wunsch(spur, c, a), dauer).stuecke.into_iter().map(|s| s.schluessel).collect()
+    let ueber = UeberIndex::neu(spur);
+    plan(c, a, qt, bz, rate, ueber.wunsch(c, a), dauer).stuecke.into_iter().map(|s| s.schluessel).collect()
 }
 
 /// Einen Audioclip für den Audio-Thread übersetzen und an `aus` hängen.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn audio(
-    spur: &Spur,
+    ueber: &UeberIndex<'_>,
     c: &Clip,
     a: &AudioClip,
     bz: &Bezug,
@@ -340,7 +366,7 @@ pub(crate) fn audio(
         // Überblendung (OSY-54): über die Clipgrenze hinaus lesen, nur an einem direkt
         // angrenzenden Audioclip; vorne nur so weit, wie das Sample Ton hat
         let spb = 60.0 / tempo.max(1.0) * abtastrate as f64;
-        let (vor, nach) = ueberblendung(spur, c, a, versatz, spb, daten.as_deref());
+        let (vor, nach) = ueberblendung_mit(ueber, c, a, versatz, spb, daten.as_deref());
         if c.schleife.is_none() {
             versatz -= (vor * spb).round() as usize;
         }
@@ -364,7 +390,7 @@ pub(crate) fn audio(
         return;
     }
     let Some(qt) = a.folgt() else { return };
-    let p = plan(c, a, qt, bz, abtastrate, ueber_wunsch(spur, c, a), dauer(&a.sample.inhalt));
+    let p = plan(c, a, qt, bz, abtastrate, ueber.wunsch(c, a), dauer(&a.sample.inhalt));
     for s in p.stuecke {
         let daten = holen(a, &s.schluessel);
         let versatz = match daten.as_deref() {

@@ -69,13 +69,94 @@ pub(crate) struct RtAudioClip {
     pub fuss: f64,
 }
 
+/// Sortierter Kanten-Index einer Spur für O(log C)-Überblendungsabfragen (OSY-54).
+/// Wird einmal je Spur in [`ClipListe::aus_spur_bezug`] gebaut statt O(C²) je Clip zu scannen.
+pub(crate) struct UeberIndex<'a> {
+    starts: Vec<(f64, &'a str)>,
+    enden: Vec<(f64, &'a str)>,
+}
+
+impl<'a> UeberIndex<'a> {
+    pub fn neu(spur: &'a Spur) -> Self {
+        let braucht = spur.clips.iter().any(|c| {
+            !c.stumm
+                && matches!(
+                    &c.inhalt,
+                    ClipInhalt::Audio(a) if (a.ueber_anfang > 0.0 && a.ueber_anfang.is_finite())
+                        || (a.ueber_ende > 0.0 && a.ueber_ende.is_finite())
+                )
+        });
+        if !braucht {
+            return UeberIndex { starts: Vec::new(), enden: Vec::new() };
+        }
+        let mut starts = Vec::with_capacity(spur.clips.len());
+        let mut enden = Vec::with_capacity(spur.clips.len());
+        for d in &spur.clips {
+            if !d.stumm && matches!(d.inhalt, ClipInhalt::Audio(_)) {
+                if d.position.is_finite() {
+                    starts.push((d.position, d.id.as_str()));
+                }
+                let ende = d.position + d.laenge;
+                if ende.is_finite() {
+                    enden.push((ende, d.id.as_str()));
+                }
+            }
+        }
+        starts.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        enden.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        UeberIndex { starts, enden }
+    }
+
+    #[inline]
+    fn grenzt(arr: &[(f64, &str)], schlag: f64, eigene_id: &str) -> bool {
+        const NAH: f64 = 1e-6;
+        if !schlag.is_finite() || arr.is_empty() {
+            return false;
+        }
+        let eps = (schlag.abs() * 1e-15).max(2e-6);
+        let lo = arr.partition_point(|&(t, _)| t < schlag - eps);
+        for &(t, id) in &arr[lo..] {
+            if t > schlag + eps {
+                break;
+            }
+            if id != eigene_id && (t - schlag).abs() < NAH {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Gewünschte Überblendung (Schläge vorne, hinten) in O(log C).
+    pub fn wunsch(&self, c: &osynth_modell::Clip, a: &osynth_modell::AudioClip) -> (f64, f64) {
+        let ende = c.position + c.laenge;
+        let vor = if a.ueber_anfang > 0.0 && a.ueber_anfang.is_finite() && Self::grenzt(&self.enden, c.position, &c.id) {
+            a.ueber_anfang
+        } else {
+            0.0
+        };
+        let nach = if a.ueber_ende > 0.0 && a.ueber_ende.is_finite() && Self::grenzt(&self.starts, ende, &c.id) {
+            a.ueber_ende
+        } else {
+            0.0
+        };
+        (vor, nach)
+    }
+}
+
 /// Wie weit ein Audioclip über seine Grenzen hinaus klingt (Schläge vorne, hinten): Überblendung
 /// aus `AudioClip::ueber_anfang`/`ueber_ende`, nur wo ein anderer, nicht stummer Audioclip
 /// derselben Spur direkt angrenzt (sonst 0, z. B. nachdem einer verschoben wurde). Vorne höchstens
 /// so weit, wie das Sample vor dem Versatz Ton hat (mit Loop: beliebig, der Durchgang davor
 /// klingt), hinten höchstens bis zum Ende der gerenderten Daten.
-pub(crate) fn ueberblendung(spur: &Spur, c: &osynth_modell::Clip, a: &osynth_modell::AudioClip, versatz: usize, spb: f64, daten: Option<&Gerendert>) -> (f64, f64) {
-    let (mut vor, mut nach) = ueber_wunsch(spur, c, a);
+pub(crate) fn ueberblendung_mit(
+    ueber: &UeberIndex<'_>,
+    c: &osynth_modell::Clip,
+    a: &osynth_modell::AudioClip,
+    versatz: usize,
+    spb: f64,
+    daten: Option<&Gerendert>,
+) -> (f64, f64) {
+    let (mut vor, mut nach) = ueber.wunsch(c, a);
     if c.schleife.is_none() && spb > 0.0 {
         vor = vor.min(versatz as f64 / spb);
         vor = vor.min(c.position.max(0.0));
@@ -89,19 +170,10 @@ pub(crate) fn ueberblendung(spur: &Spur, c: &osynth_modell::Clip, a: &osynth_mod
     (vor.max(0.0), nach.max(0.0))
 }
 
-/// Gewünschte Überblendung (Schläge vorne, hinten) ohne die Grenzen des Samples: nur wo ein
-/// anderer, nicht stummer Audioclip derselben Spur direkt angrenzt.
+/// Gewünschte Überblendung (Schläge vorne, hinten) ohne vorbereiteten Index.
+#[allow(dead_code)]
 pub(crate) fn ueber_wunsch(spur: &Spur, c: &osynth_modell::Clip, a: &osynth_modell::AudioClip) -> (f64, f64) {
-    const NAH: f64 = 1e-6;
-    let grenzt = |schlag: f64, ende: bool| {
-        spur.clips.iter().any(|d| {
-            d.id != c.id && !d.stumm && matches!(d.inhalt, ClipInhalt::Audio(_)) && ((if ende { d.position } else { d.position + d.laenge }) - schlag).abs() < NAH
-        })
-    };
-    let ende = c.position + c.laenge;
-    let vor = if a.ueber_anfang > 0.0 && a.ueber_anfang.is_finite() && grenzt(c.position, false) { a.ueber_anfang } else { 0.0 };
-    let nach = if a.ueber_ende > 0.0 && a.ueber_ende.is_finite() && grenzt(ende, true) { a.ueber_ende } else { 0.0 };
-    (vor, nach)
+    UeberIndex::neu(spur).wunsch(c, a)
 }
 
 /// Standard-Blende an Clipkanten (Stevens Entscheidung: 2 ms)
@@ -132,13 +204,22 @@ pub(crate) fn unpack_step_mod(param_id: u32) -> (i8, i8) {
     ((param_id & 0xFF) as u8 as i8, ((param_id >> 8) & 0xFF) as u8 as i8)
 }
 
+/// Schwellenwert (Schläge), ab dem ein Audioclip getrennt in `lang_audio` geführt wird,
+/// damit lange Clips (Stems/Atmosphären) das Präfix-Maximum `audio_max_ende` kurzer Clips
+/// nicht aufblähen und die Suche je RT-Block strikt O(log C + K_aktiv) bleibt.
+const LANG_CLIP_SCHWELLE: f64 = 16.0;
+
 /// Alle Clips einer Spur, fertig für den Audio-Thread.
 #[derive(Debug, Default)]
 pub(crate) struct ClipListe {
-    /// nach `start` sortiert (Präfix-Maximum in `audio_max_ende` erlaubt schnelles Überspringen)
+    /// Kurze Clips (≤ `LANG_CLIP_SCHWELLE`), nach `start` sortiert (Präfix-Maximum in `audio_max_ende`)
     pub audio: Vec<RtAudioClip>,
     /// `audio_max_ende[i] = max_{j <= i} audio[j].ende` (in Schlägen)
     pub audio_max_ende: Vec<f64>,
+    /// Lange Clips (> `LANG_CLIP_SCHWELLE`), nach `start` sortiert
+    pub lang_audio: Vec<RtAudioClip>,
+    /// `lang_max_ende[i] = max_{j <= i} lang_audio[j].ende` (in Schlägen)
+    pub lang_max_ende: Vec<f64>,
     /// nach `start` sortiert
     pub noten: Vec<RtNote>,
     /// CC, Pitchbend, Aftertouch der MIDI-Clips (OSY-24)
@@ -216,12 +297,13 @@ impl ClipListe {
         // wählt die Note den Klang, dort bleibt sie stehen (Logic nimmt Drums ebenfalls aus).
         let kit = spur.drumkit_aktiv().is_some();
         let ton = |t: u8| if kit { t } else { bezug.tonhoehe(t) };
+        let ueber = UeberIndex::neu(spur);
         for c in &spur.clips {
             if c.stumm || !(c.laenge > 0.0 && c.laenge.is_finite()) || !c.position.is_finite() {
                 continue;
             }
             match &c.inhalt {
-                ClipInhalt::Audio(a) => crate::tempoclips::audio(spur, c, a, bezug, abtastrate, holen, dauer, &mut liste.audio),
+                ClipInhalt::Audio(a) => crate::tempoclips::audio(&ueber, c, a, bezug, abtastrate, holen, dauer, &mut liste.audio),
                 ClipInhalt::Midi(m) => liste.noten_ausrollen(c, &m.noten, c.durchgang(), c.abschnitte(), &ton),
                 // OSY-26 / OSY-69: Muster-Clip = Noten des Musters inkl. Zeilen-Notenlänge, Pan & Tonhöhe je Step
                 ClipInhalt::Muster(mc) => {
@@ -237,7 +319,22 @@ impl ClipListe {
         liste
     }
 
+    #[inline]
+    pub fn hat_audio(&self) -> bool {
+        !self.audio.is_empty() || !self.lang_audio.is_empty()
+    }
+
     fn audio_index_bauen(&mut self) {
+        self.lang_audio.clear();
+        let mut kurz = Vec::with_capacity(self.audio.len());
+        for c in self.audio.drain(..) {
+            if c.ende - c.start > LANG_CLIP_SCHWELLE {
+                self.lang_audio.push(c);
+            } else {
+                kurz.push(c);
+            }
+        }
+        self.audio = kurz;
         self.audio.sort_by(|a, b| a.start.total_cmp(&b.start));
         self.audio_max_ende.clear();
         self.audio_max_ende.reserve(self.audio.len());
@@ -247,6 +344,16 @@ impl ClipListe {
                 mx = c.ende;
             }
             self.audio_max_ende.push(mx);
+        }
+        self.lang_audio.sort_by(|a, b| a.start.total_cmp(&b.start));
+        self.lang_max_ende.clear();
+        self.lang_max_ende.reserve(self.lang_audio.len());
+        let mut lmx = f64::NEG_INFINITY;
+        for c in &self.lang_audio {
+            if c.ende > lmx {
+                lmx = c.ende;
+            }
+            self.lang_max_ende.push(lmx);
         }
     }
 
@@ -312,118 +419,212 @@ impl ClipListe {
     /// Audioclips im Stück `[s0, s0+len)` der Zeitachse in `l`/`r` (Länge `len`) mischen.
     pub fn audio_rendern(&self, zeit: &Zeitachse, s0: i64, l: &mut [f32], r: &mut [f32]) {
         let len = l.len().min(r.len());
-        if self.audio.is_empty() || len == 0 {
+        if !self.hat_audio() || len == 0 {
             return;
         }
         let s1 = s0.saturating_add(len as i64);
-        // Schnelles Eingrenzen über sortierte Start-Schläge + Präfix-Maximum `audio_max_ende`
-        // (spart `zeit.sample()`-Aufrufe für hunderte inaktive Clips in großen Projekten).
-        let (clips, b0, b1, index_aktiv) = if self.audio_max_ende.len() == self.audio.len() {
-            let b0 = zeit.schlag(s0) - 1e-6;
-            let b1 = zeit.schlag(s1) + 1e-6;
-            // Alle Clips ab `ende_idx` starten erst nach `b1`
-            let ende_idx = self.audio.partition_point(|c| c.start <= b1);
-            // Vor `start_idx` endet jeder Clip vor `b0`
-            let start_idx = self.audio_max_ende[..ende_idx].partition_point(|&mx| mx < b0);
-            (&self.audio[start_idx..ende_idx], b0, b1, true)
+        let b0 = zeit.schlag(s0) - 1e-6;
+        let b1 = zeit.schlag(s1) + 1e-6;
+        // Lange Clips zuerst (erhält Summierungsreihenfolge bei typischen Stems + kurzen Clips)
+        if !self.lang_audio.is_empty() {
+            let (clips, index_aktiv) = if self.lang_max_ende.len() == self.lang_audio.len() {
+                let ende_idx = self.lang_audio.partition_point(|c| c.start <= b1);
+                let start_idx = self.lang_max_ende[..ende_idx].partition_point(|&mx| mx < b0);
+                (&self.lang_audio[start_idx..ende_idx], true)
+            } else {
+                (&self.lang_audio[..], false)
+            };
+            for c in clips {
+                if index_aktiv && (c.ende < b0 || c.start > b1) {
+                    continue;
+                }
+                audio_clip_rendern(c, zeit, s0, s1, l, r);
+            }
+        }
+        // Kurze Clips mit beschränktem Präfix-Maximum -> strikt O(log C + K_aktiv)
+        if !self.audio.is_empty() {
+            let (clips, index_aktiv) = if self.audio_max_ende.len() == self.audio.len() {
+                let ende_idx = self.audio.partition_point(|c| c.start <= b1);
+                let start_idx = self.audio_max_ende[..ende_idx].partition_point(|&mx| mx < b0);
+                (&self.audio[start_idx..ende_idx], true)
+            } else {
+                (&self.audio[..], false)
+            };
+            for c in clips {
+                if index_aktiv && (c.ende < b0 || c.start > b1) {
+                    continue;
+                }
+                audio_clip_rendern(c, zeit, s0, s1, l, r);
+            }
+        }
+    }
+}
+
+#[inline]
+fn audio_clip_rendern(c: &RtAudioClip, zeit: &Zeitachse, s0: i64, s1: i64, l: &mut [f32], r: &mut [f32]) {
+    let Some(d) = c.daten.as_deref() else { return };
+    let n_d = d.l.len().min(d.r.len());
+    if n_d == 0 {
+        return;
+    }
+    let cs = zeit.sample(c.start);
+    let ce = zeit.sample(c.ende);
+    let a = cs.max(s0);
+    let b = ce.min(s1);
+    if a >= b {
+        return;
+    }
+    let ein = zeit.dauer(c.kopf, c.ein).max(0.0);
+    let aus = zeit.dauer(c.fuss - c.aus, c.aus).max(0.0);
+    // Blenden zählen ab Anfang und Ende des ganzen Clips (bei einem Stück: seine Grenzen)
+    let ks = if c.kopf == c.start { cs } else { zeit.sample(c.kopf) };
+    let fe = if c.fuss == c.ende { ce } else { zeit.sample(c.fuss) };
+    // eigene Blenden gehen vor, sonst die kurze Kantenblende (Anfang auch bei Versatz).
+    // Die eigene Blende folgt der Blendenkurve (OSY-88); der Exponent 1 (gerade)
+    // liefert den Fortschritt unverändert, bitgleich wie zuvor.
+    let (ein_s, ein_x) = if ein > 0.0 { (ein, c.ein_exp) } else { (c.kante, 1.0) };
+    let (aus_s, aus_x) = if aus > 0.0 { (aus, c.aus_exp) } else { (c.kante, 1.0) };
+
+    // Konstanter Innenbereich `[flat_a, flat_b)` ohne Ein-/Ausblende:
+    // Einblende gilt für `(s - ks) < ein_s`, also inaktiv ab `ks + ceil(ein_s)`.
+    let flat_a = if ein_s > 0.0 {
+        if ein_s >= (b - ks) as f64 {
+            b
         } else {
-            (&self.audio[..], f64::NEG_INFINITY, f64::INFINITY, false)
-        };
-        for c in clips {
-            if index_aktiv && (c.ende < b0 || c.start > b1) {
-                continue;
+            a.max(ks.saturating_add(ein_s.ceil() as i64))
+        }
+    } else {
+        a.max(ks)
+    };
+    // Ausblende gilt für `(fe - 1 - s) < aus_s`, also inaktiv für `s < fe - ceil(aus_s)`.
+    let flat_b = if aus_s > 0.0 {
+        if aus_s >= (fe - a) as f64 {
+            a
+        } else {
+            b.min(fe.saturating_sub(aus_s.ceil() as i64))
+        }
+    } else {
+        b
+    };
+
+    // Durchgang, in dem `a` liegt: Anfang (Sample, bei dem der Inhalt bei `versatz`
+    // steht) und Ende. Ohne Loop ist der ganze Clip ein Durchgang ab `cs`.
+    let mut k = if c.schleife > 0.0 { ((zeit.schlag(a) - c.schleife_anker) / c.schleife).floor() } else { 0.0 };
+    let grenze = |k: f64| if c.schleife > 0.0 { zeit.sample(c.schleife_anker + k * c.schleife) } else if k == 0.0 { cs } else { i64::MAX };
+    // Rundung an der Grenze ausgleichen (sample() und schlag() runden verschieden).
+    // Monotonie-Wächter verhindert Endlosschleifen bei entarteten Schleifenlängen (L2).
+    let mut schritte = 0u32;
+    while grenze(k) > a && schritte < 1024 {
+        let prev = grenze(k);
+        k -= 1.0;
+        if grenze(k) >= prev {
+            break;
+        }
+        schritte += 1;
+    }
+    let mut schritte = 0u32;
+    while grenze(k + 1.0) <= a && schritte < 1024 {
+        let prev = grenze(k + 1.0);
+        k += 1.0;
+        if grenze(k + 1.0) <= prev {
+            break;
+        }
+        schritte += 1;
+    }
+    let mut d_anfang = grenze(k);
+    let mut d_ende = grenze(k + 1.0);
+    let g_basis = c.pegel;
+    let mut s = a;
+    while s < b {
+        let mut spruenge = 0u32;
+        while s >= d_ende && spruenge < 64 {
+            k += 1.0;
+            let neu_ende = grenze(k + 1.0);
+            d_anfang = d_ende;
+            d_ende = neu_ende;
+            spruenge += 1;
+            if d_ende <= d_anfang {
+                break;
             }
-            let Some(d) = c.daten.as_deref() else { continue };
-            let n_d = d.l.len().min(d.r.len());
-            if n_d == 0 {
-                continue;
-            }
-            let cs = zeit.sample(c.start);
-            let ce = zeit.sample(c.ende);
-            let a = cs.max(s0);
-            let b = ce.min(s1);
-            if a >= b {
-                continue;
-            }
-            let ein = zeit.dauer(c.kopf, c.ein).max(0.0);
-            let aus = zeit.dauer(c.fuss - c.aus, c.aus).max(0.0);
-            // Blenden zählen ab Anfang und Ende des ganzen Clips (bei einem Stück: seine Grenzen)
-            let ks = if c.kopf == c.start { cs } else { zeit.sample(c.kopf) };
-            let fe = if c.fuss == c.ende { ce } else { zeit.sample(c.fuss) };
-            // Durchgang, in dem `a` liegt: Anfang (Sample, bei dem der Inhalt bei `versatz`
-            // steht) und Ende. Ohne Loop ist der ganze Clip ein Durchgang ab `cs`.
-            let mut k = if c.schleife > 0.0 { ((zeit.schlag(a) - c.schleife_anker) / c.schleife).floor() } else { 0.0 };
-            let grenze = |k: f64| if c.schleife > 0.0 { zeit.sample(c.schleife_anker + k * c.schleife) } else if k == 0.0 { cs } else { i64::MAX };
-            // Rundung an der Grenze ausgleichen (sample() und schlag() runden verschieden).
-            // Monotonie-Wächter verhindert Endlosschleifen bei entarteten Schleifenlängen (L2).
-            let mut schritte = 0u32;
-            while grenze(k) > a && schritte < 1024 {
-                let prev = grenze(k);
-                k -= 1.0;
-                if grenze(k) >= prev {
+        }
+        if s < d_anfang || s < ks {
+            s += 1;
+            continue;
+        }
+        let pass_ende = if d_ende > s { b.min(d_ende) } else { b };
+        // Verzweigungsloser SIMD-vektorisierbarer Innenbereich ohne Blenden & Loop-Kanten
+        if s >= flat_a && s < flat_b && d_ende > s {
+            let seg_ende = pass_ende.min(flat_b);
+            let mut cur = s;
+            let mut fertig = false;
+            while cur < seg_ende {
+                let Some(mut idx) = c.versatz.checked_add((cur - d_anfang) as usize) else {
                     break;
-                }
-                schritte += 1;
-            }
-            let mut schritte = 0u32;
-            while grenze(k + 1.0) <= a && schritte < 1024 {
-                let prev = grenze(k + 1.0);
-                k += 1.0;
-                if grenze(k + 1.0) <= prev {
-                    break;
-                }
-                schritte += 1;
-            }
-            let mut d_anfang = grenze(k);
-            let mut d_ende = grenze(k + 1.0);
-            for s in a..b {
-                let mut spruenge = 0u32;
-                while s >= d_ende && spruenge < 64 {
-                    k += 1.0;
-                    let neu_ende = grenze(k + 1.0);
-                    d_anfang = d_ende;
-                    d_ende = neu_ende;
-                    spruenge += 1;
-                    if d_ende <= d_anfang {
-                        break;
-                    }
-                }
-                if s < d_anfang || s < ks {
-                    continue;
-                }
-                let t = (s - ks) as usize;
-                let Some(mut idx) = c.versatz.checked_add((s - d_anfang) as usize) else {
-                    continue;
                 };
                 if idx >= n_d {
                     if c.wiederholen {
                         idx %= n_d;
                     } else if c.schleife > 0.0 {
-                        continue; // Durchgang länger als das Sample: Rest still, nächster Durchgang spielt
+                        break;
                     } else {
+                        fertig = true;
                         break;
                     }
                 }
-                let mut g = c.pegel;
-                // eigene Blenden gehen vor, sonst die kurze Kantenblende (Anfang auch bei Versatz).
-                // Die eigene Blende folgt der Blendenkurve (OSY-88); der Exponent 1 (gerade)
-                // liefert den Fortschritt unverändert, bitgleich wie zuvor.
-                let (ein_s, ein_x) = if ein > 0.0 { (ein, c.ein_exp) } else { (c.kante, 1.0) };
-                if ein_s > 0.0 && (t as f64) < ein_s {
-                    g *= osynth_modell::blende_wert(t as f64 / ein_s, ein_x) as f32;
+                let cnt = ((seg_ende - cur) as usize).min(n_d - idx);
+                let o = (cur - s0) as usize;
+                let sl = &d.l[idx..idx + cnt];
+                let sr = &d.r[idx..idx + cnt];
+                for (dst, &src) in l[o..o + cnt].iter_mut().zip(sl) {
+                    *dst += src * g_basis;
                 }
-                let (aus_s, aus_x) = if aus > 0.0 { (aus, c.aus_exp) } else { (c.kante, 1.0) };
-                if aus_s > 0.0 {
-                    let rest = (fe - 1 - s) as f64;
-                    if rest < aus_s {
-                        g *= osynth_modell::blende_wert(rest / aus_s, aus_x) as f32;
-                    }
+                for (dst, &src) in r[o..o + cnt].iter_mut().zip(sr) {
+                    *dst += src * g_basis;
                 }
-                let o = (s - s0) as usize;
-                l[o] += d.l[idx] * g;
-                r[o] += d.r[idx] * g;
+                cur += cnt as i64;
             }
+            if fertig {
+                break;
+            }
+            s = seg_ende;
+            continue;
         }
+        // Randbereich (Ein-/Ausblende oder entartetes Loop-Ende)
+        let rand_ende = if s < flat_a { pass_ende.min(flat_a) } else { pass_ende };
+        let mut fertig = false;
+        for cur in s..rand_ende {
+            let t = (cur - ks) as usize;
+            let Some(mut idx) = c.versatz.checked_add((cur - d_anfang) as usize) else {
+                continue;
+            };
+            if idx >= n_d {
+                if c.wiederholen {
+                    idx %= n_d;
+                } else if c.schleife > 0.0 {
+                    continue; // Durchgang länger als das Sample: Rest still, nächster Durchgang spielt
+                } else {
+                    fertig = true;
+                    break;
+                }
+            }
+            let mut g = g_basis;
+            if ein_s > 0.0 && (t as f64) < ein_s {
+                g *= osynth_modell::blende_wert(t as f64 / ein_s, ein_x) as f32;
+            }
+            if aus_s > 0.0 {
+                let rest = (fe - 1 - cur) as f64;
+                if rest < aus_s {
+                    g *= osynth_modell::blende_wert(rest / aus_s, aus_x) as f32;
+                }
+            }
+            let o = (cur - s0) as usize;
+            l[o] += d.l[idx] * g;
+            r[o] += d.r[idx] * g;
+        }
+        if fertig {
+            break;
+        }
+        s = rand_ende;
     }
 }
 
@@ -818,5 +1019,122 @@ mod tests {
         let l2 = ClipListe::aus_spur(&s, &[], 120.0, 48000, &mut |_| None);
         let toene2: Vec<u8> = l2.noten.iter().map(|n| n.tonhoehe).collect();
         assert_eq!(toene2, vec![60, 67, 60, 67]);
+    }
+
+    #[test]
+    fn ueber_index_gleich_linearer_suche() {
+        let mut p = osynth_modell::Projekt::neu("XF", 120.0);
+        let s = p.spur_hinzufuegen("A", osynth_modell::SpurArt::Audio);
+        let sv = osynth_modell::SampleVerweis {
+            datei: "x.wav".into(),
+            inhalt: osynth_modell::Inhalt::von_bytes(b"x"),
+            bytes: 1,
+        };
+        for i in 0..50usize {
+            let mut a = osynth_modell::AudioClip::neu(sv.clone());
+            a.ueber_anfang = 0.05;
+            a.ueber_ende = 0.05;
+            // Lücke bei i == 10 und stummer Clip bei i == 25
+            let pos = if i >= 10 { i as f64 + 0.5 } else { i as f64 };
+            let c = s.clip_hinzufuegen(&format!("C{i}"), pos, 1.0, ClipInhalt::Audio(a));
+            if i == 25 {
+                c.stumm = true;
+            }
+        }
+        let idx = UeberIndex::neu(s);
+        for c in &s.clips {
+            let ClipInhalt::Audio(a) = &c.inhalt else { unreachable!() };
+            let ref_grenzt = |schlag: f64, ende: bool| {
+                s.clips.iter().any(|d| {
+                    d.id != c.id
+                        && !d.stumm
+                        && matches!(d.inhalt, ClipInhalt::Audio(_))
+                        && ((if ende { d.position } else { d.position + d.laenge }) - schlag).abs() < 1e-6
+                })
+            };
+            let soll = (
+                if ref_grenzt(c.position, false) { a.ueber_anfang } else { 0.0 },
+                if ref_grenzt(c.position + c.laenge, true) { a.ueber_ende } else { 0.0 },
+            );
+            assert_eq!(idx.wunsch(c, a), soll, "clip {}", c.name);
+        }
+    }
+
+    #[test]
+    fn audio_rendern_lang_kurz_und_innenbereich_blockgroessen_invariant() {
+        let daten = Arc::new(Gerendert {
+            l: (0..4000).map(|i| ((i as f32) * 0.03).sin() * 0.4).collect(),
+            r: (0..4000).map(|i| ((i as f32) * 0.05).cos() * 0.3).collect(),
+            mono: false,
+            zeitfaktor: 1.0,
+            warp: None,
+            band: None,
+        });
+        let mut liste = ClipListe::default();
+        // 1 langer Clip (0..512) mit Wiederholen + Blenden
+        liste.audio.push(RtAudioClip {
+            start: 0.0,
+            ende: 512.0,
+            daten: Some(daten.clone()),
+            versatz: 17,
+            wiederholen: true,
+            pegel: 0.5,
+            ein: 0.05,
+            aus: 0.05,
+            ein_exp: 0.5,
+            aus_exp: 2.0,
+            kante: 96.0,
+            schleife: 0.0,
+            schleife_anker: 0.0,
+            kopf: 0.0,
+            fuss: 512.0,
+        });
+        // 100 kurze Clips (mit Loop und Blenden)
+        for i in 0..100usize {
+            let start = i as f64 * 5.0;
+            liste.audio.push(RtAudioClip {
+                start,
+                ende: start + 2.0,
+                daten: Some(daten.clone()),
+                versatz: 3,
+                wiederholen: false,
+                pegel: 0.7,
+                ein: 0.02,
+                aus: 0.02,
+                ein_exp: 1.0,
+                aus_exp: 0.5,
+                kante: 96.0,
+                schleife: if i % 2 == 0 { 0.3 } else { 0.0 },
+                schleife_anker: start,
+                kopf: start,
+                fuss: start + 2.0,
+            });
+        }
+        liste.audio_index_bauen();
+        assert_eq!(liste.lang_audio.len(), 1);
+        assert_eq!(liste.audio.len(), 100);
+
+        let zeit = Zeitachse::neu(48000.0, 120.0);
+        // Rund um Schlag 480 (kurzer Clip 96 bei 480..482 + langer Clip 0..512) über alle Blockgrößen bitgleich
+        let start_s = zeit.sample(479.95);
+        let gesamt = 6000usize;
+        let rendern_mit = |blk: usize| {
+            let mut l = vec![0.0f32; gesamt];
+            let mut r = vec![0.0f32; gesamt];
+            let mut off = 0;
+            while off < gesamt {
+                let m = blk.min(gesamt - off);
+                liste.audio_rendern(&zeit, start_s + off as i64, &mut l[off..off + m], &mut r[off..off + m]);
+                off += m;
+            }
+            (l, r)
+        };
+        let (l1, r1) = rendern_mit(1);
+        assert!(l1.iter().any(|x| x.abs() > 0.05));
+        for blk in [13, 64, 256, 1024] {
+            let (lb, rb) = rendern_mit(blk);
+            assert_eq!(lb, l1, "L Blockgröße {blk}");
+            assert_eq!(rb, r1, "R Blockgröße {blk}");
+        }
     }
 }

@@ -133,38 +133,181 @@ impl Verzoegerung {
         Verzoegerung { buf: [vec![0.0; d.max(1)].into_boxed_slice(), vec![0.0; d.max(1)].into_boxed_slice()], pos: 0, d }
     }
 
-    /// `l`/`r` verzögern und auf `zl`/`zr` addieren (ohne Zwischenpuffer).
+    /// `l`/`r` verzögern und auf `zl`/`zr` addieren (2-Chunk-Schleife ohne Umbruchzweig je Sample).
     #[inline]
     pub fn durch_addieren(&mut self, l: &[f32], r: &[f32], zl: &mut [f32], zr: &mut [f32]) {
         let n = l.len().min(r.len()).min(zl.len()).min(zr.len());
-        for i in 0..n {
-            zl[i] += self.buf[0][self.pos];
-            zr[i] += self.buf[1][self.pos];
-            self.buf[0][self.pos] = l[i];
-            self.buf[1][self.pos] = r[i];
-            self.pos += 1;
-            if self.pos == self.d {
-                self.pos = 0;
-            }
+        if self.d == 0 || n == 0 {
+            return;
         }
+        let d = self.d;
+        let [bl, br] = &mut self.buf;
+        let mut pos = self.pos;
+        let mut off = 0;
+        while off < n {
+            let chunk = (n - off).min(d - pos);
+            let bl_c = &mut bl[pos..pos + chunk];
+            let br_c = &mut br[pos..pos + chunk];
+            let l_c = &l[off..off + chunk];
+            let r_c = &r[off..off + chunk];
+            let zl_c = &mut zl[off..off + chunk];
+            let zr_c = &mut zr[off..off + chunk];
+            for i in 0..chunk {
+                zl_c[i] += bl_c[i];
+            }
+            bl_c.copy_from_slice(l_c);
+            for i in 0..chunk {
+                zr_c[i] += br_c[i];
+            }
+            br_c.copy_from_slice(r_c);
+            pos += chunk;
+            if pos == d {
+                pos = 0;
+            }
+            off += chunk;
+        }
+        self.pos = pos;
     }
 
-    /// `l`/`r` an Ort und Stelle um `d` Samples verzögern.
+    /// Verzögerten Send mit linearer Pegel-Rampe `von..nach` in einem Durchgang (ohne `tmp`-Puffer)
+    /// auf `zl`/`zr` addieren und den neuen Send-Anteil in den Ringpuffer schreiben.
+    #[inline]
+    pub fn rampe_durch_addieren(&mut self, ql: &[f32], qr: &[f32], zl: &mut [f32], zr: &mut [f32], von: f32, nach: f32) {
+        let n = ql.len().min(qr.len()).min(zl.len()).min(zr.len());
+        if self.d == 0 || n == 0 {
+            return;
+        }
+        let d = self.d;
+        let [bl, br] = &mut self.buf;
+        let mut pos = self.pos;
+        let mut off = 0;
+        if von == nach {
+            if nach == 0.0 {
+                while off < n {
+                    let chunk = (n - off).min(d - pos);
+                    let bl_c = &mut bl[pos..pos + chunk];
+                    let br_c = &mut br[pos..pos + chunk];
+                    let zl_c = &mut zl[off..off + chunk];
+                    let zr_c = &mut zr[off..off + chunk];
+                    for i in 0..chunk {
+                        zl_c[i] += bl_c[i];
+                    }
+                    bl_c.fill(0.0);
+                    for i in 0..chunk {
+                        zr_c[i] += br_c[i];
+                    }
+                    br_c.fill(0.0);
+                    pos += chunk;
+                    if pos == d {
+                        pos = 0;
+                    }
+                    off += chunk;
+                }
+            } else {
+                while off < n {
+                    let chunk = (n - off).min(d - pos);
+                    let bl_c = &mut bl[pos..pos + chunk];
+                    let br_c = &mut br[pos..pos + chunk];
+                    let ql_c = &ql[off..off + chunk];
+                    let qr_c = &qr[off..off + chunk];
+                    let zl_c = &mut zl[off..off + chunk];
+                    let zr_c = &mut zr[off..off + chunk];
+                    for i in 0..chunk {
+                        zl_c[i] += bl_c[i];
+                        bl_c[i] = ql_c[i] * nach;
+                    }
+                    for i in 0..chunk {
+                        zr_c[i] += br_c[i];
+                        br_c[i] = qr_c[i] * nach;
+                    }
+                    pos += chunk;
+                    if pos == d {
+                        pos = 0;
+                    }
+                    off += chunk;
+                }
+            }
+        } else {
+            let step = (nach - von) / n as f32;
+            while off < n {
+                let chunk = (n - off).min(d - pos);
+                let bl_c = &mut bl[pos..pos + chunk];
+                let br_c = &mut br[pos..pos + chunk];
+                let ql_c = &ql[off..off + chunk];
+                let qr_c = &qr[off..off + chunk];
+                let zl_c = &mut zl[off..off + chunk];
+                let zr_c = &mut zr[off..off + chunk];
+                for i in 0..chunk {
+                    let g = von + step * (off + i + 1) as f32;
+                    zl_c[i] += bl_c[i];
+                    bl_c[i] = ql_c[i] * g;
+                }
+                for i in 0..chunk {
+                    let g = von + step * (off + i + 1) as f32;
+                    zr_c[i] += br_c[i];
+                    br_c[i] = qr_c[i] * g;
+                }
+                pos += chunk;
+                if pos == d {
+                    pos = 0;
+                }
+                off += chunk;
+            }
+        }
+        self.pos = pos;
+    }
+
+    /// `n` Samples Stille durch die Verzögerung schieben (für stummgeschaltete/defekte Kanäle).
+    #[inline]
+    pub fn durch_stille(&mut self, n: usize) {
+        if self.d == 0 || n == 0 {
+            return;
+        }
+        let d = self.d;
+        let [bl, br] = &mut self.buf;
+        let mut pos = self.pos;
+        if n >= d {
+            bl[..d].fill(0.0);
+            br[..d].fill(0.0);
+            self.pos = (pos + n) % d;
+            return;
+        }
+        let mut off = 0;
+        while off < n {
+            let chunk = (n - off).min(d - pos);
+            bl[pos..pos + chunk].fill(0.0);
+            br[pos..pos + chunk].fill(0.0);
+            pos += chunk;
+            if pos == d {
+                pos = 0;
+            }
+            off += chunk;
+        }
+        self.pos = pos;
+    }
+
+    /// `l`/`r` an Ort und Stelle um `d` Samples verzögern (2-Chunk-`swap_with_slice`).
     #[inline]
     pub fn durch(&mut self, l: &mut [f32], r: &mut [f32]) {
         let n = l.len().min(r.len());
-        for i in 0..n {
-            let a = self.buf[0][self.pos];
-            let b = self.buf[1][self.pos];
-            self.buf[0][self.pos] = l[i];
-            self.buf[1][self.pos] = r[i];
-            l[i] = a;
-            r[i] = b;
-            self.pos += 1;
-            if self.pos == self.d {
-                self.pos = 0;
-            }
+        if self.d == 0 || n == 0 {
+            return;
         }
+        let d = self.d;
+        let [bl, br] = &mut self.buf;
+        let mut pos = self.pos;
+        let mut off = 0;
+        while off < n {
+            let chunk = (n - off).min(d - pos);
+            bl[pos..pos + chunk].swap_with_slice(&mut l[off..off + chunk]);
+            br[pos..pos + chunk].swap_with_slice(&mut r[off..off + chunk]);
+            pos += chunk;
+            if pos == d {
+                pos = 0;
+            }
+            off += chunk;
+        }
+        self.pos = pos;
     }
 }
 
@@ -242,8 +385,6 @@ pub(crate) struct Graph {
     pub ohne_rampe: bool,
     /// Latenz der Plugins bis zum Ausgang (Latenzausgleich), Samples
     pub latenz: usize,
-    /// Arbeitsspeicher für verzögerte Sends
-    pub tmp: [Box<[f32]>; 2],
 }
 
 // `Anfrage` enthält einen Zeiger auf den gemeinsamen Speicher. Sie lebt nur innerhalb eines
@@ -705,12 +846,14 @@ pub fn routing_pruefen(p: &Projekt) -> Result<(), String> {
 /// * Solo auf einem Bus: der Bus und alles, was über den **Ausgang** in ihn läuft, spielt.
 ///   Spuren, die ihn nur über einen Send speisen, bleiben trocken stumm, ihr Send läuft weiter.
 /// * Stumm schaltet Hauptausgang und alle Sends eines Kanals.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct Stummschaltung {
     pub haupt: HashMap<String, bool>,
     /// Schlüssel: `send_schluessel(kanal_id, send_id)`
     pub sends: HashMap<String, bool>,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn send_schluessel(kanal: &str, send: &str) -> String {
     format!("{kanal}/{send}")
 }
@@ -723,7 +866,32 @@ impl Stummschaltung {
 
     /// Wie [`Stummschaltung::neu`], die Stumm-Taste je Kanal kommt aus `stumm` (Kanal-ID, Kanal).
     /// Die Automation (OSY-21) nimmt damit Kanäle heraus, deren Stumm eine Kurve bestimmt.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn neu_mit(p: &Projekt, stumm: &dyn Fn(&str, &Kanal) -> bool) -> Stummschaltung {
+        let mut haupt = HashMap::new();
+        let mut sends = HashMap::new();
+        Self::anwenden(
+            p,
+            stumm,
+            |id, st| {
+                haupt.insert(id.to_string(), st);
+            },
+            |kid, sid, st| {
+                sends.insert(send_schluessel(kid, sid), st);
+            },
+        );
+        Stummschaltung { haupt, sends }
+    }
+
+    /// Berechnet Stumm/Solo-Zustände für alle Kanäle und Sends in O(T) (ohne `format!`-Schlüssel
+    /// und ohne `HashMap`-/`HashSet`-Allokationen, wenn kein Solo aktiv ist) und übergibt sie
+    /// direkt an die Callbacks.
+    pub fn anwenden(
+        p: &Projekt,
+        stumm: &dyn Fn(&str, &Kanal) -> bool,
+        mut auf_haupt: impl FnMut(&str, bool),
+        mut auf_send: impl FnMut(&str, &str, bool),
+    ) {
         // (id, kanal, ziel_override, eltern_stumm_kanaele, ist_summe)
         struct K<'a> {
             id: &'a str,
@@ -733,32 +901,57 @@ impl Stummschaltung {
             ist_summe: bool,
         }
         impl<'a> K<'a> {
+            #[inline]
             fn ziel(&self) -> Option<&'a str> {
                 self.ziel_override.or_else(|| match &self.kanal.ausgang {
                     Ausgang::Bus(z) => Some(z.as_str()),
                     Ausgang::Master => None,
                 })
             }
+            #[inline]
             fn stumm(&self, f: &dyn Fn(&str, &Kanal) -> bool) -> bool {
                 f(self.id, self.kanal) || self.eltern.into_iter().flatten().any(|(pid, pk)| f(pid, pk))
             }
         }
-        let mut alle: Vec<K> = Vec::new();
+
+        // O(T)-Eltern-Nachschlag statt O(T²) `p.ordner_eltern(s)` in der Schleife
+        let hat_ordner = p.spuren.iter().any(|s| s.eltern_id.is_some());
+        let spur_idx: HashMap<&str, usize> = if hat_ordner {
+            p.spuren.iter().enumerate().map(|(i, s)| (s.id.as_str(), i)).collect()
+        } else {
+            HashMap::new()
+        };
+        let ordner_eltern = |s: &osynth_modell::Spur| -> Option<&osynth_modell::Spur> {
+            let eid = s.eltern_id.as_deref()?;
+            if eid == s.id {
+                return None;
+            }
+            let &idx = spur_idx.get(eid)?;
+            let e = &p.spuren[idx];
+            e.ist_ordner().then_some(e)
+        };
+
+        let mut hat_solo = false;
+        let mut alle: Vec<K> = Vec::with_capacity(p.spuren.len() + p.busse.len());
         for s in &p.spuren {
             let kit = drumkit_live(s);
-            let hat_zeilen = kit.is_some_and(|k| !crate::drumkit::aktive_klaenge(k).is_empty());
-            let ordner_eltern = p.ordner_eltern(s);
-            let summen_eltern = ordner_eltern.filter(|e| e.ist_summen_stapel());
-            let eltern_ref = ordner_eltern.map(|e| (e.id.as_str(), &e.kanal));
+            let mut hat_zeilen = false;
+            let oe = ordner_eltern(s);
+            let summen_eltern = oe.filter(|e| e.ist_summen_stapel());
+            let eltern_ref = oe.map(|e| (e.id.as_str(), &e.kanal));
+            let sp_idx = alle.len();
+            hat_solo |= s.kanal.solo;
             alle.push(K {
                 id: s.id.as_str(),
                 kanal: &s.kanal,
                 ziel_override: summen_eltern.map(|e| e.id.as_str()),
                 eltern: [eltern_ref, None],
-                ist_summe: hat_zeilen || s.ist_summen_stapel(),
+                ist_summe: s.ist_summen_stapel(),
             });
             if let Some(kit) = kit {
-                for kl in crate::drumkit::aktive_klaenge(kit) {
+                for kl in crate::drumkit::aktive_klaenge_iter(kit) {
+                    hat_zeilen = true;
+                    hat_solo |= kl.kanal.solo;
                     alle.push(K {
                         id: kl.id.as_str(),
                         kanal: &kl.kanal,
@@ -768,8 +961,12 @@ impl Stummschaltung {
                     });
                 }
             }
+            if hat_zeilen {
+                alle[sp_idx].ist_summe = true;
+            }
             if !s.ist_eingefroren() {
                 for na in &s.neben_ausgaenge {
+                    hat_solo |= na.kanal.solo;
                     alle.push(K {
                         id: na.id.as_str(),
                         kanal: &na.kanal,
@@ -781,28 +978,36 @@ impl Stummschaltung {
             }
         }
         for b in &p.busse {
+            hat_solo |= b.kanal.solo;
             alle.push(K { id: b.id.as_str(), kanal: &b.kanal, ziel_override: None, eltern: [None, None], ist_summe: true });
         }
-        let mut solo: HashSet<&str> = alle.iter().filter(|k| k.kanal.solo).map(|k| k.id).collect();
-        // OSY-31 Ordner-Stapel: Solo auf dem Ordner schaltet alle Kinder gemeinsam auf Solo
-        for s in &p.spuren {
-            if s.ist_ordner_stapel() && s.kanal.solo {
-                for kind in p.ordner_kinder(&s.id) {
-                    solo.insert(kind.id.as_str());
-                }
-            }
-        }
-        let mut haupt = HashMap::new();
-        let mut sends = HashMap::new();
-        if solo.is_empty() {
+
+        if !hat_solo {
             for k in &alle {
                 let st = k.stumm(stumm);
-                haupt.insert(k.id.to_string(), st);
+                auf_haupt(k.id, st);
                 for s in &k.kanal.sends {
-                    sends.insert(send_schluessel(k.id, &s.id), st || s.aus);
+                    auf_send(k.id, &s.id, st || s.aus);
                 }
             }
         } else {
+            let mut solo: HashSet<&str> = alle.iter().filter(|k| k.kanal.solo).map(|k| k.id).collect();
+            // OSY-31 Ordner-Stapel: Solo auf dem Ordner schaltet alle Kinder gemeinsam auf Solo (O(T))
+            let solo_ordner: HashSet<&str> = p
+                .spuren
+                .iter()
+                .filter(|s| s.ist_ordner_stapel() && s.kanal.solo)
+                .map(|s| s.id.as_str())
+                .collect();
+            if !solo_ordner.is_empty() {
+                for kind in &p.spuren {
+                    if let Some(eid) = kind.eltern_id.as_deref()
+                        && solo_ordner.contains(eid)
+                    {
+                        solo.insert(kind.id.as_str());
+                    }
+                }
+            }
             let summen_ids: HashSet<&str> = alle.iter().filter(|k| k.ist_summe).map(|k| k.id).collect();
             // aufwärts: was über den Ausgang in einen Solo-Summenkanal (Bus, Drum-Kit) läuft
             let mut solo_summen: HashSet<&str> = solo.iter().copied().filter(|id| summen_ids.contains(id)).collect();
@@ -850,18 +1055,17 @@ impl Stummschaltung {
             for k in &alle {
                 let selbst = hoerbar.contains(k.id);
                 let st = k.stumm(stumm);
-                haupt.insert(k.id.to_string(), st || !selbst);
+                auf_haupt(k.id, st || !selbst);
                 for s in &k.kanal.sends {
                     let aktiv = selbst || solo_summen.contains(s.ziel.as_str());
-                    sends.insert(send_schluessel(k.id, &s.id), st || s.aus || !aktiv);
+                    auf_send(k.id, &s.id, st || s.aus || !aktiv);
                 }
             }
         }
-        haupt.insert(MASTER_ID.to_string(), stumm(MASTER_ID, &p.master));
+        auf_haupt(MASTER_ID, stumm(MASTER_ID, &p.master));
         for s in &p.master.sends {
-            sends.insert(send_schluessel(MASTER_ID, &s.id), true);
+            auf_send(MASTER_ID, &s.id, true);
         }
-        Stummschaltung { haupt, sends }
     }
 }
 
@@ -869,7 +1073,7 @@ impl Stummschaltung {
 pub(crate) struct BauUmgebung<'a> {
     pub generation: u64,
     pub kanal_steuer: &'a mut HashMap<String, Arc<KanalSteuerung>>,
-    pub send_steuer: &'a mut HashMap<String, Arc<SendSteuerung>>,
+    pub send_steuer: &'a mut HashMap<String, HashMap<String, Arc<SendSteuerung>>>,
     /// Plugin-Instanz-ID → geladener Platz
     pub plaetze: &'a dyn Fn(&str) -> Option<Arc<PluginPlatz>>,
     /// Plugin-Instanz-ID → gemeldete Latenz in Samples
@@ -1064,7 +1268,9 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
                 }
                 let st = u
                     .send_steuer
-                    .entry(send_schluessel(e.id, &s.id))
+                    .entry(e.id.to_string())
+                    .or_default()
+                    .entry(s.id.clone())
                     .or_insert_with(|| Arc::new(SendSteuerung::neu()))
                     .clone();
                 sends.push(RtSend { ziel: z, steuer: st, vor_fader: s.vor_fader, glatt: 0.0, verz: None });
@@ -1327,7 +1533,6 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
         parallel_jobs: Vec::with_capacity(n_kanaele),
         ohne_rampe: false,
         latenz,
-        tmp: puffer(),
     };
     (Box::new(g), layout, meldungen)
 }
@@ -1416,5 +1621,75 @@ mod tests {
         assert!(!st.haupt[&hall]);
         assert!(!st.sends[&send_schluessel(&kick, ks)]);
         assert!(!st.sends[&send_schluessel(&lead, ls)]);
+    }
+
+    #[test]
+    fn verzoegerung_chunked_und_rampe_durch_addieren_exakt() {
+        for d in [1usize, 7, 16, 256, 513] {
+            for n in [1usize, 5, 16, 17, 128, 300] {
+                let mut v_durch = Verzoegerung::neu(d);
+                let mut v_add = Verzoegerung::neu(d);
+                let mut v_rampe = Verzoegerung::neu(d);
+                let mut ref_buf = [vec![0.0f32; d], vec![0.0f32; d]];
+                let mut ref_pos = 0usize;
+                let mut ref_r_buf = [vec![0.0f32; d], vec![0.0f32; d]];
+                let mut ref_r_pos = 0usize;
+
+                for blk in 0..8usize {
+                    let ql: Vec<f32> = (0..n).map(|i| ((blk * n + i) as f32 * 0.13).sin()).collect();
+                    let qr: Vec<f32> = (0..n).map(|i| ((blk * n + i) as f32 * 0.17).cos()).collect();
+
+                    // 1. durch + durch_addieren gegen Einzel-Sample-Referenz
+                    let mut dl = ql.clone();
+                    let mut dr = qr.clone();
+                    v_durch.durch(&mut dl, &mut dr);
+                    let mut zl = vec![0.5f32; n];
+                    let mut zr = vec![-0.25f32; n];
+                    v_add.durch_addieren(&ql, &qr, &mut zl, &mut zr);
+                    let mut r_dl = vec![0.0f32; n];
+                    let mut r_dr = vec![0.0f32; n];
+                    let mut r_zl = vec![0.5f32; n];
+                    let mut r_zr = vec![-0.25f32; n];
+                    for i in 0..n {
+                        let a = ref_buf[0][ref_pos];
+                        let b = ref_buf[1][ref_pos];
+                        ref_buf[0][ref_pos] = ql[i];
+                        ref_buf[1][ref_pos] = qr[i];
+                        ref_pos = (ref_pos + 1) % d;
+                        r_dl[i] = a;
+                        r_dr[i] = b;
+                        r_zl[i] += a;
+                        r_zr[i] += b;
+                    }
+                    assert_eq!(dl, r_dl, "durch L d={d} n={n} blk={blk}");
+                    assert_eq!(dr, r_dr, "durch R d={d} n={n} blk={blk}");
+                    assert_eq!(zl, r_zl, "durch_addieren L d={d} n={n} blk={blk}");
+                    assert_eq!(zr, r_zr, "durch_addieren R d={d} n={n} blk={blk}");
+
+                    // 2. rampe_durch_addieren (konstant 0, konstant 0.5, Rampe) gegen 4-Pass-Referenz
+                    let (von, nach) = match blk % 3 {
+                        0 => (0.0f32, 0.0f32),
+                        1 => (0.5f32, 0.5f32),
+                        _ => (0.2f32, 0.8f32),
+                    };
+                    let mut rzl = vec![0.1f32; n];
+                    let mut rzr = vec![-0.1f32; n];
+                    v_rampe.rampe_durch_addieren(&ql, &qr, &mut rzl, &mut rzr, von, nach);
+                    let mut exp_l = vec![0.1f32; n];
+                    let mut exp_r = vec![-0.1f32; n];
+                    let step = (nach - von) / n as f32;
+                    for i in 0..n {
+                        let g = if von == nach { nach } else { von + step * (i + 1) as f32 };
+                        exp_l[i] += ref_r_buf[0][ref_r_pos];
+                        exp_r[i] += ref_r_buf[1][ref_r_pos];
+                        ref_r_buf[0][ref_r_pos] = if von == 0.0 && nach == 0.0 { 0.0 } else { ql[i] * g };
+                        ref_r_buf[1][ref_r_pos] = if von == 0.0 && nach == 0.0 { 0.0 } else { qr[i] * g };
+                        ref_r_pos = (ref_r_pos + 1) % d;
+                    }
+                    assert_eq!(rzl, exp_l, "rampe_durch_addieren L d={d} n={n} blk={blk}");
+                    assert_eq!(rzr, exp_r, "rampe_durch_addieren R d={d} n={n} blk={blk}");
+                }
+            }
+        }
     }
 }

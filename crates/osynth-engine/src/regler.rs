@@ -122,6 +122,77 @@ impl ReglerListe {
     }
 }
 
+/// Anzahl Stücke mit `zeit.sample(st.von) <= s`: binäre Suche im Schlagraum + exakte
+/// Randprüfung, damit `zeit.sample()` nicht in jedem Vergleich der binären Suche läuft.
+#[inline]
+fn stuecke_gueltig(stuecke: &[RtStueck], zeit: &Zeitachse, s: i64, bs: f64) -> usize {
+    let mut i = stuecke.partition_point(|st| st.von <= bs);
+    while i < stuecke.len() && zeit.sample(stuecke[i].von) <= s {
+        i += 1;
+    }
+    while i > 0 && zeit.sample(stuecke[i - 1].von) > s {
+        i -= 1;
+    }
+    i
+}
+
+#[inline]
+fn stuecke_gueltig_mit_hint(stuecke: &[RtStueck], zeit: &Zeitachse, s: i64, bs: f64, hint: &mut u32) -> (usize, i64) {
+    let n = stuecke.len();
+    let mut h = (*hint as usize).min(n);
+    if h == 0 || zeit.sample(stuecke[h - 1].von) <= s {
+        for _ in 0..4 {
+            let von_s = if h < n { zeit.sample(stuecke[h].von) } else { i64::MAX };
+            if s < von_s {
+                *hint = h as u32;
+                return (h, von_s);
+            }
+            h += 1;
+        }
+    }
+    let i = stuecke_gueltig(stuecke, zeit, s, bs);
+    *hint = i as u32;
+    let von_s = if i < n { zeit.sample(stuecke[i].von) } else { i64::MAX };
+    (i, von_s)
+}
+
+/// Anzahl Punkte mit `zeit.sample(null + p.zeit) <= s`: binäre Suche im Schlagraum + exakte Randprüfung.
+#[inline]
+fn punkte_gueltig(pk: &[ReglerPunkt], null: f64, zeit: &Zeitachse, s: i64, bs: f64) -> usize {
+    let rel = bs - null;
+    let mut i = pk.partition_point(|p| p.zeit <= rel);
+    while i < pk.len() && zeit.sample(null + pk[i].zeit) <= s {
+        i += 1;
+    }
+    while i > 0 && zeit.sample(null + pk[i - 1].zeit) > s {
+        i -= 1;
+    }
+    i
+}
+
+#[inline]
+fn punkte_gueltig_mit_hint(pk: &[ReglerPunkt], null: f64, zeit: &Zeitachse, s: i64, bs: f64, hint: &mut u32) -> (usize, i64, i64) {
+    let n = pk.len();
+    let mut h = (*hint as usize).min(n);
+    let mut a_s = if h > 0 { zeit.sample(null + pk[h - 1].zeit) } else { i64::MIN };
+    if a_s <= s {
+        for _ in 0..5 {
+            let b_s = if h < n { zeit.sample(null + pk[h].zeit) } else { i64::MAX };
+            if s < b_s {
+                *hint = h as u32;
+                return (h, a_s, b_s);
+            }
+            a_s = b_s;
+            h += 1;
+        }
+    }
+    let i = punkte_gueltig(pk, null, zeit, s, bs);
+    *hint = i as u32;
+    let a_s = if i > 0 { zeit.sample(null + pk[i - 1].zeit) } else { i64::MIN };
+    let b_s = if i < n { zeit.sample(null + pk[i].zeit) } else { i64::MAX };
+    (i, a_s, b_s)
+}
+
 impl RtStueck {
     #[inline]
     fn punkte<'a>(&self, alle: &'a [ReglerPunkt]) -> &'a [ReglerPunkt] {
@@ -130,14 +201,14 @@ impl RtStueck {
 
     /// Zahl der Punkte, die am Sample `s` schon gelten (Sample des Punkts ≤ `s`).
     #[inline]
-    fn gueltig(&self, alle: &[ReglerPunkt], zeit: &Zeitachse, s: i64) -> usize {
-        self.punkte(alle).partition_point(|p| zeit.sample(self.null + p.zeit) <= s)
+    fn gueltig(&self, alle: &[ReglerPunkt], zeit: &Zeitachse, s: i64, bs: f64) -> usize {
+        punkte_gueltig(self.punkte(alle), self.null, zeit, s, bs)
     }
 
     /// Wert im Stück am Sample `s`; `None` vor dem ersten Punkt.
-    fn wert(&self, art: ReglerArt, alle: &[ReglerPunkt], zeit: &Zeitachse, s: i64) -> Option<u16> {
+    fn wert_bei_schlag(&self, art: ReglerArt, alle: &[ReglerPunkt], zeit: &Zeitachse, s: i64, bs: f64) -> Option<u16> {
         let pk = self.punkte(alle);
-        let j = self.gueltig(alle, zeit, s);
+        let j = self.gueltig(alle, zeit, s, bs);
         let a = *pk.get(j.checked_sub(1)?)?;
         if let Some(b) = pk.get(j)
             && !art.schalter()
@@ -156,43 +227,53 @@ impl RtStueck {
 
 impl RtBahn {
     /// Index des Stücks, das `s` deckt: das zuletzt beginnende mit `von ≤ s < bis`.
-    fn deckend(&self, zeit: &Zeitachse, s: i64) -> Option<usize> {
-        let i = self.stuecke.partition_point(|st| zeit.sample(st.von) <= s);
+    #[inline]
+    fn deckend_ab(&self, i: usize, zeit: &Zeitachse, s: i64) -> Option<usize> {
         (i.saturating_sub(SUCHE)..i).rev().find(|&j| s < zeit.sample(self.stuecke[j].bis))
+    }
+
+    /// Sollwert, wenn `s` nicht im Wertbereich eines deckenden Stücks liegt (Ruhewert oder
+    /// Ende des letzten Stücks davor).
+    fn soll_ausserhalb(&self, punkte: &[ReglerPunkt], zeit: &Zeitachse, s: i64, deckend: Option<usize>, next_stueck: usize) -> Option<u16> {
+        if let Some(r) = self.art.ruhe() {
+            return Some(r);
+        }
+        let ab = deckend.unwrap_or(next_stueck);
+        (ab.saturating_sub(SUCHE)..ab).rev().find_map(|j| {
+            let st = &self.stuecke[j];
+            let ende = zeit.sample(st.bis).min(s + 1) - 1;
+            st.wert_bei_schlag(self.art, punkte, zeit, ende, zeit.schlag(ende))
+        })
     }
 
     /// Sollwert am Sample `s` der Zeitachse. `None` = nichts festgelegt (Regler ohne Ruhewert
     /// vor seinem allerersten Punkt): Es bleibt, was das Instrument gerade hat.
+    #[allow(dead_code)] // Tests
     pub fn soll(&self, punkte: &[ReglerPunkt], zeit: &Zeitachse, s: i64) -> Option<u16> {
-        let d = self.deckend(zeit, s);
-        if let Some(w) = d.and_then(|j| self.stuecke[j].wert(self.art, punkte, zeit, s)) {
+        let bs = zeit.schlag(s);
+        let i = stuecke_gueltig(&self.stuecke, zeit, s, bs);
+        let d = self.deckend_ab(i, zeit, s);
+        if let Some(w) = d.and_then(|j| self.stuecke[j].wert_bei_schlag(self.art, punkte, zeit, s, bs)) {
             return Some(w);
         }
-        if let Some(r) = self.art.ruhe() {
-            return Some(r);
-        }
-        // ohne Ruhewert: Wert am Ende des letzten Stücks davor
-        let ab = d.unwrap_or_else(|| self.stuecke.partition_point(|st| zeit.sample(st.von) <= s));
-        (ab.saturating_sub(SUCHE)..ab).rev().find_map(|j| {
-            let st = &self.stuecke[j];
-            let ende = zeit.sample(st.bis).min(s + 1) - 1;
-            st.wert(self.art, punkte, zeit, ende)
-        })
+        self.soll_ausserhalb(punkte, zeit, s, d, i)
     }
 
     /// Nächstes Sample hinter `s`, an dem sich der Sollwert ändern kann: ein Punkt, eine
     /// Clip-Grenze oder das Raster einer Linie. `i64::MAX` = nie mehr.
+    #[allow(dead_code)] // Tests
     pub fn naechstes(&self, punkte: &[ReglerPunkt], zeit: &Zeitachse, s: i64) -> i64 {
+        let bs = zeit.schlag(s);
         let mut n = i64::MAX;
-        let i = self.stuecke.partition_point(|st| zeit.sample(st.von) <= s);
+        let i = stuecke_gueltig(&self.stuecke, zeit, s, bs);
         if let Some(st) = self.stuecke.get(i) {
             n = n.min(zeit.sample(st.von));
         }
-        if let Some(j) = self.deckend(zeit, s) {
+        if let Some(j) = self.deckend_ab(i, zeit, s) {
             let st = &self.stuecke[j];
             n = n.min(zeit.sample(st.bis));
             let pk = st.punkte(punkte);
-            let g = st.gueltig(punkte, zeit, s);
+            let g = st.gueltig(punkte, zeit, s, bs);
             if let Some(b) = pk.get(g) {
                 n = n.min(zeit.sample(st.null + b.zeit));
                 if g > 0 && !self.art.schalter() && pk[g - 1].wert != b.wert {
@@ -212,6 +293,9 @@ struct Gesendet {
     /// Haltepedal wurde gerade wegen eines Sprungs gelöst: Ein erneutes „an“ kommt ein Sample
     /// später, damit das Instrument das Lösen sicher sieht.
     geloest: bool,
+    /// Monotone Such-Hinweise in `RtBahn::stuecke` und `RtStueck::punkte` (werden stets geprüft)
+    hint_stueck: u32,
+    hint_punkt: u32,
 }
 
 /// Was die Clip-Wiedergabe einer Spur zuletzt an Regler-Werten gesendet hat. Überlebt den
@@ -242,29 +326,111 @@ impl ReglerZustand {
         }
         // Startwert: der Ruhewert (das Instrument steht dort); ohne Ruhewert unbekannt, dann
         // wird der erste Sollwert in jedem Fall gesendet
-        let start = Gesendet { art, kanal, wert: art.ruhe().unwrap_or(u16::MAX), geloest: false };
+        let start = Gesendet { art, kanal, wert: art.ruhe().unwrap_or(u16::MAX), geloest: false, hint_stueck: 0, hint_punkt: 0 };
         schieben(&mut self.gesendet, start).then(|| self.gesendet.len() - 1)
     }
 
     /// Regler im Stück `[s0, s0+len)` der Zeitachse; `off` = Lage des Stücks im Block.
     pub fn stueck(&mut self, liste: &ReglerListe, zeit: &Zeitachse, s0: i64, len: usize, off: usize, ev: &mut Vec<Ev>) {
         let s1 = s0 + len as i64;
+        // Alle Rasterschläge dieses Blocks einmal je Spur berechnen (geteilt über alle Bahnen;
+        // spart `zeit.schlag()` + `exp_m1()` bei Tempo-Rampen).
+        let r0 = s0.div_euclid(RASTER) * RASTER;
+        let r_count = if len > 0 {
+            (((s1 - 1).div_euclid(RASTER) - s0.div_euclid(RASTER)) as usize + 1).min(17)
+        } else {
+            0
+        };
+        let mut raster_b = [0.0f64; 17];
+        for (rk, slot) in raster_b[..r_count].iter_mut().enumerate() {
+            *slot = zeit.schlag(r0 + rk as i64 * RASTER);
+        }
+        let b_s0 = if s0 == r0 && r_count > 0 { raster_b[0] } else { zeit.schlag(s0) };
+
         for b in &liste.bahnen {
             let Some(i) = self.eintrag(b.art, b.kanal) else { continue };
             let mut s = s0;
             while s < s1 {
-                if let Some(w) = b.soll(&liste.punkte, zeit, s) {
-                    let g = &mut self.gesendet[i];
-                    if w != g.wert {
-                        let spaeter = (g.geloest && s + 1 < s1) as i64;
-                        let o = (off as i64 + (s - s0) + spaeter) as u32;
-                        if senden(ev, b.art, b.kanal, w, o, RESERVE) {
-                            g.wert = w;
+                let bs = if s == s0 {
+                    b_s0
+                } else if s >= r0 && (s - r0) % RASTER == 0 {
+                    let rk = ((s - r0) / RASTER) as usize;
+                    if rk < r_count { raster_b[rk] } else { zeit.schlag(s) }
+                } else {
+                    zeit.schlag(s)
+                };
+                let (next_stueck, next_von_s) = stuecke_gueltig_mit_hint(&b.stuecke, zeit, s, bs, &mut self.gesendet[i].hint_stueck);
+                let Some(j) = b.deckend_ab(next_stueck, zeit, s) else {
+                    if let Some(w) = b.soll_ausserhalb(&liste.punkte, zeit, s, None, next_stueck) {
+                        let g = &mut self.gesendet[i];
+                        if w != g.wert {
+                            let spaeter = (g.geloest && s + 1 < s1) as i64;
+                            let o = (off as i64 + (s - s0) + spaeter) as u32;
+                            if senden(ev, b.art, b.kanal, w, o, RESERVE) {
+                                g.wert = w;
+                            }
+                        }
+                        g.geloest = false;
+                    }
+                    s = next_von_s;
+                    continue;
+                };
+                let st = &b.stuecke[j];
+                let st_bis_s = zeit.sample(st.bis);
+                let pk = st.punkte(&liste.punkte);
+                let (mut p_idx, mut a_sample, mut b_sample) =
+                    punkte_gueltig_mit_hint(pk, st.null, zeit, s, bs, &mut self.gesendet[i].hint_punkt);
+                let inner_ende = s1.min(st_bis_s).min(next_von_s);
+                let schalter = b.art.schalter();
+                while s < inner_ende {
+                    while p_idx < pk.len() && b_sample <= s {
+                        a_sample = b_sample;
+                        p_idx += 1;
+                        b_sample = if p_idx < pk.len() { zeit.sample(st.null + pk[p_idx].zeit) } else { i64::MAX };
+                    }
+                    let w_opt = if p_idx > 0 {
+                        let a = pk[p_idx - 1];
+                        if let Some(&b_pt) = pk.get(p_idx)
+                            && !schalter
+                            && b_pt.zeit > a.zeit
+                            && b_pt.wert != a.wert
+                        {
+                            let sg = (s.div_euclid(RASTER) * RASTER).max(a_sample);
+                            let b_sg = if sg >= r0 && (sg - r0) % RASTER == 0 {
+                                let rk = ((sg - r0) / RASTER) as usize;
+                                if rk < r_count { raster_b[rk] } else { zeit.schlag(sg) }
+                            } else {
+                                zeit.schlag(sg)
+                            };
+                            let f = ((b_sg - (st.null + a.zeit)) / (b_pt.zeit - a.zeit)).clamp(0.0, 1.0);
+                            Some((a.wert as f64 + (b_pt.wert as f64 - a.wert as f64) * f).round() as u16)
+                        } else {
+                            Some(a.wert)
+                        }
+                    } else {
+                        b.soll_ausserhalb(&liste.punkte, zeit, s, Some(j), next_stueck)
+                    };
+                    if let Some(w) = w_opt {
+                        let g = &mut self.gesendet[i];
+                        if w != g.wert {
+                            let spaeter = (g.geloest && s + 1 < s1) as i64;
+                            let o = (off as i64 + (s - s0) + spaeter) as u32;
+                            if senden(ev, b.art, b.kanal, w, o, RESERVE) {
+                                g.wert = w;
+                            }
+                        }
+                        g.geloest = false;
+                    }
+                    let mut next_s = inner_ende;
+                    if p_idx < pk.len() {
+                        next_s = next_s.min(b_sample);
+                        if p_idx > 0 && !schalter && pk[p_idx - 1].wert != pk[p_idx].wert {
+                            next_s = next_s.min((s.div_euclid(RASTER) + 1) * RASTER);
                         }
                     }
-                    g.geloest = false;
+                    s = next_s;
                 }
-                s = b.naechstes(&liste.punkte, zeit, s);
+                self.gesendet[i].hint_punkt = p_idx as u32;
             }
         }
         // Regler, die es in den Clips nicht mehr gibt (Clip gelöscht, stumm, Regler geleert)
@@ -689,5 +855,60 @@ mod tests {
         assert!(rad.punkte.iter().any(|p| p.zeit < 1.0 && p.wert > 0), "davor bleibt der erste");
         assert!(rad.punkte.iter().any(|p| p.zeit > 2.0 && p.wert > 66), "danach auch");
         assert_eq!(v[1].punkte.len(), 1, "Pedal aus dem ersten Durchgang bleibt");
+    }
+
+    #[test]
+    fn tempo_rampe_blockgroessen_invariant() {
+        let mut p = Projekt::neu("Ramp", 120.0);
+        for i in 1..=8usize {
+            p.tempo_punkte.push(osynth_modell::TempoPunkt {
+                schlag: i as f64 * 2.0,
+                bpm: 80.0 + (i % 4) as f64 * 30.0,
+                rampe: true,
+            });
+        }
+        let s = p.spur_hinzufuegen("M", SpurArt::Midi);
+        let punkte_pb: Vec<ReglerPunkt> = (0..160)
+            .map(|k| ReglerPunkt { zeit: k as f64 * 0.1, wert: ((k * 100) % 16384) as u16 })
+            .collect();
+        let punkte_cc: Vec<ReglerPunkt> = (0..160)
+            .map(|k| ReglerPunkt { zeit: k as f64 * 0.1, wert: ((k * 7) % 128) as u16 })
+            .collect();
+        s.clip_hinzufuegen(
+            "C",
+            0.0,
+            16.0,
+            ClipInhalt::Midi(MidiClip {
+                noten: Vec::new(),
+                regler: vec![
+                    ReglerSpur { art: ReglerArt::Pitchbend, kanal: 0, punkte: punkte_pb },
+                    ReglerSpur { art: ReglerArt::MODULATION, kanal: 0, punkte: punkte_cc },
+                ],
+                skala: None,
+            }),
+        );
+        let liste = ReglerListe::aus_spur(&p.spuren[0]);
+        let zeit = Zeitachse::aus_karte(48000.0, p.zeitkarte());
+        let gesamt = 60_000usize;
+        let rennen = |blk: usize| {
+            let mut z = ReglerZustand::neu();
+            let mut ev = Vec::with_capacity(osynth_ipc::MAX_EVENTS);
+            let mut aus = Vec::new();
+            let mut s0 = 0i64;
+            while (s0 as usize) < gesamt {
+                let m = blk.min(gesamt - s0 as usize);
+                ev.clear();
+                z.stueck(&liste, &zeit, s0, m, 0, &mut ev);
+                crate::clips::sortieren(&mut ev);
+                aus.extend(ev.iter().map(|e| (s0 + e.offset as i64, e.status, e.d1, e.d2)));
+                s0 += m as i64;
+            }
+            aus
+        };
+        let ref_ev = rennen(256);
+        assert!(ref_ev.len() > 500);
+        for blk in [1, 37, 64, 1000] {
+            assert_eq!(rennen(blk), ref_ev, "Blockgröße {blk}");
+        }
     }
 }
