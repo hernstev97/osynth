@@ -646,8 +646,8 @@ impl Geraet for KanalEq {
         let stufe = wert.round().max(0.0) as usize;
         let Some((platz, k)) = zerlegen(id) else {
             match id {
-                AUSGANG => self.ausgang_db.ziel(wert),
-                SKALIERUNG => self.skalierung.ziel(wert),
+                AUSGANG => self.ausgang_db.ziel(wert.clamp(-36.0, 36.0)),
+                SKALIERUNG => self.skalierung.ziel(wert.clamp(0.0, 2.0)),
                 // Modus und Auflösung bestimmen die Latenz: Sie gelten ab dem ersten Einrasten
                 // und bleiben dann für dieses Gerät stehen.
                 PHASENMODUS if !self.eingerichtet => self.wunsch.0 = EqPhasenmodus::ALLE[stufe.min(2)],

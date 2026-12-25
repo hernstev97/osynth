@@ -368,3 +368,65 @@ fn akustik_aliasing_filter_und_selbstheilung() {
     assert!(unterdrueckung24 > 65.0, "+24 st Aliasing-Unterdrückung zu gering: {unterdrueckung24:.1} dB");
     assert!(sperr_db < -60.0, "LP24 Sperrdämpfung 3 Oktaven über Cutoff zu gering: {sperr_db:.1} dB");
 }
+
+#[test]
+fn sampler_loop_start_gleich_ende_panikt_nicht() {
+    let audio = sinus_audio(440.0, 1000, 0.5);
+    for modus in [LoopModus::Vorwaerts, LoopModus::Rueckwaerts, LoopModus::Wechselnd, LoopModus::Ausklang] {
+        let mut e = SamplerEinstellung::default();
+        e.start = 0.5;
+        e.ende = 0.5;
+        e.loop_modus = modus;
+        let (_, mut inst) = sampler_mit(e, audio.clone(), &[]);
+        let mut l = vec![0.0f32; 256];
+        let mut r = vec![0.0f32; 256];
+        assert_no_alloc(|| {
+            inst.midi([0x90, 60, 127]);
+            inst.prozess(&mut l, &mut r, None);
+        });
+        assert!(l.iter().chain(&r).all(|v| v.is_finite()), "Sampler darf bei start == ende + {modus:?} keine NaN/Inf ausgeben");
+    }
+}
+
+#[test]
+fn sampler_loop_zwei_frames_sample_panikt_nicht() {
+    for frames in [1usize, 2, 3] {
+        let sig: Vec<f32> = (0..frames).map(|i| if i % 2 == 0 { 0.5 } else { -0.5 }).collect();
+        let audio = Arc::new(SamplerAudio::neu(&sig, &sig, SR as u32));
+        for modus in [LoopModus::Vorwaerts, LoopModus::Rueckwaerts, LoopModus::Wechselnd, LoopModus::Ausklang] {
+            let mut e = SamplerEinstellung::default();
+            e.start = 0.0;
+            e.ende = 1.0;
+            e.loop_modus = modus;
+            let (_, mut inst) = sampler_mit(e, audio.clone(), &[]);
+            let mut l = vec![0.0f32; 256];
+            let mut r = vec![0.0f32; 256];
+            assert_no_alloc(|| {
+                inst.midi([0x90, 60, 127]);
+                inst.prozess(&mut l, &mut r, None);
+            });
+            assert!(
+                l.iter().chain(&r).all(|v| v.is_finite()),
+                "Sampler darf bei {frames}-Frame-Sample + {modus:?} keine NaN/Inf ausgeben"
+            );
+        }
+    }
+}
+
+#[test]
+fn sampler_slice_nan_panikt_nicht() {
+    let audio = sinus_audio(440.0, 1000, 0.5);
+    let mut e = SamplerEinstellung::default();
+    e.modus = SamplerModus::Slice;
+    e.slice_start_taste = 36;
+    let (_, mut inst) = sampler_mit(e, audio, &[f64::NAN, 0.5, f64::INFINITY]);
+    let mut l = vec![0.0f32; 256];
+    let mut r = vec![0.0f32; 256];
+    assert_no_alloc(|| {
+        inst.midi([0x90, 36, 127]);
+        inst.midi([0x90, 37, 127]);
+        inst.midi([0x90, 38, 127]);
+        inst.prozess(&mut l, &mut r, None);
+    });
+    assert!(l.iter().chain(&r).all(|v| v.is_finite()), "Sampler darf bei NaN/Inf-Slices nicht paniken oder NaN ausgeben");
+}

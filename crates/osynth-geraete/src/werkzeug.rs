@@ -156,7 +156,7 @@ fn gain_zu_faktor(db: f64) -> f64 {
     if !db.is_finite() || db <= STILLE_DB {
         0.0
     } else {
-        db_zu_faktor(db)
+        db_zu_faktor(db.clamp(-96.0, 24.0))
     }
 }
 
@@ -167,7 +167,7 @@ impl Geraet for KanalWerkzeug {
             return;
         }
         match id {
-            GAIN => self.gain.ziel(gain_zu_faktor(wert)),
+            GAIN => self.gain.ziel(gain_zu_faktor(wert.clamp(-96.0, 24.0))),
             BREITE => {
                 self.breite_soll = wert.clamp(0.0, 2.0);
                 if !self.mono_an {
@@ -262,14 +262,16 @@ impl Geraet for KanalWerkzeug {
             xl *= g;
             xr *= g;
 
-            if !xl.is_finite() {
+            let vl = xl as f32;
+            let vr = xr as f32;
+            if !vl.is_finite() {
                 xl = 0.0;
             }
-            if !xr.is_finite() {
+            if !vr.is_finite() {
                 xr = 0.0;
             }
-            l[i] = xl as f32;
-            r[i] = xr as f32;
+            l[i] = if vl.is_finite() { vl } else { 0.0 };
+            r[i] = if vr.is_finite() { vr } else { 0.0 };
 
             // 7. Phasenkorrelation (geglättet)
             self.korr_lr += alpha * (xl * xr - self.korr_lr);
