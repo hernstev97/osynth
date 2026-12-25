@@ -2755,6 +2755,7 @@ impl App {
                 aktionen: &mut aktionen,
                 schutz_zaehler: self.schutz_zaehler,
                 ungespeichert: self.ungespeichert_wert,
+                stand_gen: (!self.automation.schreibt()).then_some(self.verlauf.stand_gen()),
             },
         );
         // OSY-27: die Liste „Drummer“ markiert den Stil des Clips, der im Editor offen ist

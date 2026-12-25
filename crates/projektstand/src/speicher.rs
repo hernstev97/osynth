@@ -12,6 +12,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, FixedOffset, Local};
 use serde::{Deserialize, Serialize};
@@ -141,6 +142,8 @@ pub struct Projektspeicher {
     lager: Objektlager,
     /// geteilt zwischen Klonen: ein Prozess, eine Sperre
     sperre: sperre::Geteilt,
+    /// Zuletzt von diesem Prozess im aktuellen JSON-Format geschriebener Projektstand-Hash.
+    zuletzt_geschrieben: Arc<Mutex<Option<Inhalt>>>,
 }
 
 fn jetzt() -> DateTime<FixedOffset> {
@@ -186,6 +189,7 @@ impl Projektspeicher {
             ordner: ordner.to_path_buf(),
             lager: Objektlager::neu(&ordner.join("verlauf")),
             sperre: Default::default(),
+            zuletzt_geschrieben: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -372,7 +376,7 @@ impl Projektspeicher {
         self.projekt_laden(&v.projekt)
     }
 
-    pub(crate) fn projekt_laden(&self, inhalt: &Inhalt) -> Ergebnis<Projekt> {
+    pub fn projekt_laden(&self, inhalt: &Inhalt) -> Ergebnis<Projekt> {
         let bytes = self.lager.lesen(inhalt)?;
         projekt_lesen(&bytes)
     }
@@ -429,8 +433,24 @@ impl Projektspeicher {
 
     /// Der aktuelle Stand (`projekt.json`), ältere Formate angehoben.
     pub fn arbeitsstand(&self) -> Ergebnis<Projekt> {
+        Ok(self.arbeitsstand_mit_inhalt()?.0)
+    }
+
+    /// Wie [`arbeitsstand`](Self::arbeitsstand), liefert aber zusätzlich die BLAKE3-Prüfsumme
+    /// der gelesenen Rohbytes von `projekt.json` (spart erneutes Lesen/Parsen beim Öffnen).
+    pub fn arbeitsstand_mit_inhalt(&self) -> Ergebnis<(Projekt, Inhalt)> {
         let p = self.projektdatei();
-        projekt_lesen(&fs::read(&p).mit_pfad(&p)?)
+        let bytes = fs::read(&p).mit_pfad(&p)?;
+        let inhalt = Inhalt::von_bytes(&bytes);
+        let projekt = projekt_lesen(&bytes)?;
+        Ok((projekt, inhalt))
+    }
+
+    /// Schreibt bereits geprüfte JSON-Bytes atomar nach `projekt.json` (Aufrufer hält Schreibrecht).
+    fn arbeitsstand_schreiben_bytes(&self, bytes: &[u8]) -> Ergebnis<()> {
+        datei::schreiben_falls_anders(&self.tmp(), &self.projektdatei(), bytes)
+            .mit_pfad(self.projektdatei())?;
+        Ok(())
     }
 
     /// Schreibt den aktuellen Stand (`projekt.json`), **ohne** eine Version anzulegen –
@@ -438,13 +458,7 @@ impl Projektspeicher {
     pub fn arbeitsstand_schreiben(&self, projekt: &Projekt) -> Ergebnis<()> {
         let _recht = self.schreibrecht()?;
         let json = projekt.als_json_geprueft().map_err(Fehler::Beschaedigt)?;
-        datei::schreiben_falls_anders(
-            &self.tmp(),
-            &self.projektdatei(),
-            json.as_bytes(),
-        )
-        .mit_pfad(self.projektdatei())?;
-        Ok(())
+        self.arbeitsstand_schreiben_bytes(json.as_bytes())
     }
 
     /// Neueste Version der aktiven Variante.
@@ -520,20 +534,52 @@ impl Projektspeicher {
         name: Option<&str>,
         notiz: Option<String>,
     ) -> Ergebnis<Speicherergebnis> {
+        Ok(self.speichern_mit_basis(projekt, None, name, notiz)?.0)
+    }
+
+    /// Wie [`speichern_mit_notiz`](Self::speichern_mit_notiz), nutzt aber optional eine bereits
+    /// im Speicher vorliegende Vergleichsbasis `(inhalt, projekt)` für die aktuelle Spitze und
+    /// gibt den betroffenen [`Version`]-Eintrag mit zurück.
+    pub fn speichern_mit_basis(
+        &self,
+        projekt: &Projekt,
+        basis: Option<(&Inhalt, &Projekt)>,
+        name: Option<&str>,
+        notiz: Option<String>,
+    ) -> Ergebnis<(Speicherergebnis, Option<Version>)> {
         let _recht = self.schreibrecht()?;
         self.verweise_pruefen(projekt)?;
         let json = projekt.als_json_geprueft().map_err(Fehler::Beschaedigt)?;
-        let inhalt = Inhalt::von_bytes(json.as_bytes());
+        let bytes = json.as_bytes();
+        let inhalt = Inhalt::von_bytes(bytes);
         let mut liste = self.varianten_laden()?;
         let name = name.map(str::trim).filter(|n| !n.is_empty());
 
         if let Some(spitze) = liste.aktive()?.spitze {
             let mut letzte = self.version(spitze)?;
             // Gleich ist auch ein älteres Format mit demselben Inhalt (nach dem Anheben).
-            let gleich = letzte.projekt == inhalt
-                || self.projekt_laden(&letzte.projekt).is_ok_and(|p| p == *projekt);
+            let gleich = if letzte.projekt == inhalt {
+                true
+            } else if let Some((basis_inhalt, basis_projekt)) = basis
+                && *basis_inhalt == letzte.projekt
+            {
+                // Spitze liegt bereits dekodiert vor: kein Lesen/Parsen von Platte nötig.
+                *basis_projekt == *projekt
+            } else if self
+                .zuletzt_geschrieben
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                == Some(&letzte.projekt)
+            {
+                // Vorgänger wurde im selben Prozess mit demselben deterministischen Serialisierer
+                // geschrieben; abweichender BLAKE3-Hash bedeutet geänderter Stand.
+                false
+            } else {
+                self.projekt_laden(&letzte.projekt).is_ok_and(|p| p == *projekt)
+            };
             if gleich {
-                self.arbeitsstand_schreiben(projekt)?;
+                self.arbeitsstand_schreiben_bytes(bytes)?;
                 if let (Some(n), None) = (name, &letzte.name) {
                     letzte.name = Some(n.to_string());
                     datei::atomar_schreiben(
@@ -542,14 +588,14 @@ impl Projektspeicher {
                         &json_bytes(&letzte),
                     )
                     .mit_pfad(self.versionsdatei(spitze))?;
-                    return Ok(Speicherergebnis::Benannt(spitze));
+                    return Ok((Speicherergebnis::Benannt(spitze), Some(letzte)));
                 }
-                return Ok(Speicherergebnis::Unveraendert(Some(spitze)));
+                return Ok((Speicherergebnis::Unveraendert(Some(spitze)), Some(letzte)));
             }
         }
 
-        // 2. Projektstand als Objekt
-        self.lager.ablegen_bytes(json.as_bytes())?;
+        // 2. Projektstand als Objekt (mit bereits berechneter Prüfsumme)
+        self.lager.ablegen_bytes_mit_inhalt(bytes, &inhalt)?;
         // 3. Versionseintrag
         let nummer = match self.versionsnummern()?.last().copied() {
             None => 1,
@@ -562,7 +608,7 @@ impl Projektspeicher {
             vorgaenger: liste.aktive()?.spitze,
             name: name.map(String::from),
             notiz,
-            projekt: inhalt,
+            projekt: inhalt.clone(),
         };
         datei::atomar_schreiben(
             &self.tmp(),
@@ -570,23 +616,28 @@ impl Projektspeicher {
             &json_bytes(&version),
         )
         .mit_pfad(self.versionsdatei(nummer))?;
-        // 4. aktueller Stand
-        self.arbeitsstand_schreiben(projekt)?;
+        // 4. aktueller Stand (direkt aus den bereits geprüften JSON-Bytes)
+        self.arbeitsstand_schreiben_bytes(bytes)?;
         // 5. ab jetzt gilt die Version
         liste.aktive_mut()?.spitze = Some(nummer);
         self.varianten_schreiben(&liste)?;
-        Ok(Speicherergebnis::NeueVersion(nummer))
+        *self.zuletzt_geschrieben.lock().unwrap_or_else(|e| e.into_inner()) = Some(inhalt);
+        Ok((Speicherergebnis::NeueVersion(nummer), Some(version)))
     }
 
     /// Falls `projekt.json` Änderungen enthält, die noch in keiner Version stecken
     /// (z. B. von Hand bearbeitet), werden sie vorher automatisch gesichert.
     fn offenes_sichern(&self, anlass: &str) -> Ergebnis<Option<u32>> {
-        let Ok(stand) = self.arbeitsstand() else {
+        let Ok((stand, stand_inhalt)) = self.arbeitsstand_mit_inhalt() else {
             return Ok(None);
         };
         let liste = self.varianten_laden()?;
         let offen = match liste.aktive()?.spitze {
-            Some(n) => self.version(n)?.projekt != Inhalt::von_bytes(stand.als_json().as_bytes()),
+            Some(n) => {
+                let v = self.version(n)?;
+                v.projekt != stand_inhalt
+                    && v.projekt != Inhalt::von_bytes(stand.als_json().as_bytes())
+            }
             None => stand != Projekt::neu(&stand.titel, stand.tempo),
         };
         if !offen {

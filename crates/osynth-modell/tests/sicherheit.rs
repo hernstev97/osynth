@@ -26,14 +26,60 @@ fn inhalt_lehnt_path_traversal_und_ungueltiges_json_ab() {
 #[test]
 fn projekt_mit_nan_wird_von_als_json_geprueft_abgelehnt() {
     let mut p = Projekt::neu("Probe", 120.0);
-    assert!(p.als_json_geprueft().is_ok());
+    let s = p.spur_hinzufuegen("Synth", SpurArt::Midi);
+    s.kanal.eigenes_geraet_hinzufuegen(osynth_modell::EigenArt::KanalEq);
+    s.clip_hinzufuegen(
+        "Take",
+        0.0,
+        4.0,
+        osynth_modell::ClipInhalt::Midi(osynth_modell::MidiClip {
+            noten: vec![osynth_modell::Note {
+                tonhoehe: 60,
+                start: 0.0,
+                laenge: 1.0,
+                anschlag: 100,
+                kanal: 0,
+                stumm: false,
+            }],
+            regler: vec![osynth_modell::ReglerSpur {
+                art: osynth_modell::ReglerArt::MODULATION,
+                kanal: 0,
+                punkte: vec![osynth_modell::ReglerPunkt { zeit: 0.5, wert: 64 }],
+            }],
+            skala: None,
+        }),
+    );
+    let geprueft = p.als_json_geprueft().expect("gültiges Projekt");
+    assert_eq!(geprueft, p.als_json(), "als_json_geprueft muss bytegleich zu als_json sein");
 
-    p.tempo = f64::NAN;
-    assert!(p.als_json_geprueft().is_err());
+    let mut p_nan = p.clone();
+    p_nan.tempo = f64::NAN;
+    assert!(p_nan.als_json_geprueft().is_err());
 
-    let mut p2 = Projekt::neu("Probe2", 120.0);
-    p2.master.lautstaerke_db = f64::INFINITY;
-    assert!(p2.als_json_geprueft().is_err());
+    let mut p_inf = p.clone();
+    p_inf.master.lautstaerke_db = f64::INFINITY;
+    assert!(p_inf.als_json_geprueft().is_err());
+
+    let mut p_neg_inf = p.clone();
+    p_neg_inf.spuren[0].kanal.pan = f64::NEG_INFINITY;
+    assert!(p_neg_inf.als_json_geprueft().is_err());
+
+    // Auch verschachtelte f64-Felder in Noten, CC-Punkten und Option<f64> werden abgewiesen
+    let mut p_note_nan = p.clone();
+    if let osynth_modell::ClipInhalt::Midi(m) = &mut p_note_nan.spuren[0].clips[0].inhalt {
+        m.noten[0].start = f64::NAN;
+    }
+    assert!(p_note_nan.als_json_geprueft().is_err());
+
+    let mut p_cc_inf = p.clone();
+    if let osynth_modell::ClipInhalt::Midi(m) = &mut p_cc_inf.spuren[0].clips[0].inhalt {
+        m.regler[0].punkte[0].zeit = f64::INFINITY;
+    }
+    assert!(p_cc_inf.als_json_geprueft().is_err());
+
+    let mut p_opt_nan = p.clone();
+    p_opt_nan.spuren[0].hoehe = Some(f32::NAN);
+    assert!(p_opt_nan.als_json_geprueft().is_err());
 }
 
 #[test]

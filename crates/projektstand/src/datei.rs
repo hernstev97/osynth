@@ -121,14 +121,19 @@ pub(crate) fn schreiben_falls_anders(
     ziel: &Path,
     inhalt: &[u8],
 ) -> io::Result<bool> {
-    if fs::symlink_metadata(ziel).is_ok_and(|m| m.file_type().is_symlink()) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "Zieldatei darf kein Symlink sein",
-        ));
+    if let Ok(meta) = fs::symlink_metadata(ziel) {
+        if meta.file_type().is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Zieldatei darf kein Symlink sein",
+            ));
+        }
+        if meta.len() == inhalt.len() as u64
+            && let Ok(alt) = fs::read(ziel)
+            && alt == inhalt
+        {
+            return Ok(false);
+        }
     }
-    match fs::read(ziel) {
-        Ok(alt) if alt == inhalt => Ok(false),
-        _ => atomar_schreiben(tmp_ordner, ziel, inhalt).map(|_| true),
-    }
+    atomar_schreiben(tmp_ordner, ziel, inhalt).map(|_| true)
 }
