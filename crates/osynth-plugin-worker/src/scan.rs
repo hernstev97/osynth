@@ -32,7 +32,7 @@ pub fn main(format: &str, path: &str) -> ! {
 
 fn scan_vst3(bundle: &str) -> Result<Vec<serde_json::Value>, String> {
     let so = crate::vst3_host::so_path(bundle)?;
-    let cso = std::ffi::CString::new(so.clone()).unwrap();
+    let cso = std::ffi::CString::new(so.clone()).map_err(|e| format!("Ungültiger Bibliothekspfad: {e}"))?;
     let handle = unsafe { libc::dlopen(cso.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
     if handle.is_null() {
         return Err(format!("dlopen {so}: {}", unsafe { CStr::from_ptr(libc::dlerror()) }.to_string_lossy()));

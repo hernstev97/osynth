@@ -78,6 +78,24 @@ pub fn worker_binary() -> std::path::PathBuf {
         .unwrap_or(neben)
 }
 
+fn spec_pruefen(spec: &PluginSpec) -> Result<(), String> {
+    if !matches!(spec.format.as_str(), "clap" | "vst3" | "echo") {
+        return Err(format!("Ungültiges Plugin-Format für Worker: {:?}", spec.format));
+    }
+    if spec.path.contains('\0') {
+        return Err("Ungültiger Plugin-Pfad für Worker: enthält NUL-Byte".into());
+    }
+    if spec.format != "echo" && spec.path.is_empty() {
+        return Err("Ungültiger Plugin-Pfad für Worker: leer".into());
+    }
+    if let Some(id) = &spec.id
+        && id.contains('\0')
+    {
+        return Err("Ungültige Plugin-ID für Worker: enthält NUL-Byte".into());
+    }
+    Ok(())
+}
+
 impl Worker {
     pub fn spawn(spec: &PluginSpec, sample_rate: u32) -> Result<Self, String> {
         Self::spawn_mit_vorrat(spec, sample_rate, osynth_ipc::NEBEN_VORRAT_STANDARD)
@@ -86,6 +104,7 @@ impl Worker {
     /// Wie [`Worker::spawn`], aber mit wählbarer Kanalzahl im gemeinsamen Neben-Bus-Vorrat
     /// (z. B. [`osynth_ipc::NEBEN_VORRAT_INSTRUMENT`] für Multi-Out-Instrumente, OSY-34).
     pub fn spawn_mit_vorrat(spec: &PluginSpec, sample_rate: u32, vorrat: usize) -> Result<Self, String> {
+        spec_pruefen(spec)?;
         let shm = Arc::new(Shm::create_mit_vorrat(&format!("osynth-{}", spec.label), sample_rate, vorrat).map_err(|e| e.to_string())?);
         let (ours, theirs) = UnixStream::pair().map_err(|e| e.to_string())?;
         let shm_fd = shm.raw_fd();
@@ -271,4 +290,76 @@ pub fn cpu_seconds(pid: u32) -> Option<f64> {
     let st: f64 = f.get(12)?.parse().ok()?;
     let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as f64;
     Some((ut + st) / hz)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_spawn_weist_ungueltiges_format_und_nul_ab() {
+        let bad_fmt = PluginSpec {
+            format: "scan".into(),
+            path: "/tmp/x".into(),
+            id: None,
+            label: "ScanProbe".into(),
+        };
+        let err = Worker::spawn_mit_vorrat(&bad_fmt, 48000, osynth_ipc::NEBEN_VORRAT_STANDARD)
+            .err()
+            .expect("Format 'scan' muss abgewiesen werden");
+        assert!(
+            !err.contains("beim Laden beendet") && !err.starts_with("Start "),
+            "Worker wurde mit ungültigem Format 'scan' gestartet: {err}"
+        );
+
+        let bad_path = PluginSpec {
+            format: "clap".into(),
+            path: "/usr/lib/clap/a\0b.clap".into(),
+            id: None,
+            label: "NulPath".into(),
+        };
+        let err = Worker::spawn_mit_vorrat(&bad_path, 48000, osynth_ipc::NEBEN_VORRAT_STANDARD)
+            .err()
+            .expect("NUL-Byte im Pfad muss abgewiesen werden");
+        assert!(
+            !err.starts_with("Start "),
+            "NUL-Byte im Pfad erreichte Command::spawn: {err}"
+        );
+
+        let bad_id = PluginSpec {
+            format: "clap".into(),
+            path: "/usr/lib/clap/a.clap".into(),
+            id: Some("bad\0id".into()),
+            label: "NulId".into(),
+        };
+        let err = Worker::spawn_mit_vorrat(&bad_id, 48000, osynth_ipc::NEBEN_VORRAT_STANDARD)
+            .err()
+            .expect("NUL-Byte in ID muss abgewiesen werden");
+        assert!(
+            !err.starts_with("Start "),
+            "NUL-Byte in ID erreichte Command::spawn: {err}"
+        );
+
+        let empty_path = PluginSpec {
+            format: "vst3".into(),
+            path: String::new(),
+            id: None,
+            label: "EmptyPath".into(),
+        };
+        let err = Worker::spawn_mit_vorrat(&empty_path, 48000, osynth_ipc::NEBEN_VORRAT_STANDARD)
+            .err()
+            .expect("leerer Pfad für vst3 muss abgewiesen werden");
+        assert!(err.contains("leer"), "erwartete Leer-Meldung, erhielt: {err}");
+
+        let bad_flag = PluginSpec {
+            format: "--help".into(),
+            path: "/usr/lib/clap/a.clap".into(),
+            id: None,
+            label: "Flag".into(),
+        };
+        let err = Worker::spawn_mit_vorrat(&bad_flag, 48000, osynth_ipc::NEBEN_VORRAT_STANDARD)
+            .err()
+            .expect("Flag als Format muss abgewiesen werden");
+        assert!(err.contains("Format"), "erwartete Format-Meldung, erhielt: {err}");
+    }
 }
