@@ -21,6 +21,9 @@ rtrb = { version = "0.3", optional = true }
 [features]
 pruefstand = ["dep:assert_no_alloc", "dep:rtrb"]
 
+[dev-dependencies]
+tempfile = "3"
+
 [[bin]]
 name = "osynth-plugin-pruefstand"
 path = "src/bin/osynth-plugin-pruefstand.rs"

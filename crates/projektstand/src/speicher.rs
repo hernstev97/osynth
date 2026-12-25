@@ -193,9 +193,66 @@ impl Projektspeicher {
         &self.sperre
     }
 
+    /// Prüft, dass keine internen Einträge *innerhalb* des Projektordners Symlinks sind.
+    /// Elternordner oberhalb von `self.ordner` (oder ein Symlink auf den Projektordner selbst)
+    /// werden bewusst nicht beanstandet.
+    pub(crate) fn keine_symlinks_im_speicher(&self) -> Ergebnis<()> {
+        let pfade = [
+            self.verlauf(),
+            self.tmp(),
+            self.verlauf().join("objekte"),
+            self.versionen_ordner(),
+            self.verlauf().join("sperre"),
+            self.arbeitszeit_datei(),
+            self.variantendatei(),
+            self.verlauf().join("LIESMICH.txt"),
+            self.verlauf().join("letzte-sicherung.json"),
+            self.projektdatei(),
+        ];
+        for pfad in pfade {
+            match fs::symlink_metadata(&pfad) {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    return Err(Fehler::Datei {
+                        pfad,
+                        quelle: std::io::Error::new(
+                            std::io::ErrorKind::InvalidInput,
+                            "Symlink im Projektordner ist nicht erlaubt",
+                        ),
+                    });
+                }
+                Ok(_) => {}
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ) => {}
+                Err(e) => return Err(Fehler::Datei { pfad, quelle: e }),
+            }
+        }
+        for unterordner in [self.verlauf().join("objekte"), self.versionen_ordner()] {
+            let Ok(eintraege) = fs::read_dir(&unterordner) else {
+                continue;
+            };
+            for eintrag in eintraege {
+                let eintrag = eintrag.mit_pfad(&unterordner)?;
+                if eintrag.file_type().mit_pfad(eintrag.path())?.is_symlink() {
+                    return Err(Fehler::Datei {
+                        pfad: eintrag.path(),
+                        quelle: std::io::Error::new(
+                            std::io::ErrorKind::InvalidInput,
+                            "Symlink im Projektordner ist nicht erlaubt",
+                        ),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Ordnerstruktur anlegen (auch für Sicherungsziele).
     pub(crate) fn struktur_anlegen(ordner: &Path) -> Ergebnis<Self> {
         let s = Self::mit_ordner(ordner);
+        s.keine_symlinks_im_speicher()?;
         for o in [s.verlauf().join("objekte"), s.versionen_ordner(), s.tmp()] {
             datei::ordner_anlegen(&o).mit_pfad(&o)?;
         }
@@ -236,6 +293,7 @@ impl Projektspeicher {
 
     pub fn oeffnen(ordner: &Path) -> Ergebnis<Self> {
         let s = Self::mit_ordner(ordner);
+        s.keine_symlinks_im_speicher()?;
         if !s.variantendatei().is_file() {
             return Err(Fehler::KeinProjekt(ordner.to_path_buf()));
         }
