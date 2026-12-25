@@ -623,7 +623,7 @@ fn main() {
                 EigenGeraet::Transient(TransientEinstellung { attack: 0.7, sustain: -0.5, ..Default::default() }),
                 EigenGeraet::AufAb(AufAbEinstellung { tiefe: 0.8, ..Default::default() }),
             ] {
-                let pl = k.eigenes_geraet_hinzufuegen(g.art());
+                let pl = k.eigenes_geraet_hinzufuegen(g.art().expect("bekanntes eigenes Gerät"));
                 pl.eigen = Some(g.clone());
                 kleine.push((pl.id.clone(), g));
             }

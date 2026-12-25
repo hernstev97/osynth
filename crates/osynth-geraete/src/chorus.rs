@@ -467,6 +467,8 @@ impl Geraet for Chorus {
                         break;
                     }
                     self.hat_signal = true;
+                    self.verz[0].markieren_unrein();
+                    self.verz[1].markieren_unrein();
                     i = j;
                     continue;
                 }

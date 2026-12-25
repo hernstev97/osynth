@@ -723,7 +723,9 @@ fn cargo_test_profil_ordner() -> Option<PathBuf> {
 }
 
 /// Erlaubt ausschließlich den eigenen Workspace-Test-Plugins (`libosynth_testplugin.so`,
-/// `libosynth_messplatz_pruefplugin.so`) direkt neben dem Profil-Ordner laufender Cargo-Tests.
+/// `libosynth_messplatz_pruefplugin.so`) direkt neben dem Profil-Ordner laufender Cargo-Tests
+/// (bei `--release`-Tests auch im Geschwister-Profil `target/debug` desselben Target-Ordners,
+/// weil Integrations-Tests das Test-Plugin per `cargo build -p osynth-testplugin` bauen).
 fn ist_cargo_test_plugin(format: PluginFormat, pfad: &Path) -> Option<String> {
     if format != PluginFormat::Clap {
         return None;
@@ -740,7 +742,13 @@ fn ist_cargo_test_plugin(format: PluginFormat, pfad: &Path) -> Option<String> {
     if canon.file_name().and_then(OsStr::to_str) != Some(name) {
         return None;
     }
-    if canon.parent() != Some(profil_dir.as_path()) {
+    let ist_gleiches_profil = canon.parent() == Some(profil_dir.as_path());
+    let ist_debug_geschwister = profil_dir.file_name() == Some(OsStr::new("release"))
+        && profil_dir
+            .parent()
+            .and_then(|t| t.join("debug").canonicalize().ok())
+            .is_some_and(|debug_dir| canon.parent() == Some(debug_dir.as_path()));
+    if !ist_gleiches_profil && !ist_debug_geschwister {
         return None;
     }
     Some(canon.to_string_lossy().into_owned())
@@ -1215,15 +1223,26 @@ mod tests {
         std::fs::write(&fake_testplugin, b"fake").unwrap();
         assert!(plugin_pfad_pruefen(PluginFormat::Clap, &fake_testplugin.to_string_lossy()).is_err());
 
-        // Echtes Workspace-Testplugin im Cargo-Profil-Ordner (falls gebaut) wird im Cargo-Test akzeptiert
+        // Echtes Workspace-Testplugin im Cargo-Profil-Ordner (und bei --release-Tests im
+        // Geschwisterordner target/debug) wird im Cargo-Test akzeptiert.
         if let Some(profil) = cargo_test_profil_ordner() {
-            let echtes = profil.join("libosynth_testplugin.so");
-            if echtes.is_file() {
-                assert!(
-                    plugin_pfad_pruefen(PluginFormat::Clap, &echtes.to_string_lossy()).is_ok(),
-                    "Workspace-Testplugin {} muss im Cargo-Test erlaubt bleiben",
-                    echtes.display()
-                );
+            for ordner in [
+                Some(profil.clone()),
+                (profil.file_name() == Some(OsStr::new("release")))
+                    .then(|| profil.parent().map(|t| t.join("debug")))
+                    .flatten(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let echtes = ordner.join("libosynth_testplugin.so");
+                if echtes.is_file() {
+                    assert!(
+                        plugin_pfad_pruefen(PluginFormat::Clap, &echtes.to_string_lossy()).is_ok(),
+                        "Workspace-Testplugin {} muss im Cargo-Test erlaubt bleiben",
+                        echtes.display()
+                    );
+                }
             }
         }
 
@@ -1313,5 +1332,49 @@ mod tests {
         assert!(projekt.als_json_geprueft().is_ok(), "Projekt-JSON durch OUT_PARAM vergiftet");
         assert!(evs.iter().any(|e| matches!(e, HostEreignis::ParameterGeaendert { param_id: 4, wert, .. } if (*wert - 0.75).abs() < 1e-12)));
         assert!(evs.iter().any(|e| matches!(e, HostEreignis::ParameterGeaendert { param_id: 5, wert, .. } if (*wert - 0.25).abs() < 1e-12)));
+    }
+
+    #[test]
+    fn plugin_pfad_pruefen_erlaubt_leerzeichen_yabridge_und_trailing_slash() {
+        let basis = temp_dir("realworld");
+        let clap_root = basis.join("clap");
+        let vst3_root = basis.join("vst3");
+        let wine_dir = basis.join("wine_vst3");
+        std::fs::create_dir_all(&clap_root).unwrap();
+        std::fs::create_dir_all(vst3_root.join("yabridge/FabFilter Pro-L 2.vst3/Contents/x86_64-linux")).unwrap();
+        std::fs::create_dir_all(vst3_root.join("yabridge/FabFilter Pro-L 2.vst3/Contents/x86_64-win")).unwrap();
+        std::fs::create_dir_all(&wine_dir).unwrap();
+
+        let clap_space = clap_root.join("Spectral Shift.clap");
+        std::fs::write(&clap_space, b"dummy").unwrap();
+        let wine_target = wine_dir.join("FabFilter Pro-L 2.vst3");
+        std::fs::write(&wine_target, b"win").unwrap();
+        std::os::unix::fs::symlink(
+            &wine_target,
+            vst3_root.join("yabridge/FabFilter Pro-L 2.vst3/Contents/x86_64-win/FabFilter Pro-L 2.vst3"),
+        )
+        .unwrap();
+
+        let yab_bundle = vst3_root.join("yabridge/FabFilter Pro-L 2.vst3");
+        assert!(plugin_pfad_pruefen_mit_wurzeln(
+            PluginFormat::Clap,
+            &clap_space.to_string_lossy(),
+            std::slice::from_ref(&clap_root),
+        )
+        .is_ok());
+        assert!(plugin_pfad_pruefen_mit_wurzeln(
+            PluginFormat::Vst3,
+            &yab_bundle.to_string_lossy(),
+            std::slice::from_ref(&vst3_root),
+        )
+        .is_ok());
+        assert!(plugin_pfad_pruefen_mit_wurzeln(
+            PluginFormat::Vst3,
+            &format!("{}/", yab_bundle.display()),
+            std::slice::from_ref(&vst3_root),
+        )
+        .is_ok());
+
+        let _ = std::fs::remove_dir_all(&basis);
     }
 }

@@ -442,6 +442,12 @@ impl Geraet for Flanger {
                         break;
                     }
                     self.hat_signal = true;
+                    self.verz[0].markieren_unrein();
+                    self.verz[1].markieren_unrein();
+                    if tzf_aktiv {
+                        self.dry_ref[0].markieren_unrein();
+                        self.dry_ref[1].markieren_unrein();
+                    }
                     i = j;
                     continue;
                 }

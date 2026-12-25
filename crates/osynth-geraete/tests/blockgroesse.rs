@@ -307,3 +307,46 @@ fn stille_aufwachen_haengt_nicht_an_der_blockgroesse() {
         }
     }
 }
+
+/// Regressionsprüfung: Weckt ein großer Block (4096 Samples) nach längerer
+/// Stille-Phase (`uebersprungen >= Ringlänge`) den Ringpuffer in demselben Block erneut auf,
+/// muss der Ring wieder als unrein markiert werden (exakte Blockgrößen-Invarianz 1 vs 4096).
+#[test]
+fn stille_aufwachen_im_selben_grossen_block_markiert_ring_unrein() {
+    const N: usize = 16_384;
+    let mut ein_l = vec![0.0f32; N];
+    let mut ein_r = vec![0.0f32; N];
+    ein_l[50] = 0.9;
+    ein_r[50] = -0.8;
+    ein_l[3_900] = 0.85;
+    ein_r[3_900] = 0.75;
+    ein_l[11_000] = -0.7;
+    ein_r[11_000] = 0.6;
+
+    let faelle = [
+        ("Flanger Tape", EigenGeraet::Flanger(Box::new(FlangerEinstellung { modus: FlangerModus::Tape, rate_hz: 0.9, feedback: 0.35, mix: 0.5, ..Default::default() }))),
+        ("Chorus Ensemble", EigenGeraet::Chorus(Box::new(ChorusEinstellung { modus: ChorusModus::Ensemble, rate_hz: 1.2, feedback: 0.3, mix: 0.6, ..Default::default() }))),
+        ("Delay Tape", EigenGeraet::Delay(Box::new(DelayEinstellung { charakter: DelayCharakter::Tape, sync: false, zeit_l_ms: 15.0, feedback: 0.25, mix: 0.5, ..Default::default() }))),
+    ];
+
+    for (name, g) in faelle {
+        let mut l1 = ein_l.clone();
+        let mut r1 = ein_r.clone();
+        let mut inst1 = Instanz::neu(Geteilt::neu(&g), SR, 4096);
+        for i in 0..N {
+            inst1.prozess(&mut l1[i..i + 1], &mut r1[i..i + 1], None);
+        }
+        let mut l4 = ein_l.clone();
+        let mut r4 = ein_r.clone();
+        let mut inst4 = Instanz::neu(Geteilt::neu(&g), SR, 4096);
+        for a in (0..N).step_by(4096) {
+            let b = (a + 4096).min(N);
+            inst4.prozess(&mut l4[a..b], &mut r4[a..b], None);
+        }
+        let mut max = 0f32;
+        for i in 0..N {
+            max = max.max((l1[i] - l4[i]).abs()).max((r1[i] - r4[i]).abs());
+        }
+        assert!(max <= 1e-6, "{name}: Block 4096 weicht von Block 1 ab: {max}");
+    }
+}

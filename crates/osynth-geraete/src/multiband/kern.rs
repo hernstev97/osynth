@@ -1866,11 +1866,6 @@ mod tests {
         assert!(max_err < 1.0e-6, "db_leistung_schnell Fehler {max_err} dB");
         assert_eq!(db_leistung_schnell(0.0), db_leistung_schnell(BODEN * BODEN));
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
 
     #[test]
     fn negative_sidechain_frequenzen_erzeugen_kein_nan_im_zeit_cache() {

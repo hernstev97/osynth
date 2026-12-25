@@ -552,6 +552,10 @@ impl Geraet for Delay {
                         break;
                     }
                     self.hat_signal = true;
+                    self.verz[0].markieren_unrein();
+                    self.verz[1].markieren_unrein();
+                    self.smear[0].markieren_unrein();
+                    self.smear[1].markieren_unrein();
                     i = j;
                     continue;
                 }

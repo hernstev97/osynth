@@ -918,6 +918,8 @@ mod tests {
     use super::*;
     use osynth_modell::{EigenArt, EqEinstellung, KompEinstellung, SpurArt};
 
+    static TEST_SPERRE: Mutex<()> = Mutex::new(());
+
     fn temp_ordner(tag: &str) -> PathBuf {
         let p = std::env::temp_dir().join(format!("osynth-presets-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
@@ -927,6 +929,7 @@ mod tests {
 
     #[test]
     fn band_vorlagen_sichern_laden_loeschen() {
+        let _sperre = TEST_SPERRE.lock().unwrap_or_else(|e| e.into_inner());
         ordner_vorgeben(Some(temp_ordner("band")));
         assert!(band_listen().is_empty());
         assert!(band_laden(BAND_STANDARD).is_err(), "ohne Vorlage gilt die Werkseinstellung");
@@ -962,6 +965,7 @@ mod tests {
 
     #[test]
     fn geraete_preset_und_kette_rundlauf() {
+        let _sperre = TEST_SPERRE.lock().unwrap_or_else(|e| e.into_inner());
         let dir = temp_ordner("rundlauf");
         ordner_vorgeben(Some(dir.clone()));
 
@@ -1138,6 +1142,7 @@ mod tests {
 
     #[test]
     fn dir_cache_spart_read_dir_und_invalidiert_bei_aenderung() {
+        let _sperre = TEST_SPERRE.lock().unwrap_or_else(|e| e.into_inner());
         let dir = temp_ordner("dircache");
         ordner_vorgeben(Some(dir.clone()));
 

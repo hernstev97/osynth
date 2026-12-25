@@ -260,7 +260,9 @@ fn symphonia_lesen_mit_grenze(pfad: &Path, max_frames: usize) -> Result<Roh, Str
 
 const RESAMPLE_Z: usize = 32;
 const RESAMPLE_BETA: f64 = 9.0;
-const MAX_UMRECHNEN_SAMPLES: usize = 64_000_000;
+/// Obergrenze für die Länge gerenderter/umgerechneter Sample-Puffer je Kanal (~512 MB für
+/// Stereo-f32, deckungsgleich mit `osynth_stretch::MAX_STRETCH_FRAMES`).
+pub(crate) const MAX_UMRECHNEN_SAMPLES: usize = 64_000_000;
 const MAX_RATIONAL_UP: u32 = 1024;
 
 /// 1D-Kaiser-Sinc-Basistabelle (`O = 1024` Stützstellen je Nullstelle) für schnellen Bau von
@@ -757,10 +759,6 @@ pub(crate) fn umrechnen(x: &[f32], von: u32, nach: u32) -> Vec<f32> {
     }
     umrechnen_um(x, r)
 }
-
-/// Obergrenze für die Länge gerenderter/umgerechneter Sample-Puffer je Kanal (~512 MB für
-/// Stereo-f32, deckungsgleich mit `osynth_stretch::MAX_STRETCH_FRAMES`).
-pub(crate) const MAX_UMRECHNEN_SAMPLES: usize = 64_000_000;
 
 /// Wie [`umrechnen`], mit freiem Verhältnis `r` = Ausgangslänge / Eingangslänge (Varispeed
 /// wie ein Band: `r` < 1 ist schneller und höher).

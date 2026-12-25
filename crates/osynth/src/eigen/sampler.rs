@@ -3696,6 +3696,36 @@ mod decoder_sicherheit_tests {
         assert!(symphonia_zu_pcm_mit_grenze(&p, 8_192).is_err());
         assert!(symphonia_zu_pcm_mit_grenze(&p, 12_288).is_ok());
     }
+
+    #[test]
+    fn streaming_uebersicht_weist_feindliche_wav_header_ab() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("bad.wav");
+        let wav_44 = |channels: u16, sample_rate: u32, bits: u16| -> Vec<u8> {
+            let block_align = channels.saturating_mul(bits / 8).max(1);
+            let byte_rate = sample_rate.saturating_mul(block_align as u32);
+            let mut d = Vec::with_capacity(44);
+            d.extend_from_slice(b"RIFF");
+            d.extend_from_slice(&36u32.to_le_bytes());
+            d.extend_from_slice(b"WAVEfmt ");
+            d.extend_from_slice(&16u32.to_le_bytes());
+            d.extend_from_slice(&1u16.to_le_bytes());
+            d.extend_from_slice(&channels.to_le_bytes());
+            d.extend_from_slice(&sample_rate.to_le_bytes());
+            d.extend_from_slice(&byte_rate.to_le_bytes());
+            d.extend_from_slice(&block_align.to_le_bytes());
+            d.extend_from_slice(&bits.to_le_bytes());
+            d.extend_from_slice(b"data");
+            d.extend_from_slice(&0u32.to_le_bytes());
+            d
+        };
+        std::fs::write(&p, wav_44(1, u32::MAX, 16)).unwrap();
+        assert!(datei_zu_stereo(&p).is_err());
+        std::fs::write(&p, wav_44(65, 48_000, 16)).unwrap();
+        assert!(datei_zu_stereo(&p).is_err());
+        std::fs::write(&p, wav_44(1, 48_000, 128)).unwrap();
+        assert!(datei_zu_stereo(&p).is_err());
+    }
 }
 
 #[cfg(test)]
