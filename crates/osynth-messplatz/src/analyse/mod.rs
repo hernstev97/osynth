@@ -6,9 +6,11 @@
 use crate::aufnahme::{Aufnahme, Ausgaenge, Kanaele, Plan, Stereo};
 use crate::ergebnis::Ergebnis;
 use crate::{DB_BODEN, db};
-use rustfft::FftPlanner;
 use rustfft::num_complex::Complex;
+use rustfft::{Fft, FftPlanner};
+use std::collections::HashMap;
 use std::f64::consts::PI;
+use std::sync::{Arc, Mutex, OnceLock};
 
 mod aliasprofil;
 pub mod band;
@@ -134,13 +136,173 @@ fn rechts_abweichung(antwort: &Stereo) -> f64 {
     db(groesste)
 }
 
+/// Global zwischengespeicherter FFT-Planer (`Arc<dyn Fft<f64>>`), vermeidet wiederholtes Planen.
+fn fft_planer() -> &'static Mutex<FftPlanner<f64>> {
+    static PLANER: OnceLock<Mutex<FftPlanner<f64>>> = OnceLock::new();
+    PLANER.get_or_init(|| Mutex::new(FftPlanner::new()))
+}
+
+pub(crate) fn fft_plan_vorwaerts(n: usize) -> Arc<dyn Fft<f64>> {
+    fft_planer().lock().unwrap_or_else(|e| e.into_inner()).plan_fft_forward(n)
+}
+
+pub(crate) fn fft_plan_rueckwaerts(n: usize) -> Arc<dyn Fft<f64>> {
+    fft_planer().lock().unwrap_or_else(|e| e.into_inner()).plan_fft_inverse(n)
+}
+
+/// Zwischengespeicherte Twiddle-Faktoren `e^(-j·2π·k/n)` für `k = 0..=n/4` (für N/2-R2C-FFT).
+fn r2c_twiddles(n: usize) -> Arc<Vec<Komplex>> {
+    static CACHE: OnceLock<Mutex<HashMap<usize, Arc<Vec<Komplex>>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut map = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(tw) = map.get(&n) {
+        return Arc::clone(tw);
+    }
+    let q = n / 4;
+    let inv_n = 2.0 * PI / n as f64;
+    let tw = Arc::new(
+        (0..=q)
+            .map(|k| {
+                let w = inv_n * k as f64;
+                Komplex::new(w.cos(), -w.sin())
+            })
+            .collect::<Vec<_>>(),
+    );
+    if map.len() >= 32 {
+        map.clear();
+    }
+    map.insert(n, Arc::clone(&tw));
+    tw
+}
+
+/// Halbspektrum `0 ..= n/2` der FFT der Länge `n` (Zweierpotenz) eines reellen Signals über
+/// exakte N/2-Komplex-Packung (`z[m] = x[2m] + j·x[2m+1]`). Halbiert Rechenzeit und Speicher.
+pub(crate) fn fft_reell_halb(mut werte: impl Iterator<Item = f64>, n: usize) -> Vec<Komplex> {
+    if n < 4 || !n.is_multiple_of(2) {
+        let mut puffer: Vec<Komplex> = werte.map(|v| Komplex::new(v, 0.0)).collect();
+        debug_assert!(puffer.len() <= n);
+        puffer.resize(n, Komplex::new(0.0, 0.0));
+        fft_plan_vorwaerts(n).process(&mut puffer);
+        puffer.truncate(n / 2 + 1);
+        return puffer;
+    }
+    let m = n / 2;
+    let mut buf = Vec::with_capacity(m);
+    while buf.len() < m {
+        match werte.next() {
+            Some(re) => {
+                let im = werte.next().unwrap_or(0.0);
+                buf.push(Komplex::new(re, im));
+            }
+            None => break,
+        }
+    }
+    debug_assert!(werte.next().is_none());
+    buf.resize(m, Komplex::new(0.0, 0.0));
+
+    let plan = fft_plan_vorwaerts(m);
+    let mut scratch = vec![Komplex::new(0.0, 0.0); plan.get_inplace_scratch_len()];
+    plan.process_with_scratch(&mut buf, &mut scratch);
+
+    let tw = r2c_twiddles(n);
+    let mut out = vec![Komplex::new(0.0, 0.0); m + 1];
+    out[0] = Komplex::new(buf[0].re + buf[0].im, 0.0);
+    out[m] = Komplex::new(buf[0].re - buf[0].im, 0.0);
+    let halb_m = m / 2;
+    out[halb_m] = Komplex::new(buf[halb_m].re, -buf[halb_m].im);
+    for k in 1..halb_m {
+        let kp = m - k;
+        let z1 = buf[k];
+        let z2 = buf[kp];
+        let e = Komplex::new(0.5 * (z1.re + z2.re), 0.5 * (z1.im - z2.im));
+        let o = Komplex::new(0.5 * (z1.im + z2.im), 0.5 * (z2.re - z1.re));
+        let b = tw[k] * o;
+        out[k] = e + b;
+        out[kp] = (e - b).conj();
+    }
+    out
+}
+
+/// Halbspektren `0 ..= n/2` zweier reeller Signale der Länge `<= n` aus einer EINZIGEN
+/// komplexen FFT der Länge `n` (`z[i] = a[i] + j·b[i]`).
+pub(crate) fn fft_reell_paar_halb(mut a: impl Iterator<Item = f64>, mut b: impl Iterator<Item = f64>, n: usize) -> (Vec<Komplex>, Vec<Komplex>) {
+    let mut buf = Vec::with_capacity(n);
+    loop {
+        match (a.next(), b.next()) {
+            (Some(va), Some(vb)) => buf.push(Komplex::new(va, vb)),
+            (Some(va), None) => buf.push(Komplex::new(va, 0.0)),
+            (None, Some(vb)) => buf.push(Komplex::new(0.0, vb)),
+            (None, None) => break,
+        }
+    }
+    debug_assert!(buf.len() <= n);
+    buf.resize(n, Komplex::new(0.0, 0.0));
+    let plan = fft_plan_vorwaerts(n);
+    let mut scratch = vec![Komplex::new(0.0, 0.0); plan.get_inplace_scratch_len()];
+    plan.process_with_scratch(&mut buf, &mut scratch);
+
+    let halb = n / 2;
+    let mut out_a = vec![Komplex::new(0.0, 0.0); halb + 1];
+    let mut out_b = vec![Komplex::new(0.0, 0.0); halb + 1];
+    out_a[0] = Komplex::new(buf[0].re, 0.0);
+    out_b[0] = Komplex::new(buf[0].im, 0.0);
+    if halb > 0 {
+        out_a[halb] = Komplex::new(buf[halb].re, 0.0);
+        out_b[halb] = Komplex::new(buf[halb].im, 0.0);
+    }
+    for k in 1..halb {
+        let z1 = buf[k];
+        let z2 = buf[n - k];
+        out_a[k] = Komplex::new(0.5 * (z1.re + z2.re), 0.5 * (z1.im - z2.im));
+        out_b[k] = Komplex::new(0.5 * (z1.im + z2.im), 0.5 * (z2.re - z1.re));
+    }
+    (out_a, out_b)
+}
+
 /// FFT der Länge `n` (Zweierpotenz) eines reellen Signals, mit Nullen aufgefüllt.
+#[allow(dead_code)]
 fn fft_reell(werte: impl Iterator<Item = f64>, n: usize) -> Vec<Komplex> {
-    let mut puffer: Vec<Komplex> = werte.map(|v| Komplex::new(v, 0.0)).collect();
-    debug_assert!(puffer.len() <= n);
-    puffer.resize(n, Komplex::new(0.0, 0.0));
-    FftPlanner::<f64>::new().plan_fft_forward(n).process(&mut puffer);
-    puffer
+    let halb_spec = fft_reell_halb(werte, n);
+    let mut out = vec![Komplex::new(0.0, 0.0); n];
+    let halb = n / 2;
+    out[..=halb].copy_from_slice(&halb_spec);
+    for k in 1..halb {
+        out[n - k] = halb_spec[k].conj();
+    }
+    out
+}
+
+#[cfg(test)]
+mod fft_tests {
+    use super::*;
+
+    #[test]
+    fn fft_reell_halb_und_paar_sind_exakt_zu_komplexer_fft() {
+        for n in [4usize, 8, 16, 64, 1024, 16_384] {
+            let a: Vec<f64> = (0..n).map(|i| (i as f64 * 0.37).sin() + 0.4 * (i as f64 * 1.19).cos()).collect();
+            let b: Vec<f64> = (0..n).map(|i| (i as f64 * 0.83 + 0.2).cos() - 0.3 * (i as f64 * 0.11).sin()).collect();
+            let mut ref_a: Vec<Komplex> = a.iter().map(|&v| Komplex::new(v, 0.0)).collect();
+            let mut ref_b: Vec<Komplex> = b.iter().map(|&v| Komplex::new(v, 0.0)).collect();
+            let plan = FftPlanner::<f64>::new().plan_fft_forward(n);
+            plan.process(&mut ref_a);
+            plan.process(&mut ref_b);
+
+            let halb_a = fft_reell_halb(a.iter().copied(), n);
+            let (paar_a, paar_b) = fft_reell_paar_halb(a.iter().copied(), b.iter().copied(), n);
+            let full_a = fft_reell(a.iter().copied(), n);
+            assert_eq!(halb_a.len(), n / 2 + 1);
+            assert_eq!(paar_a.len(), n / 2 + 1);
+            assert_eq!(paar_b.len(), n / 2 + 1);
+            for k in 0..=n / 2 {
+                assert!((halb_a[k] - ref_a[k]).norm() < 1e-11, "n={n} k={k} halb_a diff={:e}", (halb_a[k] - ref_a[k]).norm());
+                assert!((paar_a[k] - ref_a[k]).norm() < 1e-11, "n={n} k={k} paar_a diff={:e}", (paar_a[k] - ref_a[k]).norm());
+                assert!((paar_b[k] - ref_b[k]).norm() < 1e-11, "n={n} k={k} paar_b diff={:e}", (paar_b[k] - ref_b[k]).norm());
+            }
+            for k in 0..n {
+                assert!((full_a[k] - ref_a[k]).norm() < 1e-11, "n={n} k={k} full_a diff={:e}", (full_a[k] - ref_a[k]).norm());
+            }
+        }
+    }
 }
 
 /// Verhältnis zweier Amplituden in dB, begrenzt auf ±400. 0/0 zählt als −400, x/0 als +400.

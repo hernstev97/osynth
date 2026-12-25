@@ -1,6 +1,6 @@
 //! Verfahren 13: zwei Töne gleichzeitig. Mischprodukte p·f_a + q·f_b, getrennt nach solchen
 //! unter der halben Abtastrate und solchen, die darüber liegen und zurückfalten.
-use super::{db_verhaeltnis, fft_reell, rechts_abweichung};
+use super::{db_verhaeltnis, fft_reell_halb, rechts_abweichung};
 use crate::aufnahme::Aufnahme;
 use crate::db;
 use crate::ergebnis::{Produkt, Zweiton};
@@ -52,9 +52,11 @@ pub(super) fn auswerten(aufnahme: &Aufnahme, m: usize, einschwingen: usize, bin_
     let fall = &aufnahme.fall;
     let fs = fall.abtastrate as f64;
     let anfang = einschwingen + fall.latenz_gemeldet as usize;
-    let w = fft_reell(aufnahme.antwort.l[anfang..anfang + m].iter().map(|v| *v as f64), m);
+    let w = fft_reell_halb(aufnahme.antwort.l[anfang..anfang + m].iter().map(|v| *v as f64), m);
     let halb = m / 2;
-    let a: Vec<f64> = (0..=halb).map(|j| if j == 0 || j == halb { w[j].norm() / m as f64 } else { 2.0 * w[j].norm() / m as f64 }).collect();
+    let inv_m = 1.0 / m as f64;
+    let inv_m2 = 2.0 * inv_m;
+    let a: Vec<f64> = (0..=halb).map(|j| w[j].norm_sqr().sqrt() * if j == 0 || j == halb { inv_m } else { inv_m2 }).collect();
     let bezug = a[bin_a].max(a[bin_b]);
     let liste = produkte(bin_a, bin_b, m);
     let mut ist_produkt = vec![false; halb + 1];

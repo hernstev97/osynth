@@ -1,7 +1,7 @@
 //! 2D-Spektrogramm (STFT in 64 Bit) für visuelle Inspektion von Aliasing-Faltungen,
 //! metallischem Nachhall-Ringing und Zipper-Noise bei Parameterfahrten.
+use crate::analyse::fft_plan_vorwaerts;
 use crate::{DB_BODEN, db};
-use rustfft::FftPlanner;
 use rustfft::num_complex::Complex;
 use std::f64::consts::PI;
 
@@ -109,9 +109,9 @@ pub fn berechnen(signal: &[f32], abtastrate: u32, opt: &SpektrogrammOptionen) ->
     let mut zeiten_s = Vec::with_capacity(rahmen);
     let mut pegel_db = Vec::with_capacity(rahmen * bins);
 
-    let mut planer = FftPlanner::<f64>::new();
-    let fft = planer.plan_fft_forward(n);
+    let fft = fft_plan_vorwaerts(n);
     let mut puffer = vec![Complex::new(0.0, 0.0); n];
+    let mut scratch = vec![Complex::new(0.0, 0.0); fft.get_inplace_scratch_len()];
 
     for r in 0..rahmen {
         let start = r * sprung;
@@ -120,10 +120,10 @@ pub fn berechnen(signal: &[f32], abtastrate: u32, opt: &SpektrogrammOptionen) ->
             let x = signal.get(start + i).copied().unwrap_or(0.0) as f64;
             puffer[i] = Complex::new(if x.is_finite() { x * fenster[i] } else { 0.0 }, 0.0);
         }
-        fft.process(&mut puffer);
+        fft.process_with_scratch(&mut puffer, &mut scratch);
         for (k, c) in puffer.iter().take(bins).enumerate() {
             let s = if k == 0 || k == n / 2 { skala_rand } else { skala_innen };
-            let amp = c.norm() * s;
+            let amp = c.norm_sqr().sqrt() * s;
             pegel_db.push(if amp > 0.0 { db(amp) } else { DB_BODEN });
         }
     }

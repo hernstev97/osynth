@@ -1,5 +1,5 @@
 //! Verfahren 3: Obertöne, THD, Aliasing.
-use super::{db_verhaeltnis, fft_reell, rechts_abweichung};
+use super::{db_verhaeltnis, fft_reell_halb, rechts_abweichung};
 use crate::aufnahme::{Aufnahme, TonSegment};
 use crate::ergebnis::{AliasAnteil, Harmonische, Oberton, Spitze, Ton};
 use crate::{db, wickeln};
@@ -28,10 +28,12 @@ pub(super) fn auswerten(aufnahme: &Aufnahme, fenster: usize, segmente: &[TonSegm
 pub fn ton(antwort: &[f32], m: usize, segment: &TonSegment, fs: f64, latenz: usize) -> Ton {
     let k0 = segment.bin;
     let anfang = segment.start + segment.einschwingen + latenz;
-    let w = fft_reell(antwort[anfang..anfang + m].iter().map(|v| *v as f64), m);
+    let w = fft_reell_halb(antwort[anfang..anfang + m].iter().map(|v| *v as f64), m);
     let halb = m / 2;
     // Amplitude je Punkt 0 … M/2
-    let a: Vec<f64> = (0..=halb).map(|j| if j == 0 || j == halb { w[j].norm() / m as f64 } else { 2.0 * w[j].norm() / m as f64 }).collect();
+    let inv_m = 1.0 / m as f64;
+    let inv_m2 = 2.0 * inv_m;
+    let a: Vec<f64> = (0..=halb).map(|j| w[j].norm_sqr().sqrt() * if j == 0 || j == halb { inv_m } else { inv_m2 }).collect();
     let phase = |j: usize| wickeln(w[j].im.atan2(w[j].re).to_degrees() + 90.0);
     let frequenz = |j: usize| j as f64 * fs / m as f64;
 
@@ -86,9 +88,27 @@ pub fn ton(antwort: &[f32], m: usize, segment: &TonSegment, fs: f64, latenz: usi
         }
     }
 
-    let mut sonstige: Vec<usize> = (1..=halb).filter(|j| rolle[*j] == Rolle::Sonst).collect();
-    sonstige.sort_by(|x, y| a[*y].total_cmp(&a[*x]).then(x.cmp(y)));
-    let spitzen = sonstige.iter().take(SPITZEN).map(|&j| Spitze { bin: j as u32, frequenz_hz: frequenz(j), pegel_dbfs: db(a[j]) }).collect();
+    // Top-SPITZEN in O(M) statt vollständigem Sortieren aller M/2 Bins (exakte Ordnung: a desc, j asc).
+    let mut top: Vec<usize> = Vec::with_capacity(SPITZEN + 1);
+    for j in 1..=halb {
+        if rolle[j] != Rolle::Sonst {
+            continue;
+        }
+        let aj = a[j];
+        if top.len() < SPITZEN || aj > a[top[top.len() - 1]] {
+            let pos = top
+                .iter()
+                .position(|&k| aj > a[k] || (aj == a[k] && j < k))
+                .unwrap_or(top.len());
+            if pos < SPITZEN {
+                top.insert(pos, j);
+                if top.len() > SPITZEN {
+                    top.pop();
+                }
+            }
+        }
+    }
+    let spitzen = top.into_iter().map(|j| Spitze { bin: j as u32, frequenz_hz: frequenz(j), pegel_dbfs: db(a[j]) }).collect();
 
     let pegel_ein_dbfs = db(segment.amplitude);
     Ton {

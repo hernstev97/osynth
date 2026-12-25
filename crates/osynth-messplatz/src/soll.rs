@@ -9,7 +9,7 @@
 //! * [`minderung_nach_sprung`], [`zeitkonstanten`]: exponentieller Verlauf nach einem Pegelsprung
 use crate::referenz::Referenz;
 use crate::referenz::filter::{Biquad, kette, linfir, weiche};
-use rustfft::FftPlanner;
+use crate::analyse::fft_plan_vorwaerts;
 use rustfft::num_complex::Complex;
 use std::f64::consts::PI;
 
@@ -242,7 +242,7 @@ pub fn tanh_koeffizienten(ga: f64, stuetzstellen: usize) -> Vec<f64> {
             Complex::new((ga * s).tanh(), 0.0)
         })
         .collect();
-    FftPlanner::new().plan_fft_forward(n).process(&mut puffer);
+    fft_plan_vorwaerts(n).process(&mut puffer);
     // Σ g[i]·e^(−jπ·m·i/K) = −j·K·b_m
     (0..k).map(|m| if m % 2 == 1 { -puffer[m].im / k as f64 } else { 0.0 }).collect()
 }
