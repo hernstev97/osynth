@@ -15,7 +15,7 @@ use crate::raster::{Raster, RasterWahl, Zeitachse};
 use crate::reglerspur;
 use crate::tasten::Taste;
 use crate::theme;
-use eframe::egui::{self, Align2, Color32, CornerRadius, CursorIcon, Id, Painter, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, CornerRadius, CursorIcon, Id, Mesh, Painter, PointerButton, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, pos2, vec2};
 use osynth_engine::{Befehl, Status};
 use osynth_modell::{ClipInhalt, GRUNDTOENE_DUR, GRUNDTOENE_MOLL, Note, Notenskala, Projekt, Taktart, TonleiterArt};
 
@@ -54,7 +54,7 @@ enum Ziehen {
     /// Stumm-Werkzeug über mehrere Noten ziehen (OSY-133)
     Stumm { ziel: bool, beruehrt: Vec<usize> },
     Neu { index: usize, anfang: f64 },
-    Gummiband { start: Pos2, vorher: Vec<usize> },
+    Gummiband { start: Pos2, vorher: Vec<usize>, vorher_maske: Vec<bool> },
     /// Balken in der Anschlag-Spur ziehen (Auswahl relativ)
     Balken { urspruenge: Vec<(usize, u8)>, gegriffen: usize },
     /// Linie in der Anschlag-Spur zeichnen (Stift); `vorher` = alle Anschläge beim Druck
@@ -1015,50 +1015,107 @@ impl Pianoroll {
             gp.rect_filled(Rect::from_min_max(pos2(ce, gitter_r.min.y), gitter_r.max), 0.0, dunkel);
         }
 
-        // Noten
-        let noten: Vec<Note> = match &d.projekt.spuren[si].clips[ci].inhalt {
-            ClipInhalt::Midi(m) => m.noten.clone(),
-            ClipInhalt::Audio(_) | ClipInhalt::Muster(_) => Vec::new(),
+        // Noten (kein Clone je Bild; Auswahl-Bitmaske für O(1)-Abfrage)
+        let noten: &[Note] = match &d.projekt.spuren[si].clips[ci].inhalt {
+            ClipInhalt::Midi(m) => m.noten.as_slice(),
+            ClipInhalt::Audio(_) | ClipInhalt::Muster(_) => &[],
         };
+        let auswahl_maske: Vec<bool> = if self.auswahl.is_empty() {
+            Vec::new()
+        } else {
+            let mut m = vec![false; noten.len()];
+            for &idx in &self.auswahl {
+                if let Some(b) = m.get_mut(idx) {
+                    *b = true;
+                }
+            }
+            m
+        };
+        let ist_gewaehlt = |i: usize| auswahl_maske.get(i).copied().unwrap_or(false);
         let note_rect = |n: &Note| -> Rect {
             let x = x0 + achse.x(clip_pos + n.start);
             let w = ((n.laenge * achse.px_pro_schlag) as f32).max(3.0);
             Rect::from_min_size(pos2(x, y_von(n.tonhoehe as f32) + 1.0), vec2(w, zh - 2.0))
         };
+        let min_s = achse.schlag(0.0) - clip_pos - 1e-6;
+        let max_s = achse.schlag(gitter_r.width()) - clip_pos + 1e-6;
+        let min_w_s = 3.0 / achse.px_pro_schlag.max(1e-6);
+        let ecke_s = theme::ecke_s();
+        let strich_gew = theme::strich(ppp, theme::WEISS);
+        let strich_stumm_gew = theme::strich(ppp, theme::t_hi());
+        let strich_stumm_norm = theme::strich(ppp, theme::hair());
+        let farbe_gew = schattieren(farbe, 0.45);
+        let farbe_stumm_gew = theme::t_3();
+        let farbe_stumm_norm = theme::t_aus();
+        let linie_stumm = theme::t_2().gamma_multiply(0.55);
+        let ar_farbe_gew = theme::deckend(theme::SCHWARZ, 0.47);
+        let ar_farbe_norm = theme::deckend(theme::SCHWARZ, 0.31);
         let maus = ui.ctx().pointer_hover_pos().filter(|m| gitter_r.contains(*m));
         let mut treffer: Vec<(usize, Rect)> = Vec::new();
+        let mut ar_mesh = Mesh::default();
+        let mut max_x_je_ton = [f32::NEG_INFINITY; 128];
+        let ar_rect = |mesh: &mut Mesh, r: Rect, c: Color32| {
+            if r.width() <= 0.0 || r.height() <= 0.0 {
+                return;
+            }
+            let idx = mesh.vertices.len() as u32;
+            mesh.colored_vertex(r.left_top(), c);
+            mesh.colored_vertex(r.right_top(), c);
+            mesh.colored_vertex(r.right_bottom(), c);
+            mesh.colored_vertex(r.left_bottom(), c);
+            mesh.add_triangle(idx, idx + 1, idx + 2);
+            mesh.add_triangle(idx, idx + 2, idx + 3);
+        };
         for (i, n) in noten.iter().enumerate() {
+            let ton = n.tonhoehe as i32;
+            if ton < unten_ton - 1 || ton > oben_ton + 1 || n.start > max_s || n.start + n.laenge.max(min_w_s) < min_s {
+                continue;
+            }
             let nr = malen::px_rect(note_rect(n), ppp);
             if nr.max.x < gitter_r.min.x || nr.min.x > gitter_r.max.x || nr.max.y < gitter_r.min.y || nr.min.y > gitter_r.max.y {
                 continue;
             }
+            let ton_idx = (n.tonhoehe as usize).min(127);
+            if nr.min.x < max_x_je_ton[ton_idx] && !ar_mesh.vertices.is_empty() {
+                // Exakte Z-Reihenfolge bei überlappenden Noten derselben Tonhöhe bewahren
+                gp.add(Shape::mesh(std::mem::take(&mut ar_mesh)));
+            }
+            if nr.max.x > max_x_je_ton[ton_idx] {
+                max_x_je_ton[ton_idx] = nr.max.x;
+            }
             treffer.push((i, nr));
-            let gewaehlt = self.auswahl.contains(&i);
+            let gewaehlt = ist_gewaehlt(i);
             let anteil = n.anschlag as f32 / 127.0;
             let ausserhalb = n.start >= clip_len || n.start + n.laenge <= 0.0;
             if n.stumm {
-                let basis = if gewaehlt { theme::t_3() } else { theme::t_aus() };
+                let basis = if gewaehlt { farbe_stumm_gew } else { farbe_stumm_norm };
                 let f = if ausserhalb { basis.gamma_multiply(0.45) } else { basis.gamma_multiply(0.75) };
-                gp.rect_filled(nr, theme::ecke_s(), f);
+                let rand = if gewaehlt { strich_stumm_gew } else { strich_stumm_norm };
+                gp.rect(nr, ecke_s, f, rand, StrokeKind::Inside);
                 if nr.width() > 8.0 && zh >= 8.0 {
                     // Durchgestrichene Linie kennzeichnet stumme Noten in beiden Themes klar
-                    malen::hlinie(&gp, nr.min.x + 2.0, nr.max.x - 2.0, nr.center().y, theme::t_2().gamma_multiply(0.55));
+                    malen::hlinie(&gp, nr.min.x + 2.0, nr.max.x - 2.0, nr.center().y, linie_stumm);
                 }
-                let rand = if gewaehlt { theme::t_hi() } else { theme::hair() };
-                gp.rect_stroke(nr, theme::ecke_s(), theme::strich(ppp, rand), StrokeKind::Inside);
             } else {
-                let f = if gewaehlt { schattieren(farbe, 0.45) } else { schattieren(farbe, -0.35 * (1.0 - anteil)) };
+                let f = if gewaehlt { farbe_gew } else { schattieren(farbe, -0.35 * (1.0 - anteil)) };
                 let f = if ausserhalb { f.gamma_multiply(0.4) } else { f };
-                gp.rect_filled(nr, theme::ecke_s(), f);
-                // Anschlag als Strich in der Note (Logic zeigt ihn als Helligkeit)
-                if nr.width() > 10.0 && zh >= 9.0 {
-                    let ar = Rect::from_min_size(pos2(nr.min.x + 3.0, nr.center().y - 0.75), vec2((nr.width() - 6.0) * anteil, 1.5));
-                    gp.rect_filled(ar, 0.0, theme::deckend(theme::SCHWARZ, if gewaehlt { 0.47 } else { 0.31 }));
-                }
                 if gewaehlt {
-                    gp.rect_stroke(nr, theme::ecke_s(), theme::strich(ppp, theme::WEISS), StrokeKind::Inside);
+                    gp.rect(nr, ecke_s, f, strich_gew, StrokeKind::Inside);
+                } else {
+                    gp.rect_filled(nr, ecke_s, f);
+                }
+                // Anschlag als Strich in der Note (Logic zeigt ihn als Helligkeit), als Mesh gebündelt
+                if nr.width() > 10.0 && zh >= 9.0 {
+                    if ar_mesh.vertices.len() >= 60_000 {
+                        gp.add(Shape::mesh(std::mem::take(&mut ar_mesh)));
+                    }
+                    let ar = Rect::from_min_size(pos2(nr.min.x + 3.0, nr.center().y - 0.75), vec2((nr.width() - 6.0) * anteil, 1.5));
+                    ar_rect(&mut ar_mesh, ar, if gewaehlt { ar_farbe_gew } else { ar_farbe_norm });
                 }
             }
+        }
+        if !ar_mesh.vertices.is_empty() {
+            gp.add(Shape::mesh(ar_mesh));
         }
 
         // Klaviatur
@@ -1157,23 +1214,55 @@ impl Pianoroll {
                 };
                 reglerspur::malen(&reglerspur::Bild { pa: &pa, ppp, skala: skala_r, bereich: spur_r, fl, clip_len, farbe }, spur, &self.regler);
             }
-            for (i, n) in noten.iter().enumerate().filter(|_| regler_art.is_none()) {
-                let x = sp.x(n);
-                let w = ((n.laenge * self.achse.px_pro_schlag) as f32 - 2.0).max(3.0);
-                if x + w < spur_r.min.x || x > spur_r.max.x {
-                    continue;
-                }
-                let gewaehlt = self.auswahl.contains(&i);
-                let br = malen::px_rect(Rect::from_min_max(pos2(x, sp.y(n.anschlag)), pos2(x + w, sp.rect.max.y)), ppp);
-                let (fl, kante) = if n.stumm {
-                    (theme::t_aus().gamma_multiply(0.45), theme::t_3().gamma_multiply(0.75))
-                } else if gewaehlt {
-                    (schattieren(farbe, 0.35).gamma_multiply(0.75), schattieren(farbe, 0.65))
-                } else {
-                    (farbe.gamma_multiply(0.55), farbe)
+            if regler_art.is_none() {
+                let sp_min_s = sp.schlag(spur_r.min.x) - 1e-6;
+                let sp_max_s = sp.schlag(spur_r.max.x) + 1e-6;
+                let stumm_fl = theme::t_aus().gamma_multiply(0.45);
+                let stumm_kante = theme::t_3().gamma_multiply(0.75);
+                let gew_fl = schattieren(farbe, 0.35).gamma_multiply(0.75);
+                let gew_kante = schattieren(farbe, 0.65);
+                let norm_fl = farbe.gamma_multiply(0.55);
+                let norm_kante = farbe;
+                let mut mesh = Mesh::default();
+                let balken_rect = |mesh: &mut Mesh, r: Rect, c: Color32| {
+                    if r.width() <= 0.0 || r.height() <= 0.0 {
+                        return;
+                    }
+                    let idx = mesh.vertices.len() as u32;
+                    mesh.colored_vertex(r.left_top(), c);
+                    mesh.colored_vertex(r.right_top(), c);
+                    mesh.colored_vertex(r.right_bottom(), c);
+                    mesh.colored_vertex(r.left_bottom(), c);
+                    mesh.add_triangle(idx, idx + 1, idx + 2);
+                    mesh.add_triangle(idx, idx + 2, idx + 3);
                 };
-                sp_pa.rect_filled(br, 0.0, fl);
-                sp_pa.rect_filled(Rect::from_min_size(br.min, vec2(br.width(), 2.0)), 0.0, kante);
+                for (i, n) in noten.iter().enumerate() {
+                    if n.start > sp_max_s || n.start + n.laenge.max(min_w_s) < sp_min_s {
+                        continue;
+                    }
+                    let x = sp.x(n);
+                    let w = ((n.laenge * self.achse.px_pro_schlag) as f32 - 2.0).max(3.0);
+                    if x + w < spur_r.min.x || x > spur_r.max.x {
+                        continue;
+                    }
+                    let gewaehlt = ist_gewaehlt(i);
+                    let br = malen::px_rect(Rect::from_min_max(pos2(x, sp.y(n.anschlag)), pos2(x + w, sp.rect.max.y)), ppp);
+                    let (fl, kante) = if n.stumm {
+                        (stumm_fl, stumm_kante)
+                    } else if gewaehlt {
+                        (gew_fl, gew_kante)
+                    } else {
+                        (norm_fl, norm_kante)
+                    };
+                    if mesh.vertices.len() >= 60_000 {
+                        sp_pa.add(Shape::mesh(std::mem::take(&mut mesh)));
+                    }
+                    balken_rect(&mut mesh, br, fl);
+                    balken_rect(&mut mesh, Rect::from_min_size(br.min, vec2(br.width(), 2.0)), kante);
+                }
+                if !mesh.vertices.is_empty() {
+                    sp_pa.add(Shape::mesh(mesh));
+                }
             }
             if let Some(Ziehen::Linie { start, x0: lx0, .. }) = &self.ziehen
                 && let Some(m) = ui.ctx().pointer_latest_pos()
@@ -1228,7 +1317,7 @@ impl Pianoroll {
                 let frei = crate::raster::fein_trim(&mods) || crate::raster::einrasten_aus(&mods);
                 let schnitt = if frei { s } else { rast(s) };
                 let sx = x0 + achse.x(clip_pos + schnitt);
-                let ziele: Vec<usize> = if self.auswahl.contains(&hi) { self.auswahl.clone() } else { vec![hi] };
+                let ziele: Vec<usize> = if ist_gewaehlt(hi) { self.auswahl.clone() } else { vec![hi] };
                 for zi in ziele {
                     if let Some(n) = noten.get(zi)
                         && schnitt >= n.start + b::MIN_NOTE_FEIN
@@ -1386,8 +1475,18 @@ impl Pianoroll {
                     self.vorhoeren(d.aktionen, &spur_id, Some(midi.noten[i].tonhoehe), self.letzter_anschlag);
                 }
                 (None, _) => {
-                    let vorher = if mods.shift { self.auswahl.clone() } else { Vec::new() };
-                    self.ziehen = Some(Ziehen::Gummiband { start: m, vorher });
+                    let (vorher, vorher_maske) = if mods.shift && !self.auswahl.is_empty() {
+                        let mut maske = vec![false; midi.noten.len()];
+                        for &idx in &self.auswahl {
+                            if let Some(b) = maske.get_mut(idx) {
+                                *b = true;
+                            }
+                        }
+                        (self.auswahl.clone(), maske)
+                    } else {
+                        (Vec::new(), Vec::new())
+                    };
+                    self.ziehen = Some(Ziehen::Gummiband { start: m, vorher, vorher_maske });
                 }
             }
         }
@@ -1395,13 +1494,14 @@ impl Pianoroll {
             && let Some(m) = resp.interact_pointer_pos()
         {
             let s = schlag_bei(m.x);
-            match self.ziehen.clone() {
+            let mut ziehen = self.ziehen.take();
+            match &mut ziehen {
                 Some(Ziehen::Verschieben { start_schlag, start_ton, urspruenge, gegriffen }) => {
-                    let dt = ton_bei(m.y) - start_ton;
-                    let g = urspruenge.iter().find(|u| u.0 == gegriffen).map(|u| u.1).unwrap_or(urspruenge[0].1);
-                    let ziel = if crate::raster::einrasten_aus(&mods) { g.start + s - start_schlag } else { rast(g.start + s - start_schlag) };
+                    let dt = ton_bei(m.y) - *start_ton;
+                    let g = urspruenge.iter().find(|u| u.0 == *gegriffen).map(|u| u.1).unwrap_or(urspruenge[0].1);
+                    let ziel = if crate::raster::einrasten_aus(&mods) { g.start + s - *start_schlag } else { rast(g.start + s - *start_schlag) };
                     let ds = ziel - g.start;
-                    for (j, n) in &urspruenge {
+                    for (j, n) in urspruenge.iter() {
                         if let Some(x) = midi.noten.get_mut(*j) {
                             x.start = (n.start + ds).max(0.0);
                             x.tonhoehe = ton_einrasten(n.tonhoehe as i32 + dt);
@@ -1415,8 +1515,8 @@ impl Pianoroll {
                 Some(Ziehen::Laenge { start_schlag, urspruenge, gegriffen }) => {
                     let fein = crate::raster::fein_trim(&mods);
                     let frei = fein || crate::raster::einrasten_aus(&mods);
-                    let g = urspruenge.iter().find(|u| u.0 == gegriffen).map(|u| u.1).unwrap_or(urspruenge[0].1);
-                    let ende = if frei { g.start + g.laenge + s - start_schlag } else { rast(g.start + g.laenge + s - start_schlag) };
+                    let g = urspruenge.iter().find(|u| u.0 == *gegriffen).map(|u| u.1).unwrap_or(urspruenge[0].1);
+                    let ende = if frei { g.start + g.laenge + s - *start_schlag } else { rast(g.start + g.laenge + s - *start_schlag) };
                     let dl = ende - (g.start + g.laenge);
                     let untergrenze = if fein { b::MIN_NOTE_FEIN } else { b::MIN_NOTE };
                     let schritt_min = if fein {
@@ -1426,7 +1526,7 @@ impl Pianoroll {
                     } else {
                         schritt.unwrap_or(b::MIN_NOTE)
                     };
-                    for (j, n) in &urspruenge {
+                    for (j, n) in urspruenge.iter() {
                         if let Some(x) = midi.noten.get_mut(*j) {
                             x.laenge = (n.laenge + dl).max(schritt_min.min(n.laenge).max(untergrenze));
                         }
@@ -1436,21 +1536,21 @@ impl Pianoroll {
                 Some(Ziehen::Anfang { start_schlag, urspruenge, gegriffen }) => {
                     let fein = crate::raster::fein_trim(&mods);
                     let frei = fein || crate::raster::einrasten_aus(&mods);
-                    let g = urspruenge.iter().find(|u| u.0 == gegriffen).map(|u| u.1).unwrap_or(urspruenge[0].1);
-                    let ziel = if frei { g.start + s - start_schlag } else { rast(g.start + s - start_schlag) };
+                    let g = urspruenge.iter().find(|u| u.0 == *gegriffen).map(|u| u.1).unwrap_or(urspruenge[0].1);
+                    let ziel = if frei { g.start + s - *start_schlag } else { rast(g.start + s - *start_schlag) };
                     if fein {
-                        b::noten_anfang_ziehen_fein(&mut midi.noten, &urspruenge, ziel - g.start);
+                        b::noten_anfang_ziehen_fein(&mut midi.noten, urspruenge, ziel - g.start);
                     } else {
                         let min_l = if !self.raster.an || frei { b::MIN_NOTE } else { schritt.unwrap_or(b::MIN_NOTE) };
-                        b::noten_anfang_ziehen(&mut midi.noten, &urspruenge, ziel - g.start, min_l);
+                        b::noten_anfang_ziehen(&mut midi.noten, urspruenge, ziel - g.start, min_l);
                     }
-                    if let Some(x) = midi.noten.get(gegriffen) {
+                    if let Some(x) = midi.noten.get(*gegriffen) {
                         self.letzte_laenge = x.laenge;
                     }
                 }
                 Some(Ziehen::Anschlag { start_y, urspruenge }) => {
-                    let d_ = ((start_y - m.y) / 2.0) as f64;
-                    for (j, a) in &urspruenge {
+                    let d_ = ((*start_y - m.y) / 2.0) as f64;
+                    for (j, a) in urspruenge.iter() {
                         if let Some(x) = midi.noten.get_mut(*j) {
                             x.anschlag = b::anschlag(*a as f64 + d_);
                             self.letzter_anschlag = x.anschlag;
@@ -1460,39 +1560,47 @@ impl Pianoroll {
                         ui.label(format!("Anschlag {}", self.letzter_anschlag));
                     });
                 }
-                Some(Ziehen::Stumm { ziel, mut beruehrt }) => {
+                Some(Ziehen::Stumm { ziel, beruehrt }) => {
                     if let Some((j, _)) = note_bei(m)
                         && !beruehrt.contains(&j)
                     {
                         if let Some(x) = midi.noten.get_mut(j) {
-                            x.stumm = ziel;
+                            x.stumm = *ziel;
                         }
                         beruehrt.push(j);
-                        self.ziehen = Some(Ziehen::Stumm { ziel, beruehrt });
                     }
                 }
                 Some(Ziehen::Neu { index, anfang }) => {
                     let e = rast(s);
-                    let l = (e - anfang).max(schritt.unwrap_or(b::MIN_NOTE));
-                    if let Some(x) = midi.noten.get_mut(index) {
+                    let l = (e - *anfang).max(schritt.unwrap_or(b::MIN_NOTE));
+                    if let Some(x) = midi.noten.get_mut(*index) {
                         x.laenge = l;
                     }
                     self.letzte_laenge = l;
                 }
-                Some(Ziehen::Gummiband { start, vorher }) => {
-                    let g = Rect::from_two_pos(start, m);
+                Some(Ziehen::Gummiband { start, vorher, vorher_maske }) => {
+                    let g = Rect::from_two_pos(*start, m);
                     gp.rect_filled(g, 0.0, theme::deckend(theme::WEISS, 0.06));
                     gp.rect_stroke(g, 0.0, theme::strich(ppp, theme::deckend(theme::WEISS, 0.35)), StrokeKind::Inside);
-                    let mut neu = vorher.clone();
+                    self.auswahl.clear();
+                    self.auswahl.extend_from_slice(vorher);
+                    let g_min_ton = ton_bei(g.max.y).max(0) - 1;
+                    let g_max_ton = ton_bei(g.min.y).min(127) + 1;
+                    let g_min_s = schlag_bei(g.min.x) - 1e-6;
+                    let g_max_s = schlag_bei(g.max.x) + 1e-6;
                     for (i, n) in midi.noten.iter().enumerate() {
-                        if note_rect(n).intersects(g) && !neu.contains(&i) {
-                            neu.push(i);
+                        let ton = n.tonhoehe as i32;
+                        if ton < g_min_ton || ton > g_max_ton || n.start > g_max_s || n.start + n.laenge.max(min_w_s) < g_min_s {
+                            continue;
+                        }
+                        if note_rect(n).intersects(g) && !vorher_maske.get(i).copied().unwrap_or(false) {
+                            self.auswahl.push(i);
                         }
                     }
-                    self.auswahl = neu;
                 }
                 _ => {}
             }
+            self.ziehen = ziehen;
             if m.x > gitter_r.max.x - 16.0 {
                 self.achse.links += 6.0 / self.achse.px_pro_schlag;
             } else if m.x < gitter_r.min.x + 16.0 {
@@ -1598,24 +1706,25 @@ impl Pianoroll {
         let mut skala_jetzt = false;
         let mut stumm_jetzt = false;
         let mut kleben_jetzt = false;
-        let hat_auswahl = !self.auswahl.is_empty();
-        let alle_gewaehlt_stumm = hat_auswahl && self.auswahl.iter().filter_map(|&i| midi.noten.get(i)).all(|n| n.stumm);
-        let kann_kleben = {
-            let mut toene = Vec::new();
-            let mut doppelt = false;
-            for &i in &self.auswahl {
-                if let Some(n) = midi.noten.get(i) {
-                    if toene.contains(&n.tonhoehe) {
-                        doppelt = true;
-                        break;
-                    }
-                    toene.push(n.tonhoehe);
-                }
-            }
-            doppelt
-        };
         egui::Popup::context_menu(&resp).frame(malen::menue_rahmen()).show(|ui| {
             ui.set_min_width(220.0);
+            let hat_auswahl = !self.auswahl.is_empty();
+            let alle_gewaehlt_stumm = hat_auswahl && self.auswahl.iter().filter_map(|&i| midi.noten.get(i)).all(|n| n.stumm);
+            let kann_kleben = {
+                let mut toene = [false; 128];
+                let mut doppelt = false;
+                for &i in &self.auswahl {
+                    if let Some(n) = midi.noten.get(i) {
+                        let t = (n.tonhoehe as usize).min(127);
+                        if toene[t] {
+                            doppelt = true;
+                            break;
+                        }
+                        toene[t] = true;
+                    }
+                }
+                doppelt
+            };
             let stumm_name = if alle_gewaehlt_stumm { "Stummschaltung aufheben" } else { "Noten stummschalten" };
             if malen::menue_eintrag(ui, stumm_name, &crate::tasten::text(Taste::ClipStumm), hat_auswahl).clicked() {
                 stumm_jetzt = true;
