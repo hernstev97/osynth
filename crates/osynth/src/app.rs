@@ -185,6 +185,8 @@ pub struct App {
     /// Cache für `sitzung.platte_abweichend()` je `(platte_gen, stand_gen)`
     platte_gen_cache: Option<(u64, u64)>,
     platte_abweichend_wert: bool,
+    /// Zähler für laufende Bearbeitungen (invalidiert MIDI-Vorschau-Cache sofort bei Eingaben)
+    modell_edit_gen: u64,
 }
 
 /// Unterordner im Projekt, in den die Engine aufnimmt.
@@ -302,6 +304,7 @@ impl App {
     }
     /// Für Vorschauen (Beispiel `ansicht`): Projekt und Samples direkt einrichten.
     pub fn sitzung_mut(&mut self) -> &mut Sitzung {
+        self.modell_edit_gen = self.modell_edit_gen.wrapping_add(1);
         &mut self.sitzung
     }
     pub fn engine(&self) -> Option<&Engine> {
@@ -322,6 +325,7 @@ impl App {
     /// Für Tests und Bilder: Projekt, Auswahl und unteren Reiter direkt einstellen
     /// (wie eine Folge von Bedienschritten; geht durch den normalen Abgleich mit der Engine).
     pub fn einstellen(&mut self, f: impl FnOnce(&mut Projekt, &mut Auswahl, &mut UntenReiter)) {
+        self.modell_edit_gen = self.modell_edit_gen.wrapping_add(1);
         f(&mut self.sitzung.projekt, &mut self.auswahl, &mut self.reiter);
     }
     /// Audiodateien importieren wie nach dem Dateidialog (ganz am Ende, neue Spur).
@@ -529,6 +533,7 @@ impl App {
             ungespeichert_wert: false,
             platte_gen_cache: None,
             platte_abweichend_wert: false,
+            modell_edit_gen: 0,
         };
         let mut app = app;
         // af-60: gemerkte Werkzeuge (Linksklick, Strg+Klick) aus den Programmeinstellungen
@@ -1000,9 +1005,16 @@ impl App {
         self.insert_entfernen_wartet.clear();
         self.inspektor.projekt_zuruecksetzen();
         crate::mixer::insert_zustand_zuruecksetzen(ctx);
+        crate::eigen::sampler::zuruecksetzen(ctx);
+        crate::flex::zuruecksetzen(ctx);
+        crate::arrangement::caches_zuruecksetzen(ctx);
+        crate::steps::caches_zuruecksetzen(ctx);
+        crate::geraete::param_cache_zuruecksetzen(ctx);
+        crate::widgets::pegel_zuruecksetzen(ctx);
         self.engine_gesendet_gen = None;
         self.ungespeichert_gen = None;
         self.platte_gen_cache = None;
+        self.modell_edit_gen = self.modell_edit_gen.wrapping_add(1);
         self.demo = false;
         // Engine behält ihre Verbindung, nur die Sample-Quelle wechselt
         match &self.engine {
@@ -2055,8 +2067,19 @@ impl App {
 
     fn auswahl_bereinigen(&mut self) {
         let p = &self.sitzung.projekt;
-        self.auswahl.clips.retain(|id| b::clip(p, id).is_some());
-        self.auswahl.spuren.retain(|id| p.spur(id).is_some());
+        if self.auswahl.clips.len() > 8 {
+            let clip_ids: std::collections::HashSet<&str> =
+                p.spuren.iter().flat_map(|s| s.clips.iter().map(|c| c.id.as_str())).collect();
+            self.auswahl.clips.retain(|id| clip_ids.contains(id.as_str()));
+        } else {
+            self.auswahl.clips.retain(|id| b::clip(p, id).is_some());
+        }
+        if self.auswahl.spuren.len() > 8 {
+            let spur_ids: std::collections::HashSet<&str> = p.spuren.iter().map(|s| s.id.as_str()).collect();
+            self.auswahl.spuren.retain(|id| spur_ids.contains(id.as_str()));
+        } else {
+            self.auswahl.spuren.retain(|id| p.spur(id).is_some());
+        }
         if self.auswahl.spur.as_deref().is_some_and(|id| p.spur(id).is_none()) {
             self.auswahl.spur = self.auswahl.spuren.first().cloned();
         }
@@ -2775,6 +2798,18 @@ impl App {
 
         // Arrangement
         {
+            let modell_aenderung_moeglich = ctx.input(|i| {
+                i.pointer.any_down()
+                    || i.pointer.any_released()
+                    || i.events
+                        .iter()
+                        .any(|e| matches!(e, egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::Paste(_)))
+            });
+            if modell_aenderung_moeglich {
+                self.modell_edit_gen = self.modell_edit_gen.wrapping_add(1);
+            }
+            let modell_gen = self.verlauf.stand_gen().wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ self.modell_edit_gen;
+            crate::arrangement::modell_gen_setzen(&ctx, modell_gen);
             // Projekt kurz herausnehmen, damit die Sitzung für Sample-Pfade lesbar bleibt
             let mut projekt = std::mem::replace(&mut self.sitzung.projekt, Projekt::neu("", 120.0));
             let sitzung = &self.sitzung;
@@ -2969,7 +3004,7 @@ impl App {
     /// und keine Bildvorschau etwas in Stevens echter Bibliothek an.
     fn bibliothek_starten(&mut self, normaler_start: bool) {
         if normaler_start || std::env::var_os(crate::bibliothek::UMGEBUNG).is_some_and(|v| !v.is_empty()) {
-            self.leiste.bibliothek_oeffnen(None);
+            self.leiste.bibliothek_oeffnen_hintergrund(None);
         }
     }
 

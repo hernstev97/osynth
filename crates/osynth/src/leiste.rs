@@ -31,8 +31,10 @@ use osynth_modell::{ClipInhalt, SampleVerweis};
 use osynth_plugin_host::PluginInfo;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 /// Breite der ausklappbaren Liste.
 pub const LISTE_B: f32 = 280.0;
@@ -48,6 +50,8 @@ const VORSCHAU_H: f32 = 104.0;
 const WELLE_H: f32 = 52.0;
 /// So oft wird die Bibliothek im Hintergrund neu gelesen (Änderungen in Dolphin).
 const NEU_LESEN: Duration = Duration::from_secs(3);
+/// Höchstens so viele Datei-Längen bleiben gleichzeitig im Zwischenspeicher.
+const MAX_DAUERN: usize = 2048;
 /// Vorhör-Lautstärke: Bereich und Standard (Entwurf: −12 dB).
 pub const VORHOER_DB_MIN: f64 = -48.0;
 pub const VORHOER_DB_MAX: f64 = 0.0;
@@ -103,22 +107,162 @@ enum Tat {
     PluginRaus(String, String),
 }
 
-type ScanErgebnis = (Vec<Ordner>, Vec<PluginOrdner>, SchlagwortIndex);
+type DateiStand = Option<(u128, u64)>;
+
+/// Fingerabdruck aller bekannten Bibliotheksordner sowie `Plugins.json` und `Schlagworte.json`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct BibStand {
+    ordner: Vec<(PathBuf, DateiStand)>,
+    plugins: DateiStand,
+    schlagworte: DateiStand,
+}
+
+struct SuchDatei {
+    pfad: PathBuf,
+    name: String,
+    /// Vorberechneter kleingeschriebener Suchtext: `rel_pfad_klein + "\0" + schlagwort_suchtext`.
+    suchtext: String,
+}
+
+struct SuchOrdner {
+    rel: PathBuf,
+    schluessel: String,
+    name: String,
+    vorgefertigt: bool,
+    gesamt_dateien: usize,
+    unterordner: Vec<SuchOrdner>,
+    dateien: Vec<SuchDatei>,
+}
+
+enum ScanAntwort {
+    Unveraendert,
+    Aktualisiert {
+        baum: Option<(Vec<Ordner>, Vec<SuchOrdner>)>,
+        plugins: Option<Vec<PluginOrdner>>,
+        schlagworte: Option<Arc<SchlagwortIndex>>,
+        stand: BibStand,
+    },
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct SamplesCacheKey {
+    suche: String,
+    auf_gen: u64,
+    baum_gen: u64,
+    projekt_sig: u64,
+    scan_laeuft_leer: bool,
+}
+
+struct SamplesCache {
+    key: SamplesCacheKey,
+    zeilen: Rc<Vec<ZSpec>>,
+    hat_hinweis: bool,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct PluginsCacheKey {
+    suche: String,
+    auf_gen: u64,
+    baum_gen: u64,
+    plugins_gen: u64,
+}
+
+struct PluginsCache {
+    key: PluginsCacheKey,
+    zeilen: Rc<Vec<ZSpec>>,
+    hat_hinweis: bool,
+}
+
+fn pfad_stand(pfad: &Path) -> DateiStand {
+    let m = std::fs::metadata(pfad).ok()?;
+    let mtime_ns = m
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    Some((mtime_ns, m.len()))
+}
+
+fn ordner_staende_sammeln(basis: &Path, baum: &[Ordner], out: &mut Vec<(PathBuf, DateiStand)>) {
+    for o in baum {
+        let p = basis.join(&o.rel);
+        let st = pfad_stand(&p);
+        out.push((p, st));
+        ordner_staende_sammeln(basis, &o.unterordner, out);
+    }
+}
+
+fn stand_sammeln(b: &Bibliothek, baum: &[Ordner]) -> BibStand {
+    let basis = b.samples();
+    let mut ordner = Vec::new();
+    ordner.push((basis.clone(), pfad_stand(&basis)));
+    ordner_staende_sammeln(&basis, baum, &mut ordner);
+    BibStand {
+        ordner,
+        plugins: pfad_stand(&b.wurzel().join("Plugins.json")),
+        schlagworte: pfad_stand(&b.wurzel().join(crate::schlagworte::DATEI)),
+    }
+}
+
+fn suchbaum_bauen(baum: &[Ordner], schlagworte: &SchlagwortIndex) -> Vec<SuchOrdner> {
+    baum.iter()
+        .map(|o| {
+            let unterordner = suchbaum_bauen(&o.unterordner, schlagworte);
+            let rel_praefix = crate::schlagworte::schluessel(&o.rel);
+            let mut dateien = Vec::with_capacity(o.dateien.len());
+            for d in &o.dateien {
+                let name = d.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                let rel_key = if rel_praefix.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{rel_praefix}/{name}")
+                };
+                let mut suchtext = rel_key.to_lowercase();
+                if let Some(meta) = schlagworte.suchtext_fuer(&rel_key)
+                    && !meta.is_empty()
+                {
+                    suchtext.push('\0');
+                    suchtext.push_str(meta);
+                }
+                dateien.push(SuchDatei { pfad: d.clone(), name, suchtext });
+            }
+            let gesamt_dateien = dateien.len() + unterordner.iter().map(|u| u.gesamt_dateien).sum::<usize>();
+            SuchOrdner {
+                rel: o.rel.clone(),
+                schluessel: format!("s:{}", o.rel.display()),
+                name: o.name.clone(),
+                vorgefertigt: o.vorgefertigt,
+                gesamt_dateien,
+                unterordner,
+                dateien,
+            }
+        })
+        .collect()
+}
 
 pub struct Leiste {
     pub offen: Option<Liste>,
     suche: String,
     plugins: Option<Vec<PluginInfo>>,
     plugins_rx: Option<Receiver<Vec<PluginInfo>>>,
+    plugins_gen: u64,
     bib: Option<Bibliothek>,
     bib_fehler: Option<String>,
     baum: Vec<Ordner>,
+    suchbaum: Vec<SuchOrdner>,
     plugin_ordner: Vec<PluginOrdner>,
-    schlagworte: SchlagwortIndex,
+    schlagworte: Arc<SchlagwortIndex>,
+    bib_stand: Option<BibStand>,
     gelesen: Option<Instant>,
-    scan_rx: Option<Receiver<ScanErgebnis>>,
+    auffrischen_noetig: bool,
+    scan_rx: Option<Receiver<ScanAntwort>>,
     /// aufgeklappte Ordner (Schlüssel)
     auf: HashSet<String>,
+    auf_gen: u64,
+    baum_gen: u64,
+    samples_cache: Option<SamplesCache>,
+    plugins_cache: Option<PluginsCache>,
     gewaehlt: Option<String>,
     /// gewähltes Sample für Wellenform-Vorschau und Play/Loop-Knöpfe
     gewaehltes_sample: Option<(PathBuf, Quelle, String)>,
@@ -126,8 +270,9 @@ pub struct Leiste {
     sichtbare_samples: Vec<(PathBuf, Quelle, String)>,
     /// Hintergrund-Wellenformen und Sample-Analyse (Zwischenspeicher)
     vorschau: BibVorschau,
-    /// Länge je Datei (Hintergrund-Thread, nur sichtbare Zeilen)
-    dauern: HashMap<PathBuf, Option<f64>>,
+    /// Länge je Datei (Hintergrund-Thread, nur sichtbare Zeilen, begrenzt)
+    dauern: HashMap<PathBuf, (Option<f64>, u64)>,
+    dauern_takt: u64,
     dauer_tx: Option<Sender<PathBuf>>,
     dauer_rx: Option<Receiver<(PathBuf, Option<f64>)>>,
     /// Loops im Projekttempo und Raster vorhören (Standard an; One-Shots unverändert)
@@ -157,19 +302,28 @@ impl Default for Leiste {
             suche: String::new(),
             plugins: None,
             plugins_rx: None,
+            plugins_gen: 0,
             bib: None,
             bib_fehler: None,
             baum: Vec::new(),
+            suchbaum: Vec::new(),
             plugin_ordner: Vec::new(),
-            schlagworte: SchlagwortIndex::default(),
+            schlagworte: Arc::new(SchlagwortIndex::default()),
+            bib_stand: None,
             gelesen: None,
+            auffrischen_noetig: false,
             scan_rx: None,
             auf: ["alle:instrumente", "alle:effekte"].into_iter().map(String::from).collect(),
+            auf_gen: 0,
+            baum_gen: 0,
+            samples_cache: None,
+            plugins_cache: None,
             gewaehlt: None,
             gewaehltes_sample: None,
             sichtbare_samples: Vec::new(),
             vorschau: BibVorschau::default(),
             dauern: HashMap::new(),
+            dauern_takt: 0,
             dauer_tx: None,
             dauer_rx: None,
             vorhoer_tempo: true,
@@ -235,7 +389,9 @@ impl Leiste {
                 if let Some(Some(l)) = ziel {
                     self.offen = if self.offen == Some(l) { None } else { Some(l) };
                     self.suche.clear();
-                    self.gelesen = None;
+                    if matches!(self.offen, Some(Liste::Samples | Liste::Plugins)) {
+                        self.auffrischen_noetig = true;
+                    }
                 } else {
                     self.offen = None;
                 }
@@ -271,9 +427,19 @@ impl Leiste {
 
     // ------------------------------------------------------------ Bibliothek
 
-    /// Bibliothek öffnen (und beim ersten Mal anlegen). `None` = Standardort
-    /// ([`bibliothek::standard_pfad`], überschreibbar mit `OSYNTH_BIBLIOTHEK`).
+    /// Bibliothek öffnen (und beim ersten Mal anlegen), sofort synchron einlesen (Tests / direkte Nutzung).
+    /// `None` = Standardort ([`bibliothek::standard_pfad`], überschreibbar mit `OSYNTH_BIBLIOTHEK`).
     pub fn bibliothek_oeffnen(&mut self, pfad: Option<&Path>) {
+        self.bibliothek_oeffnen_intern(pfad, true);
+    }
+
+    /// Bibliothek beim Programmstart öffnen, ohne den Haupt-Thread mit einem rekursiven FS-/JSON-Scan
+    /// zu blockieren: der erste Scan läuft erst asynchron im Hintergrund, sobald die Liste geöffnet wird.
+    pub fn bibliothek_oeffnen_hintergrund(&mut self, pfad: Option<&Path>) {
+        self.bibliothek_oeffnen_intern(pfad, false);
+    }
+
+    fn bibliothek_oeffnen_intern(&mut self, pfad: Option<&Path>, sofort: bool) {
         let b = match pfad {
             Some(p) => Bibliothek::oeffnen(p),
             None => Bibliothek::standard(),
@@ -290,8 +456,21 @@ impl Leiste {
         }
         self.vorschau.leeren();
         self.dauern.clear();
+        self.dauern_takt = 0;
+        self.baum.clear();
+        self.suchbaum.clear();
+        self.plugin_ordner.clear();
+        self.schlagworte = Arc::new(SchlagwortIndex::default());
+        self.bib_stand = None;
+        self.scan_rx = None;
         self.gelesen = None;
-        self.neu_lesen(true);
+        self.auffrischen_noetig = true;
+        self.baum_gen = self.baum_gen.wrapping_add(1);
+        self.samples_cache = None;
+        self.plugins_cache = None;
+        if sofort {
+            self.neu_lesen(true, None);
+        }
     }
 
     pub fn bibliothek(&self) -> Option<&Bibliothek> {
@@ -318,7 +497,8 @@ impl Leiste {
             v.push(kopie_melden(b.kopieren(p, ordner), p, ordner));
         }
         self.auf.insert(format!("s:{}", ordner.display()));
-        self.neu_lesen(true);
+        self.auf_gen = self.auf_gen.wrapping_add(1);
+        self.neu_lesen(true, None);
         v
     }
 
@@ -332,7 +512,11 @@ impl Leiste {
                 fehler.push(format!("Ablage: {e}"));
             }
         }
-        self.neu_lesen(true);
+        if self.offen.is_some() {
+            self.neu_lesen(true, None);
+        } else {
+            self.auffrischen_noetig = true;
+        }
         fehler
     }
 
@@ -369,43 +553,133 @@ impl Leiste {
     }
 
     /// Aktualisiert den Bibliotheksbaum. `sofort = true` liest synchron (nach Nutzeraktion),
-    /// `sofort = false` liest im Hintergrund, damit Tausende Dateien das Bild nicht anhalten.
-    fn neu_lesen(&mut self, sofort: bool) {
-        if let Some(rx) = &self.scan_rx
-            && let Ok((baum, plugins, schlagworte)) = rx.try_recv()
-        {
-            self.baum = baum;
-            self.plugin_ordner = plugins;
-            self.schlagworte = schlagworte;
-            self.scan_rx = None;
-            self.gelesen = Some(Instant::now());
+    /// `sofort = false` liest ausschließlich im Hintergrund und prüft vorher die Ordner-/Datei-mtimes,
+    /// damit Tausende Dateien das Bild niemals anhalten und unveränderte Ordner kein Neulesen auslösen.
+    fn neu_lesen(&mut self, sofort: bool, ctx: Option<&egui::Context>) {
+        if let Some(rx) = &self.scan_rx {
+            match rx.try_recv() {
+                Ok(ScanAntwort::Unveraendert) => {
+                    self.scan_rx = None;
+                    self.gelesen = Some(Instant::now());
+                }
+                Ok(ScanAntwort::Aktualisiert { baum, plugins, schlagworte, stand }) => {
+                    let mut geaendert = false;
+                    if let Some(sw) = schlagworte {
+                        self.schlagworte = sw;
+                        geaendert = true;
+                    }
+                    if let Some((b, sb)) = baum {
+                        self.baum = b;
+                        self.suchbaum = sb;
+                        geaendert = true;
+                    } else if geaendert {
+                        self.suchbaum = suchbaum_bauen(&self.baum, &self.schlagworte);
+                    }
+                    if let Some(pl) = plugins {
+                        self.plugin_ordner = pl;
+                        geaendert = true;
+                    }
+                    self.bib_stand = Some(stand);
+                    self.scan_rx = None;
+                    self.gelesen = Some(Instant::now());
+                    if geaendert {
+                        self.baum_gen = self.baum_gen.wrapping_add(1);
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.scan_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
         }
         let Some(b) = self.bib.clone() else { return };
         if sofort {
-            self.baum = b.ordner();
-            self.plugin_ordner = b.plugin_ordner();
-            self.schlagworte = b.schlagworte();
-            self.scan_rx = None;
-            self.gelesen = Some(Instant::now());
-            return;
-        }
-        if self.gelesen.is_none() {
-            // Erstes Einlesen sofort, damit der erste Rahmen die Ordner zeigt
-            self.baum = b.ordner();
-            self.plugin_ordner = b.plugin_ordner();
-            self.schlagworte = b.schlagworte();
-            self.gelesen = Some(Instant::now());
-            return;
-        }
-        if self.scan_rx.is_some() || self.gelesen.is_some_and(|t| t.elapsed() < NEU_LESEN) {
-            return;
-        }
-        let (tx, rx) = channel();
-        let _ = std::thread::Builder::new().name("osynth-bib-scan".into()).spawn(move || {
             let baum = b.ordner();
             let plugins = b.plugin_ordner();
-            let schlagworte = b.schlagworte();
-            let _ = tx.send((baum, plugins, schlagworte));
+            let schlagworte = Arc::new(b.schlagworte());
+            let suchbaum = suchbaum_bauen(&baum, &schlagworte);
+            let stand = stand_sammeln(&b, &baum);
+            self.baum = baum;
+            self.suchbaum = suchbaum;
+            self.plugin_ordner = plugins;
+            self.schlagworte = schlagworte;
+            self.bib_stand = Some(stand);
+            self.scan_rx = None;
+            self.gelesen = Some(Instant::now());
+            self.auffrischen_noetig = false;
+            self.baum_gen = self.baum_gen.wrapping_add(1);
+            return;
+        }
+        if self.scan_rx.is_some() {
+            return;
+        }
+        let faellig = self.gelesen.is_none()
+            || self.auffrischen_noetig
+            || self.gelesen.is_some_and(|t| t.elapsed() >= NEU_LESEN);
+        if !faellig {
+            return;
+        }
+        self.auffrischen_noetig = false;
+        let (tx, rx) = channel();
+        let vorher_stand = self.bib_stand.clone();
+        let vorher_sw = Arc::clone(&self.schlagworte);
+        let ctx_clone = ctx.cloned();
+        let _ = std::thread::Builder::new().name("osynth-bib-scan".into()).spawn(move || {
+            let plugins_pfad = b.wurzel().join("Plugins.json");
+            let sw_pfad = b.wurzel().join(crate::schlagworte::DATEI);
+            if let Some(alt) = vorher_stand {
+                let pl_neu = pfad_stand(&plugins_pfad);
+                let sw_neu = pfad_stand(&sw_pfad);
+                let ordner_gleich = alt.ordner.iter().all(|(p, st)| pfad_stand(p) == *st);
+                if ordner_gleich && pl_neu == alt.plugins && sw_neu == alt.schlagworte {
+                    let _ = tx.send(ScanAntwort::Unveraendert);
+                    return;
+                }
+                let mut stand = alt;
+                let plugins = if pl_neu != stand.plugins {
+                    stand.plugins = pl_neu;
+                    Some(b.plugin_ordner())
+                } else {
+                    None
+                };
+                let (schlagworte, sw_ref) = if sw_neu != stand.schlagworte {
+                    stand.schlagworte = sw_neu;
+                    let sw = Arc::new(b.schlagworte());
+                    (Some(Arc::clone(&sw)), sw)
+                } else {
+                    (None, vorher_sw)
+                };
+                let baum = if !ordner_gleich {
+                    let neu_baum = b.ordner();
+                    let sb = suchbaum_bauen(&neu_baum, &sw_ref);
+                    let mut neu_stand = stand_sammeln(&b, &neu_baum);
+                    neu_stand.plugins = stand.plugins;
+                    neu_stand.schlagworte = stand.schlagworte;
+                    stand = neu_stand;
+                    Some((neu_baum, sb))
+                } else {
+                    None
+                };
+                let _ = tx.send(ScanAntwort::Aktualisiert { baum, plugins, schlagworte, stand });
+                if let Some(c) = ctx_clone {
+                    c.request_repaint();
+                }
+                return;
+            }
+            let baum = b.ordner();
+            let plugins = b.plugin_ordner();
+            let schlagworte = Arc::new(b.schlagworte());
+            let suchbaum = suchbaum_bauen(&baum, &schlagworte);
+            let stand = stand_sammeln(&b, &baum);
+            let _ = tx.send(ScanAntwort::Aktualisiert {
+                baum: Some((baum, suchbaum)),
+                plugins: Some(plugins),
+                schlagworte: Some(schlagworte),
+                stand,
+            });
+            if let Some(c) = ctx_clone {
+                c.request_repaint();
+            }
         });
         self.scan_rx = Some(rx);
     }
@@ -415,12 +689,30 @@ impl Leiste {
         self.schlagworte.eintrag(&rel)
     }
 
+    fn dauer_eintragen(&mut self, pfad: PathBuf, wert: Option<f64>) {
+        self.dauern_takt += 1;
+        self.dauern.insert(pfad, (wert, self.dauern_takt));
+        if self.dauern.len() > MAX_DAUERN {
+            let mut eintraege: Vec<(u64, PathBuf)> = self.dauern.iter().map(|(k, (_, t))| (*t, k.clone())).collect();
+            let entfernen = (self.dauern.len() - MAX_DAUERN + MAX_DAUERN / 4).min(eintraege.len());
+            if entfernen > 0 {
+                eintraege.select_nth_unstable_by_key(entfernen - 1, |(t, _)| *t);
+                for (_, k) in eintraege.into_iter().take(entfernen) {
+                    self.dauern.remove(&k);
+                }
+            }
+        }
+    }
+
     fn dauer(&mut self, pfad: &Path, ctx: &egui::Context) -> Option<f64> {
-        if let Some(d) = self.dauern.get(pfad) {
-            return *d;
+        if let Some((d, t)) = self.dauern.get_mut(pfad) {
+            let res = *d;
+            self.dauern_takt += 1;
+            *t = self.dauern_takt;
+            return res;
         }
         if let Some(d) = self.eintrag_fuer(pfad).and_then(|e| e.dauer_s) {
-            self.dauern.insert(pfad.to_path_buf(), Some(d));
+            self.dauer_eintragen(pfad.to_path_buf(), Some(d));
             return Some(d);
         }
         if self.dauer_tx.is_none() {
@@ -439,7 +731,7 @@ impl Leiste {
             self.dauer_tx = Some(tx);
             self.dauer_rx = Some(erx);
         }
-        self.dauern.insert(pfad.to_path_buf(), None);
+        self.dauer_eintragen(pfad.to_path_buf(), None);
         if let Some(tx) = &self.dauer_tx {
             let _ = tx.send(pfad.to_path_buf());
         }
@@ -462,11 +754,12 @@ impl Leiste {
         let ctx = ui.ctx().clone();
         self.vorschau.abholen();
         if let Some(rx) = &self.dauer_rx {
-            for (p, d) in rx.try_iter() {
-                self.dauern.insert(p, d);
+            let fertig: Vec<(PathBuf, Option<f64>)> = rx.try_iter().collect();
+            for (p, d) in fertig {
+                self.dauer_eintragen(p, d);
             }
         }
-        self.neu_lesen(false);
+        self.neu_lesen(false, Some(&ctx));
         self.ziele.clear();
         let p = ui.painter().with_clip_rect(rect);
         let ppp = p.pixels_per_point();
@@ -521,32 +814,23 @@ impl Leiste {
             {
                 self.plugins = Some(v);
                 self.plugins_rx = None;
+                self.plugins_gen = self.plugins_gen.wrapping_add(1);
             }
         }
 
-        let zeilen = match l {
-            Liste::Samples => self.zeilen_samples(sitzung, &suche),
-            Liste::Plugins => self.zeilen_plugins(&suche),
-            Liste::Steps | Liste::Drummer => Vec::new(),
+        let (zeilen, hat_hinweis) = match l {
+            Liste::Samples => self.zeilen_samples_gecacht(sitzung, &suche),
+            Liste::Plugins => self.zeilen_plugins_gecacht(&suche),
+            Liste::Steps | Liste::Drummer => (Rc::new(Vec::new()), false),
         };
-        if l == Liste::Samples {
-            self.sichtbare_samples = zeilen
-                .iter()
-                .filter_map(|z| match &z.art {
-                    ZArt::Datei { pfad, quelle, name } => Some((pfad.clone(), quelle.clone(), name.clone())),
-                    _ => None,
-                })
-                .collect();
-        }
         let gezogen = egui::DragAndDrop::payload::<Ziehgut>(&ctx);
         let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(inhalt).layout(egui::Layout::top_down(egui::Align::Min)));
         kind.set_clip_rect(inhalt);
-        let hat_hinweis = zeilen.iter().any(|z| matches!(z.art, ZArt::Hinweis(_)));
         let scroll = egui::ScrollArea::vertical().id_salt(("leiste-liste", titel)).auto_shrink([false, false]);
         if hat_hinweis {
             scroll.show(&mut kind, |ui| {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                for z in &zeilen {
+                for z in zeilen.iter() {
                     if let ZArt::Datei { pfad, .. } = &z.art {
                         self.dauer(pfad, &ctx);
                     }
@@ -600,7 +884,68 @@ impl Leiste {
         }
     }
 
-    fn zeilen_samples(&self, sitzung: &Sitzung, suche: &str) -> Vec<ZSpec> {
+    fn zeilen_samples_gecacht(&mut self, sitzung: &Sitzung, suche: &str) -> (Rc<Vec<ZSpec>>, bool) {
+        let projekt_sig = projekt_samples_sig(sitzung);
+        let scan_laeuft_leer = self.suchbaum.is_empty() && self.scan_rx.is_some() && self.gelesen.is_none();
+        if let Some(c) = &self.samples_cache
+            && c.key.suche == suche
+            && c.key.auf_gen == self.auf_gen
+            && c.key.baum_gen == self.baum_gen
+            && c.key.projekt_sig == projekt_sig
+            && c.key.scan_laeuft_leer == scan_laeuft_leer
+        {
+            return (Rc::clone(&c.zeilen), c.hat_hinweis);
+        }
+        let v = self.zeilen_samples(sitzung, suche, scan_laeuft_leer);
+        let hat_hinweis = v.iter().any(|z| matches!(z.art, ZArt::Hinweis(_)));
+        self.sichtbare_samples = v
+            .iter()
+            .filter_map(|z| match &z.art {
+                ZArt::Datei { pfad, quelle, name } => Some((pfad.clone(), quelle.clone(), name.clone())),
+                _ => None,
+            })
+            .collect();
+        let zeilen = Rc::new(v);
+        self.samples_cache = Some(SamplesCache {
+            key: SamplesCacheKey {
+                suche: suche.to_string(),
+                auf_gen: self.auf_gen,
+                baum_gen: self.baum_gen,
+                projekt_sig,
+                scan_laeuft_leer,
+            },
+            zeilen: Rc::clone(&zeilen),
+            hat_hinweis,
+        });
+        (zeilen, hat_hinweis)
+    }
+
+    fn zeilen_plugins_gecacht(&mut self, suche: &str) -> (Rc<Vec<ZSpec>>, bool) {
+        if let Some(c) = &self.plugins_cache
+            && c.key.suche == suche
+            && c.key.auf_gen == self.auf_gen
+            && c.key.baum_gen == self.baum_gen
+            && c.key.plugins_gen == self.plugins_gen
+        {
+            return (Rc::clone(&c.zeilen), c.hat_hinweis);
+        }
+        let v = self.zeilen_plugins(suche);
+        let hat_hinweis = v.iter().any(|z| matches!(z.art, ZArt::Hinweis(_)));
+        let zeilen = Rc::new(v);
+        self.plugins_cache = Some(PluginsCache {
+            key: PluginsCacheKey {
+                suche: suche.to_string(),
+                auf_gen: self.auf_gen,
+                baum_gen: self.baum_gen,
+                plugins_gen: self.plugins_gen,
+            },
+            zeilen: Rc::clone(&zeilen),
+            hat_hinweis,
+        });
+        (zeilen, hat_hinweis)
+    }
+
+    fn zeilen_samples(&self, sitzung: &Sitzung, suche: &str, scan_laeuft_leer: bool) -> Vec<ZSpec> {
         let suchwoerter: Vec<&str> = suche.split_whitespace().collect();
         let passt_name = |name: &str| {
             if suchwoerter.is_empty() {
@@ -610,10 +955,11 @@ impl Leiste {
             suchwoerter.iter().all(|w| klein.contains(w))
         };
         let mut v = Vec::new();
-        // Projekt
+        // Projekt: O(S) Dedup per HashSet statt O(S^2)
+        let mut gesehen_ids: HashSet<&osynth_modell::Inhalt> = HashSet::new();
         let mut gesehen: Vec<&SampleVerweis> = Vec::new();
         for (_, s) in sitzung.projekt.samples() {
-            if !gesehen.iter().any(|g| g.inhalt == s.inhalt) {
+            if gesehen_ids.insert(&s.inhalt) {
                 gesehen.push(s);
             }
         }
@@ -645,57 +991,14 @@ impl Leiste {
             v.push(ZSpec { tiefe: 0, art: ZArt::Hinweis(t) });
             return v;
         }
-        for o in &self.baum {
-            self.ordner_zeilen(o, 0, &suchwoerter, &mut v);
+        if scan_laeuft_leer {
+            v.push(ZSpec { tiefe: 0, art: ZArt::Hinweis("Bibliothek wird eingelesen …".into()) });
+            return v;
+        }
+        for o in &self.suchbaum {
+            suchordner_zeilen(o, 0, &suchwoerter, &self.auf, &mut v);
         }
         v
-    }
-
-    fn datei_passt(&self, ordner_rel: &Path, pfad: &Path, suchwoerter: &[&str]) -> bool {
-        if suchwoerter.is_empty() {
-            return true;
-        }
-        let name = pfad.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
-        let rel = ordner_rel.join(name.as_ref());
-        self.schlagworte.passt(&rel, suchwoerter)
-    }
-
-    fn ordner_treffer(&self, o: &Ordner, suchwoerter: &[&str]) -> usize {
-        let hier = if suchwoerter.is_empty() {
-            o.dateien.len()
-        } else {
-            o.dateien.iter().filter(|d| self.datei_passt(&o.rel, d, suchwoerter)).count()
-        };
-        hier + o.unterordner.iter().map(|u| self.ordner_treffer(u, suchwoerter)).sum::<usize>()
-    }
-
-    fn ordner_zeilen(&self, o: &Ordner, tiefe: u8, suchwoerter: &[&str], v: &mut Vec<ZSpec>) {
-        let treffer = self.ordner_treffer(o, suchwoerter);
-        if !suchwoerter.is_empty() && treffer == 0 {
-            return;
-        }
-        let schluessel = format!("s:{}", o.rel.display());
-        let offen = self.auf.contains(&schluessel) || !suchwoerter.is_empty();
-        v.push(ZSpec {
-            tiefe,
-            art: ZArt::Ordner {
-                schluessel,
-                ziel: Some(Ziel::Samples(o.rel.clone())),
-                offen,
-                name: o.name.clone(),
-                anzahl: if suchwoerter.is_empty() { self.ordner_treffer(o, &[]) } else { treffer },
-                vorgefertigt: o.vorgefertigt,
-            },
-        });
-        if offen {
-            for u in &o.unterordner {
-                self.ordner_zeilen(u, tiefe + 1, suchwoerter, v);
-            }
-            for d in o.dateien.iter().filter(|d| self.datei_passt(&o.rel, d, suchwoerter)) {
-                let name = d.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                v.push(ZSpec { tiefe: tiefe + 1, art: ZArt::Datei { pfad: d.clone(), quelle: Quelle::Bibliothek(d.clone()), name } });
-            }
-        }
     }
 
     fn zeilen_plugins(&self, suche: &str) -> Vec<ZSpec> {
@@ -888,7 +1191,7 @@ impl Leiste {
                     theme::t_2()
                 };
                 welle(p, pos2(r.min.x + x_einzug + theme::abstand::M, r.center().y), icon_f);
-                let neben = match self.dauern.get(pfad).copied().flatten() {
+                let neben = match self.dauern.get(pfad).and_then(|(d, _)| *d) {
                     Some(d) => dauer_text(d),
                     None => String::new(),
                 };
@@ -1343,6 +1646,7 @@ impl Leiste {
                 if !self.auf.remove(&s) {
                     self.auf.insert(s);
                 }
+                self.auf_gen = self.auf_gen.wrapping_add(1);
             }
             Tat::Waehlen(s) => self.gewaehlt = Some(s),
             Tat::Vorhoeren(q, pfad, name, start_anteil) => {
@@ -1362,6 +1666,7 @@ impl Leiste {
                     (Some(Liste::Plugins), _) => b.plugin_ordner_anlegen(None).map(Ziel::Plugins),
                     (_, Some(Ziel::Samples(rel))) => {
                         self.auf.insert(format!("s:{}", rel.display()));
+                        self.auf_gen = self.auf_gen.wrapping_add(1);
                         b.ordner_anlegen(&rel, None).map(Ziel::Samples)
                     }
                     _ => b.ordner_anlegen(Path::new(""), None).map(Ziel::Samples),
@@ -1377,7 +1682,7 @@ impl Leiste {
                     }
                     Err(e) => aktionen.push(Aktion::Fehler(e)),
                 }
-                self.neu_lesen(true);
+                self.neu_lesen(true, None);
             }
             Tat::Umbenennen(z, name) => self.umbenennen = Some((z, name, true)),
             Tat::UmbenennenFertig(z, neu) => {
@@ -1391,6 +1696,7 @@ impl Leiste {
                             b.ordner_umbenennen(rel, &neu).map(|neu_rel| {
                                 if self.auf.remove(&format!("s:{}", rel.display())) {
                                     self.auf.insert(format!("s:{}", neu_rel.display()));
+                                    self.auf_gen = self.auf_gen.wrapping_add(1);
                                 }
                             })
                         }
@@ -1402,6 +1708,7 @@ impl Leiste {
                             b.plugin_ordner_umbenennen(alt, &neu).map(|_| {
                                 if self.auf.remove(&format!("p:{alt}")) {
                                     self.auf.insert(format!("p:{}", neu.trim()));
+                                    self.auf_gen = self.auf_gen.wrapping_add(1);
                                 }
                             })
                         }
@@ -1410,7 +1717,7 @@ impl Leiste {
                 if let Err(e) = r {
                     aktionen.push(Aktion::Fehler(e));
                 }
-                self.neu_lesen(true);
+                self.neu_lesen(true, None);
             }
             Tat::PluginRaus(o, id) => {
                 if let Some(b) = &self.bib
@@ -1418,7 +1725,7 @@ impl Leiste {
                 {
                     aktionen.push(Aktion::Fehler(e));
                 }
-                self.neu_lesen(true);
+                self.neu_lesen(true, None);
             }
         }
     }
@@ -1449,21 +1756,122 @@ impl Leiste {
             Ziel::Plugins(n) => format!("p:{n}"),
         };
         self.auf.insert(ordner_schluessel);
+        self.auf_gen = self.auf_gen.wrapping_add(1);
         match meldung {
             Ok(m) => aktionen.push(Aktion::Meldung(m)),
             Err(e) => aktionen.push(Aktion::Fehler(e)),
         }
-        self.neu_lesen(true);
+        self.neu_lesen(true, None);
     }
 
     /// Für Tests und Bilder: Ordner auf- oder zuklappen („projekt“, „s:Kicks“, „p:Synths“).
     pub fn aufklappen(&mut self, schluessel: &str, auf: bool) {
-        if auf {
-            self.auf.insert(schluessel.to_string());
+        let geaendert = if auf {
+            self.auf.insert(schluessel.to_string())
         } else {
-            self.auf.remove(schluessel);
+            self.auf.remove(schluessel)
+        };
+        if geaendert {
+            self.auf_gen = self.auf_gen.wrapping_add(1);
         }
     }
+}
+
+/// FNV-1a-Fingerabdruck der Projekt-Samples (und des Titels), ohne Heap-Allokation.
+fn projekt_samples_sig(sitzung: &Sitzung) -> u64 {
+    use std::hash::{Hash, Hasher};
+    struct Fnv(u64);
+    impl Hasher for Fnv {
+        fn finish(&self) -> u64 {
+            self.0
+        }
+        fn write(&mut self, bytes: &[u8]) {
+            for &b in bytes {
+                self.0 ^= b as u64;
+                self.0 = self.0.wrapping_mul(0x0000_0100_0000_01B3);
+            }
+        }
+    }
+    let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+    sitzung.projekt.titel.hash(&mut h);
+    let mut n = 0usize;
+    for (_, s) in sitzung.projekt.samples() {
+        s.inhalt.hash(&mut h);
+        s.datei.hash(&mut h);
+        n += 1;
+    }
+    n.hash(&mut h);
+    h.finish()
+}
+
+/// Einziger Bottom-Up-Durchlauf über einen [`SuchOrdner`]: besucht jede Datei genau 1×
+/// (statt D + 2×) und prüft gegen den vorberechneten Suchtext ohne `PathBuf`-/`to_lowercase()`-Allokationen.
+fn suchordner_zeilen(o: &SuchOrdner, tiefe: u8, suchwoerter: &[&str], auf: &HashSet<String>, v: &mut Vec<ZSpec>) -> usize {
+    if suchwoerter.is_empty() {
+        let offen = auf.contains(&o.schluessel);
+        v.push(ZSpec {
+            tiefe,
+            art: ZArt::Ordner {
+                schluessel: o.schluessel.clone(),
+                ziel: Some(Ziel::Samples(o.rel.clone())),
+                offen,
+                name: o.name.clone(),
+                anzahl: o.gesamt_dateien,
+                vorgefertigt: o.vorgefertigt,
+            },
+        });
+        if offen {
+            for u in &o.unterordner {
+                suchordner_zeilen(u, tiefe + 1, suchwoerter, auf, v);
+            }
+            for d in &o.dateien {
+                v.push(ZSpec {
+                    tiefe: tiefe + 1,
+                    art: ZArt::Datei {
+                        pfad: d.pfad.clone(),
+                        quelle: Quelle::Bibliothek(d.pfad.clone()),
+                        name: d.name.clone(),
+                    },
+                });
+            }
+        }
+        return o.gesamt_dateien;
+    }
+    let slot = v.len();
+    v.push(ZSpec {
+        tiefe,
+        art: ZArt::Ordner {
+            schluessel: o.schluessel.clone(),
+            ziel: Some(Ziel::Samples(o.rel.clone())),
+            offen: true,
+            name: o.name.clone(),
+            anzahl: 0,
+            vorgefertigt: o.vorgefertigt,
+        },
+    });
+    let mut treffer = 0usize;
+    for u in &o.unterordner {
+        treffer += suchordner_zeilen(u, tiefe + 1, suchwoerter, auf, v);
+    }
+    for d in &o.dateien {
+        if suchwoerter.iter().all(|w| d.suchtext.contains(w)) {
+            treffer += 1;
+            v.push(ZSpec {
+                tiefe: tiefe + 1,
+                art: ZArt::Datei {
+                    pfad: d.pfad.clone(),
+                    quelle: Quelle::Bibliothek(d.pfad.clone()),
+                    name: d.name.clone(),
+                },
+            });
+        }
+    }
+    if treffer == 0 {
+        v.truncate(slot);
+    } else if let ZArt::Ordner { anzahl, .. } = &mut v[slot].art {
+        *anzahl = treffer;
+    }
+    treffer
 }
 
 /// Zeichnet die Wellenform einer [`Uebersicht`] in `wr` (Min/Max-Balken pro 1,5 Punkt).

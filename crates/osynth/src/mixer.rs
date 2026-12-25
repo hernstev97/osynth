@@ -958,16 +958,19 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
         bus_anlegen_als(projekt, art);
     }
 
-    // OSY-31: Sichtbarkeit und Stapel-Metadaten vor dem veränderlichen Ausleihen sammeln
-    let mut gesehene_eltern: HashSet<String> = HashSet::new();
+    // OSY-31: Sichtbarkeit und Stapel-Metadaten in einem O(T)-Durchlauf sammeln
+    let uebersicht = crate::spuren::SpurUebersicht::bauen(projekt);
+    let mut gesehene_eltern: HashSet<usize> = HashSet::new();
     let spur_meta: Vec<(bool, usize, Option<(String, u8, bool, bool)>)> = projekt
         .spuren
         .iter()
-        .map(|s| {
-            let sichtbar = projekt.spur_sichtbar(&s.id);
-            let kinder = if s.ist_ordner() { projekt.ordner_kinder(&s.id).len() } else { 0 };
-            let eltern = projekt.ordner_eltern(s).map(|e| {
-                let erstes = sichtbar && gesehene_eltern.insert(e.id.clone());
+        .enumerate()
+        .map(|(i, s)| {
+            let sichtbar = uebersicht.sichtbar_mixer[i];
+            let kinder = if s.ist_ordner() { uebersicht.kinder_anzahl[i] } else { 0 };
+            let eltern = uebersicht.eltern[i].map(|ei| {
+                let e = &projekt.spuren[ei];
+                let erstes = sichtbar && gesehene_eltern.insert(ei);
                 (e.name.clone(), e.farbe, e.ist_summen_stapel(), erstes)
             });
             (sichtbar, kinder, eltern)
@@ -1469,8 +1472,17 @@ pub(crate) fn einzel_kanalzug(
     let mut aktionen: Vec<Aktion> = Vec::new();
     match k {
         KanalId::Spur(id) => {
-            let kinder_n = projekt.spur(id).filter(|s| s.ist_ordner()).map(|_| projekt.ordner_kinder(id).len()).unwrap_or(0);
-            let eltern_info = projekt.spur(id).and_then(|s| projekt.ordner_eltern(s)).map(|e| (e.name.clone(), e.farbe, e.ist_summen_stapel()));
+            let (kinder_n, eltern_info) = if let Some(s) = projekt.spur(id) {
+                let kinder = if s.ist_ordner() {
+                    projekt.spuren.iter().filter(|k| k.eltern_id.as_deref() == Some(id)).count()
+                } else {
+                    0
+                };
+                let eltern = projekt.ordner_eltern(s).map(|e| (e.name.clone(), e.farbe, e.ist_summen_stapel()));
+                (kinder, eltern)
+            } else {
+                (0, None)
+            };
             if let Some(spur) = projekt.spur_mut(id) {
                 let kit_aktiv = spur.art == osynth_modell::SpurArt::Midi && !spur.kanal.geraete.iter().any(|g| g.instrument);
                 let inst_neben = spur

@@ -426,6 +426,13 @@ fn param_cache_id() -> Id {
     Id::unique("osynth-c2-param-cache")
 }
 
+/// Projektwechsel: zwischengespeicherte Plugin-Parameterlisten freigeben.
+pub fn param_cache_zuruecksetzen(ctx: &egui::Context) {
+    ctx.data_mut(|d| {
+        d.remove_temp::<ParamCache>(param_cache_id());
+    });
+}
+
 /// Parameter eines Plugins aus `Engine::plugin_parameter`, zwischengespeichert: neu gefragt
 /// alle 0,5 s, nach einer Änderung am Makro schon nach 0,1 s (damit der Text nachzieht).
 fn param_infos(ctx: &egui::Context, engine: &Engine, plugin_id: &str) -> Arc<Vec<ParamInfo>> {

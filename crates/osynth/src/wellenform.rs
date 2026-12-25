@@ -1,10 +1,62 @@
 //! Wellenform-Übersichten: im Hintergrund aus der Datei berechnet (Min/Max in Stufen),
 //! beim Zeichnen nur noch nachgeschlagen, nie aus den Rohdaten pro Bild.
 use osynth_modell::Inhalt;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+
+/// Begrenzter Hintergrund-Worker-Pool für Wellenformen, Transienten und Sampler-Übersichten.
+/// Verhindert das gleichzeitige Erzeugen von Hunderten OS-Threads beim Öffnen großer Projekte.
+const MAX_HINTERGRUND_THREADS: usize = 4;
+
+struct HintergrundPool {
+    zustand: Mutex<PoolZustand>,
+    cv: Condvar,
+}
+
+struct PoolZustand {
+    warteschlange: VecDeque<Box<dyn FnOnce() + Send + 'static>>,
+    gestartet: usize,
+}
+
+pub(crate) fn im_hintergrund_rechnen(aufgabe: impl FnOnce() + Send + 'static) {
+    static POOL: OnceLock<Arc<HintergrundPool>> = OnceLock::new();
+    let pool = POOL.get_or_init(|| {
+        Arc::new(HintergrundPool {
+            zustand: Mutex::new(PoolZustand { warteschlange: VecDeque::new(), gestartet: 0 }),
+            cv: Condvar::new(),
+        })
+    });
+    let spawn_nr = {
+        let mut g = pool.zustand.lock().unwrap_or_else(|e| e.into_inner());
+        g.warteschlange.push_back(Box::new(aufgabe));
+        if g.gestartet < MAX_HINTERGRUND_THREADS {
+            g.gestartet += 1;
+            Some(g.gestartet)
+        } else {
+            None
+        }
+    };
+    if let Some(nr) = spawn_nr {
+        let p = Arc::clone(pool);
+        let _ = std::thread::Builder::new()
+            .name(format!("osynth-wf-pool-{nr}"))
+            .spawn(move || loop {
+                let job = {
+                    let mut g = p.zustand.lock().unwrap_or_else(|e| e.into_inner());
+                    while g.warteschlange.is_empty() {
+                        g = p.cv.wait(g).unwrap_or_else(|e| e.into_inner());
+                    }
+                    g.warteschlange.pop_front()
+                };
+                if let Some(f) = job {
+                    f();
+                }
+            });
+    }
+    pool.cv.notify_one();
+}
 
 /// Frames pro Wert der feinsten Stufe; jede weitere Stufe fasst 4 zusammen.
 pub const FEINSTE: u32 = 64;
@@ -263,14 +315,11 @@ impl Wellenformen {
                 let pfad = pfad();
                 let inhalt = inhalt.clone();
                 let ctx = ctx.clone();
-                std::thread::Builder::new()
-                    .name("osynth-wellenform".into())
-                    .spawn(move || {
-                        let r = berechnen(&pfad);
-                        let _ = tx.send((inhalt, r));
-                        ctx.request_repaint();
-                    })
-                    .ok();
+                im_hintergrund_rechnen(move || {
+                    let r = berechnen(&pfad);
+                    let _ = tx.send((inhalt, r));
+                    ctx.request_repaint();
+                });
                 None
             }
         }

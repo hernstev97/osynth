@@ -493,8 +493,91 @@ impl crate::sitzung::Sitzung {
 // Vorschau im Clip (Arrangement)
 // ---------------------------------------------------------------------------
 
+const STEP_TILE_PX: f32 = 1024.0;
+const STEP_CACHE_MAX: usize = 512;
+
+#[derive(Clone)]
+struct StepCacheEintrag {
+    lokal: std::sync::Arc<egui::Mesh>,
+    zuletzt_pos: Option<(u32, u32)>,
+    verschoben: Option<std::sync::Arc<egui::Mesh>>,
+    zuletzt: u64,
+}
+
+#[derive(Clone, Default)]
+struct StepMeshCache {
+    eintraege: std::collections::HashMap<u64, StepCacheEintrag>,
+    takt: u64,
+}
+
+fn step_mesh_cache_id() -> Id {
+    Id::unique("osynth-steps-clip-mesh-cache")
+}
+
+/// Projektwechsel: zwischengespeicherte Step-Clip-Meshes freigeben.
+pub fn caches_zuruecksetzen(ctx: &egui::Context) {
+    ctx.data_mut(|d| {
+        d.remove_temp::<StepMeshCache>(step_mesh_cache_id());
+    });
+}
+
+fn step_mesh_schluessel(
+    c: &Clip,
+    m: &Muster,
+    hoehe_px: u32,
+    px_pro_schlag: f64,
+    ppp: f32,
+    hell: bool,
+    tile: u32,
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+    struct Fnv(u64);
+    impl Hasher for Fnv {
+        fn finish(&self) -> u64 {
+            self.0
+        }
+        fn write(&mut self, bytes: &[u8]) {
+            for &b in bytes {
+                self.0 ^= b as u64;
+                self.0 = self.0.wrapping_mul(0x0000_0100_0000_01B3);
+            }
+        }
+    }
+    let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+    c.id.hash(&mut h);
+    c.laenge.to_bits().hash(&mut h);
+    if let Some(s) = c.loop_werte() {
+        1u8.hash(&mut h);
+        s.laenge.to_bits().hash(&mut h);
+        s.versatz.to_bits().hash(&mut h);
+    } else {
+        0u8.hash(&mut h);
+    }
+    hoehe_px.hash(&mut h);
+    px_pro_schlag.to_bits().hash(&mut h);
+    ppp.to_bits().hash(&mut h);
+    hell.hash(&mut h);
+    tile.hash(&mut h);
+    m.id.hash(&mut h);
+    m.laenge.hash(&mut h);
+    (m.schritt as u8).hash(&mut h);
+    m.swing.to_bits().hash(&mut h);
+    m.zeilen.len().hash(&mut h);
+    for z in &m.zeilen {
+        m.hoerbar(z).hash(&mut h);
+        z.steps.len().hash(&mut h);
+        for s in &z.steps {
+            s.nr.hash(&mut h);
+            s.anschlag.hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
 /// Steps eines Musters im Clipkörper: je Zeile eine Reihe kurzer Striche, in jedem Durchgang
 /// (Entwurf: `punkte()` in `gemeinsam.js`). `cr` = Rechteck des Clips.
+/// Gebündelt in einem Clip-lokalen `egui::Mesh` (pixelgleich zu `CornerRadius = 0.0`,
+/// gekachelt und beim Scrollen ohne Neubau wiederverwendet).
 pub fn clip_vorschau(pa: &Painter, cr: Rect, c: &Clip, m: &Muster, px_pro_schlag: f64) {
     let kopf = 17.0f32.min(cr.height());
     let koerper = Rect::from_min_max(pos2(cr.min.x, cr.min.y + kopf), cr.max);
@@ -502,46 +585,149 @@ pub fn clip_vorschau(pa: &Painter, cr: Rect, c: &Clip, m: &Muster, px_pro_schlag
     if n == 0 || koerper.height() < 4.0 {
         return;
     }
-    let pa = pa.with_clip_rect(koerper.intersect(pa.clip_rect()));
+    let clip_r = koerper.intersect(pa.clip_rect());
+    if !clip_r.is_positive() {
+        return;
+    }
+    let pa = pa.with_clip_rect(clip_r);
     let sichtbar = pa.clip_rect();
     let ppp = pa.pixels_per_point();
+    let hell = theme::ist_hell();
+    let origin = pos2(malen::px(cr.min.x, ppp), malen::px(cr.min.y, ppp));
+    let origin_key = (origin.x.to_bits(), origin.y.to_bits());
+    let clip_w = ((c.laenge * px_pro_schlag) as f32).max(cr.width());
+    let vis_l0 = (sichtbar.min.x - origin.x).max(0.0);
+    let vis_l1 = (sichtbar.max.x - origin.x).min(clip_w);
+    if vis_l1 <= vis_l0 {
+        return;
+    }
+    let tile_a = (vis_l0 / STEP_TILE_PX).floor().max(0.0) as u32;
+    let tile_b = (vis_l1 / STEP_TILE_PX).ceil().max(0.0) as u32;
+    let hoehe_px = (cr.height() * ppp).round().max(0.0) as u32;
+    let cache_id = step_mesh_cache_id();
+
     let zh = ((koerper.height() - 4.0) / n as f32).min(9.0);
-    let oben = koerper.center().y - zh * n as f32 / 2.0;
+    let oben_lokal = (koerper.center().y - origin.y) - zh * n as f32 / 2.0;
     // (OSY-79: bei stark verkleinerter Oberfläche ist ein Bildpunkt größer als 4 Punkte)
     let h = (zh * 0.55).min(4.0).max(1.0 / ppp);
     let schritt = m.schritt.schlaege();
     let b = ((schritt * px_pro_schlag) as f32 * 0.7).max(1.5);
     let steps = m.steps();
-    for ab in muster::clip_abschnitte(c, m) {
-        let xa = cr.min.x + (ab.anfang * px_pro_schlag) as f32;
-        let xe = cr.min.x + (ab.ende * px_pro_schlag) as f32;
-        if xe < sichtbar.min.x {
+
+    for tile in tile_a..tile_b {
+        let tx0 = tile as f32 * STEP_TILE_PX;
+        let tx1 = ((tile + 1) as f32 * STEP_TILE_PX).min(clip_w);
+        if tx1 <= tx0 {
             continue;
         }
-        if xa > sichtbar.max.x {
-            break;
-        }
-        for (zi, z) in m.zeilen.iter().enumerate() {
-            let y = oben + zi as f32 * zh + (zh - h) / 2.0;
-            let hoerbar = m.hoerbar(z);
-            for s in z.steps.iter().filter(|s| s.nr < steps) {
-                let t = m.step_zeit(s.nr);
-                if t < ab.inhalt || t >= ab.inhalt + (ab.ende - ab.anfang) {
-                    continue;
-                }
-                let x = xa + ((t - ab.inhalt) * px_pro_schlag) as f32 + 1.0;
-                if x > sichtbar.max.x || x + b < sichtbar.min.x {
-                    continue;
-                }
-                let deck = if hoerbar { 0.45 + 0.5 * s.anschlag as f32 / 127.0 } else { 0.25 };
-                let r = malen::px_rect(Rect::from_min_size(pos2(x, y), vec2(b.min((xe - x).max(1.0)), h)), ppp);
-                let step_f = if theme::ist_hell() {
-                    theme::t_hi().gamma_multiply(deck * 0.78)
-                } else {
-                    theme::WEISS.gamma_multiply(deck)
-                };
-                pa.rect_filled(r, 0.0, step_f);
+        let key = step_mesh_schluessel(c, m, hoehe_px, px_pro_schlag, ppp, hell, tile);
+        let treffer: Option<std::sync::Arc<egui::Mesh>> = pa.ctx().data_mut(|d| {
+            let cache = d.get_temp_mut_or_default::<StepMeshCache>(cache_id);
+            let e = cache.eintraege.get_mut(&key)?;
+            cache.takt = cache.takt.wrapping_add(1);
+            e.zuletzt = cache.takt;
+            if e.zuletzt_pos == Some(origin_key)
+                && let Some(ref v) = e.verschoben
+            {
+                return Some(std::sync::Arc::clone(v));
             }
+            if e.lokal.vertices.is_empty() {
+                e.zuletzt_pos = Some(origin_key);
+                e.verschoben = Some(std::sync::Arc::clone(&e.lokal));
+                return Some(std::sync::Arc::clone(&e.lokal));
+            }
+            let mut kopie = (*e.lokal).clone();
+            kopie.translate(vec2(origin.x, origin.y));
+            let arc = std::sync::Arc::new(kopie);
+            e.zuletzt_pos = Some(origin_key);
+            e.verschoben = Some(std::sync::Arc::clone(&arc));
+            Some(arc)
+        });
+        if let Some(netz) = treffer {
+            if !netz.vertices.is_empty() {
+                pa.add(egui::Shape::Mesh(netz));
+            }
+            continue;
+        }
+
+        let mut mesh = egui::Mesh::default();
+        for ab in muster::clip_abschnitte(c, m) {
+            let xa = (ab.anfang * px_pro_schlag) as f32;
+            let xe = (ab.ende * px_pro_schlag) as f32;
+            if xe < tx0 {
+                continue;
+            }
+            if xa > tx1 {
+                break;
+            }
+            for (zi, z) in m.zeilen.iter().enumerate() {
+                let y = oben_lokal + zi as f32 * zh + (zh - h) / 2.0;
+                let hoerbar = m.hoerbar(z);
+                for s in z.steps.iter().filter(|s| s.nr < steps) {
+                    let t = m.step_zeit(s.nr);
+                    if t < ab.inhalt || t >= ab.inhalt + (ab.ende - ab.anfang) {
+                        continue;
+                    }
+                    let x = xa + ((t - ab.inhalt) * px_pro_schlag) as f32 + 1.0;
+                    if x >= tx1 || x + b <= tx0 {
+                        continue;
+                    }
+                    let deck = if hoerbar { 0.45 + 0.5 * s.anschlag as f32 / 127.0 } else { 0.25 };
+                    let r = malen::px_rect(Rect::from_min_size(pos2(x, y), vec2(b.min((xe - x).max(1.0)), h)), ppp);
+                    // Auf Kachelgrenzen klemmen, damit keine Step-Linie an der Naht doppelt gezeichnet wird
+                    let rx0 = r.min.x.max(tx0);
+                    let rx1 = r.max.x.min(tx1);
+                    if rx1 <= rx0 {
+                        continue;
+                    }
+                    let step_f = if hell {
+                        theme::t_hi().gamma_multiply(deck * 0.78)
+                    } else {
+                        theme::WEISS.gamma_multiply(deck)
+                    };
+                    let i = mesh.vertices.len() as u32;
+                    mesh.colored_vertex(pos2(rx0, r.min.y), step_f);
+                    mesh.colored_vertex(pos2(rx1, r.min.y), step_f);
+                    mesh.colored_vertex(pos2(rx1, r.max.y), step_f);
+                    mesh.colored_vertex(pos2(rx0, r.max.y), step_f);
+                    mesh.add_triangle(i, i + 1, i + 2);
+                    mesh.add_triangle(i, i + 2, i + 3);
+                }
+            }
+        }
+        let lokal = std::sync::Arc::new(mesh);
+        let verschoben = if lokal.vertices.is_empty() {
+            std::sync::Arc::clone(&lokal)
+        } else {
+            let mut kopie = (*lokal).clone();
+            kopie.translate(vec2(origin.x, origin.y));
+            std::sync::Arc::new(kopie)
+        };
+        pa.ctx().data_mut(|d| {
+            let cache = d.get_temp_mut_or_default::<StepMeshCache>(cache_id);
+            cache.takt = cache.takt.wrapping_add(1);
+            if cache.eintraege.len() >= STEP_CACHE_MAX && !cache.eintraege.contains_key(&key) {
+                let mut alt: Vec<(u64, u64)> = cache.eintraege.iter().map(|(&k, v)| (v.zuletzt, k)).collect();
+                let entfernen = (STEP_CACHE_MAX / 4).min(alt.len());
+                if entfernen > 0 {
+                    alt.select_nth_unstable_by_key(entfernen - 1, |(t, _)| *t);
+                    for (_, k) in alt.into_iter().take(entfernen) {
+                        cache.eintraege.remove(&k);
+                    }
+                }
+            }
+            cache.eintraege.insert(
+                key,
+                StepCacheEintrag {
+                    lokal,
+                    zuletzt_pos: Some(origin_key),
+                    verschoben: Some(std::sync::Arc::clone(&verschoben)),
+                    zuletzt: cache.takt,
+                },
+            );
+        });
+        if !verschoben.vertices.is_empty() {
+            pa.add(egui::Shape::Mesh(verschoben));
         }
     }
 }
