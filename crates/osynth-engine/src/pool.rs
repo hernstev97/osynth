@@ -247,6 +247,11 @@ impl DspPool {
         DspPool { zustand, n_worker, worker }
     }
 
+    /// Pool ohne Hintergrund-Threads (für kleine Offline-Graphen wie beschnittene Stems).
+    pub fn ohne_worker() -> Self {
+        DspPool { zustand: Arc::new(PoolZustand::neu()), n_worker: 0, worker: Vec::new() }
+    }
+
     #[inline]
     pub fn verfuegbar(&self) -> bool {
         self.n_worker > 0

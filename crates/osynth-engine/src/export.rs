@@ -2,10 +2,11 @@
 //! Spur/Bus, optional normalisiert (OSY-35). Nutzt immer denselben `Kern::prozess` wie der Echtbetrieb.
 use crate::export_kodierer as kod;
 use crate::kern::{Frist, KernOptionen};
-use crate::steuerung::{SteuerOptionen, paar};
+use crate::samples::GeteilterSampleCache;
+use crate::steuerung::{SteuerOptionen, paar_mit};
 use crate::{Befehl, Export, ExportErgebnis, ExportFormat, ExportOptionen, ExportQuelle, Normalisieren, SampleQuelle, Schutz, StemZiel};
 use osynth_modell::Projekt;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -57,6 +58,12 @@ pub(crate) fn exportieren_erweitert(
                 return Err("Keine Spuren oder Busse für den Stem-Export gewählt".into());
             }
             std::fs::create_dir_all(&opt.ziel).map_err(|e| format!("Export-Ordner {}: {e}", opt.ziel.display()))?;
+            // Bereich vor dem Beschneiden vom gesamten Projekt bestimmen, damit alle Stems
+            // identische Länge erhalten (auch wenn ein beschnittener Stem keine eigenen Clips hat).
+            let bereich = opt.bereich.or_else(|| Some((0.0, projekt.ende())));
+            // Gemeinsamer Sample-Cache über alle Stems: Audiodateien werden einmalig dekodiert,
+            // umgerechnet und gedehnt statt S-fach.
+            let sample_cache = GeteilterSampleCache::default();
             let gesamt = ziele.len() as f32;
             let mut genutzt: HashSet<String> = HashSet::new();
             let mut dateien = Vec::with_capacity(ziele.len());
@@ -73,7 +80,15 @@ pub(crate) fn exportieren_erweitert(
                 let pfad = opt.ziel.join(format!("{dateiname}.{}", opt.format.endung()));
                 let basis_f = idx as f32 / gesamt;
                 let mut teil_f = |f: f32| fortschritt((basis_f + f / gesamt).min(0.999));
-                let (mut l, mut r) = rendern(&stem_projekt, samples, opt.bereich, opt.abtastrate, opt.ausklang_s, &mut teil_f)?;
+                let (mut l, mut r) = rendern_mit_cache(
+                    &stem_projekt,
+                    samples,
+                    bereich,
+                    opt.abtastrate,
+                    opt.ausklang_s,
+                    Some(&sample_cache),
+                    &mut teil_f,
+                )?;
                 let spitze_db = kod::normalisieren_anwenden(&mut l, &mut r, opt.normalisieren);
                 kod::datei_schreiben(&pfad, opt.abtastrate, opt.format, &l, &r)?;
                 dateien.push((pfad, spitze_db));
@@ -249,9 +264,11 @@ fn sicherer_stem_name(name: &str) -> String {
     if s.is_empty() { "Stem".into() } else { s }
 }
 
-/// Erstellt eine isolierte Projektkopie für genau eine Spur oder einen Bus (nutzt den
-/// vollständigen Solo-Graph aus `graph::Stummschaltung`, sodass Return-Busse rein wet
-/// und Bus-Stems mit allen einspeisenden Spuren gerendert werden).
+/// Erstellt eine isolierte, auf die transitive Abhängigkeits-Hülle beschnittene Projektkopie
+/// für genau eine Spur oder einen Bus (nutzt den vollständigen Solo-Graph aus
+/// `graph::Stummschaltung`, sodass Return-Busse, Summen-/Ordner-Stapel, Sidechains,
+/// Drum-Kit-Zeilen und Multi-Out-Kanäle bitgleich erhalten bleiben und unbeteiligte Spuren/Busse
+/// weder Samples laden noch Plugins starten).
 fn stem_projekt_bauen(projekt: &Projekt, ziel: &StemZiel, mit_master_fx: bool) -> Result<(Projekt, String), String> {
     let mut p = projekt.clone();
     for s in &mut p.spuren {
@@ -270,9 +287,7 @@ fn stem_projekt_bauen(projekt: &Projekt, ziel: &StemZiel, mit_master_fx: bool) -
     }
     p.master.stumm = false;
     if !mit_master_fx {
-        for g in &mut p.master.geraete {
-            g.umgangen = true;
-        }
+        p.master.geraete.clear();
         p.master.lautstaerke_db = 0.0;
         p.master.pan = 0.0;
     }
@@ -290,7 +305,235 @@ fn stem_projekt_bauen(projekt: &Projekt, ziel: &StemZiel, mit_master_fx: bool) -
             format!("Bus {}", b.name)
         }
     };
+    stem_projekt_beschneiden(&mut p, ziel);
     Ok((p, name))
+}
+
+/// Entfernt alle Spuren, Busse, Neben-Ausgänge und unbenutzten Geräte, die nach `Stummschaltung`
+/// weder über Hauptausgang/Send noch über Sidechain, Summen-/Ordner-Stapel, Drum-Kit oder
+/// Multi-Out Einfluss auf den Master-Ausgang des Stems haben.
+fn stem_projekt_beschneiden(p: &mut Projekt, ziel: &StemZiel) {
+    use crate::graph::{MASTER_ID, Stummschaltung, drumkit_live, send_schluessel};
+    use osynth_modell::Ausgang;
+
+    let auto = crate::automation::AutoSteuerung::default();
+    let st = Stummschaltung::neu_mit(p, &|id, k| auto.stumm_fest(id, k));
+
+    let mut zufluss: HashMap<String, Vec<String>> = HashMap::new();
+    let mut kante = |ziel_id: &str, quelle_id: &str| {
+        zufluss.entry(ziel_id.to_string()).or_default().push(quelle_id.to_string());
+    };
+    fn ausgang_ziel(a: &Ausgang) -> &str {
+        match a {
+            Ausgang::Bus(b) => b.as_str(),
+            Ausgang::Master => MASTER_ID,
+        }
+    }
+
+    for s in &p.spuren {
+        if !s.ist_ordner_stapel() {
+            if !st.haupt.get(&s.id).copied().unwrap_or(s.kanal.stumm) {
+                let z = p.summen_eltern(s).map(|e| e.id.as_str()).unwrap_or_else(|| ausgang_ziel(&s.kanal.ausgang));
+                kante(z, &s.id);
+            }
+            for snd in &s.kanal.sends {
+                if !st.sends.get(&send_schluessel(&s.id, &snd.id)).copied().unwrap_or(true) {
+                    kante(&snd.ziel, &s.id);
+                }
+            }
+            for g in s.kanal.geraete.iter().filter(|g| !s.geraet_eingefroren(g) && !g.umgangen) {
+                for q in &g.sidechain {
+                    kante(&s.id, &q.kanal);
+                }
+            }
+        }
+        if let Some(kit) = drumkit_live(s) {
+            for kl in crate::drumkit::aktive_klaenge(kit) {
+                if !st.haupt.get(&kl.id).copied().unwrap_or(kl.kanal.stumm) {
+                    kante(&s.id, &kl.id);
+                }
+                for snd in &kl.kanal.sends {
+                    if !st.sends.get(&send_schluessel(&kl.id, &snd.id)).copied().unwrap_or(true) {
+                        kante(&snd.ziel, &kl.id);
+                    }
+                }
+                for g in kl.kanal.geraete.iter().filter(|g| !g.umgangen) {
+                    for q in &g.sidechain {
+                        kante(&kl.id, &q.kanal);
+                    }
+                }
+                // Drum-Kit-Zeile wird vom MIDI/RtKit der Eltern-Spur erzeugt
+                kante(&kl.id, &s.id);
+            }
+        }
+        if !s.ist_eingefroren() {
+            for na in &s.neben_ausgaenge {
+                if !st.haupt.get(&na.id).copied().unwrap_or(na.kanal.stumm) {
+                    kante(ausgang_ziel(&na.kanal.ausgang), &na.id);
+                }
+                for snd in &na.kanal.sends {
+                    if !st.sends.get(&send_schluessel(&na.id, &snd.id)).copied().unwrap_or(true) {
+                        kante(&snd.ziel, &na.id);
+                    }
+                }
+                for g in na.kanal.geraete.iter().filter(|g| !g.umgangen) {
+                    for q in &g.sidechain {
+                        kante(&na.id, &q.kanal);
+                    }
+                }
+                // Multi-Out-Kanal wird vom Instrument der Eltern-Spur gespeist
+                kante(&na.id, &s.id);
+            }
+        }
+    }
+
+    for b in &p.busse {
+        if !st.haupt.get(&b.id).copied().unwrap_or(b.kanal.stumm) {
+            kante(ausgang_ziel(&b.kanal.ausgang), &b.id);
+        }
+        for snd in &b.kanal.sends {
+            if !st.sends.get(&send_schluessel(&b.id, &snd.id)).copied().unwrap_or(true) {
+                kante(&snd.ziel, &b.id);
+            }
+        }
+        for g in b.kanal.geraete.iter().filter(|g| !g.umgangen) {
+            for q in &g.sidechain {
+                kante(&b.id, &q.kanal);
+            }
+        }
+    }
+
+    for g in p.master.geraete.iter().filter(|g| !g.umgangen) {
+        for q in &g.sidechain {
+            kante(MASTER_ID, &q.kanal);
+        }
+    }
+
+    // Rückwärts-Hülle ab Master
+    let mut aktiv: HashSet<String> = HashSet::new();
+    let mut offen: Vec<String> = vec![MASTER_ID.to_string()];
+    aktiv.insert(MASTER_ID.to_string());
+    while let Some(id) = offen.pop() {
+        if let Some(quellen) = zufluss.get(&id) {
+            for q in quellen {
+                if aktiv.insert(q.clone()) {
+                    offen.push(q.clone());
+                }
+            }
+        }
+    }
+
+    if aktiv.len() <= 1 {
+        p.spuren.clear();
+        p.busse.clear();
+        return;
+    }
+
+    let mut behalten_busse: HashSet<String> = p.busse.iter().filter(|b| aktiv.contains(&b.id)).map(|b| b.id.clone()).collect();
+    let mut behalten_spuren: HashSet<String> = p.spuren.iter().filter(|s| aktiv.contains(&s.id)).map(|s| s.id.clone()).collect();
+
+    // Solo-Anker (Ziel-Spur/-Bus) behalten, damit `solo` nie leer wird und stumme Sidechain-
+    // Quellen oder Send-Geber nicht versehentlich entstummt werden.
+    match ziel {
+        StemZiel::Spur(id) => {
+            behalten_spuren.insert(id.clone());
+        }
+        StemZiel::Bus(id) => {
+            behalten_busse.insert(id.clone());
+        }
+    }
+
+    // Übergeordnete Ordner-/Summen-Stapel aller behaltenen Spuren mitnehmen (erhält Eltern-Stumm
+    // und Ordner-Solo-Semantik).
+    let eltern_karte: HashMap<String, String> = p
+        .spuren
+        .iter()
+        .filter_map(|s| p.ordner_eltern(s).map(|e| (s.id.clone(), e.id.clone())))
+        .collect();
+    let mut eltern_offen: Vec<String> = behalten_spuren.iter().cloned().collect();
+    while let Some(id) = eltern_offen.pop() {
+        if let Some(eid) = eltern_karte.get(&id)
+            && behalten_spuren.insert(eid.clone())
+        {
+            eltern_offen.push(eid.clone());
+        }
+    }
+
+    // Falls ein aktiver, nicht-stummer Kanal über seinen Ausgang in einen noch fehlenden Bus
+    // läuft (Solo-Kette bei NachFader-Sidechain), dessen Bus-Kette als Hülle mitnehmen.
+    let bus_ausgang: HashMap<String, String> = p
+        .busse
+        .iter()
+        .filter_map(|b| match &b.kanal.ausgang {
+            Ausgang::Bus(z) => Some((b.id.clone(), z.clone())),
+            Ausgang::Master => None,
+        })
+        .collect();
+    let mut pfad_offen: Vec<String> = Vec::new();
+    for s in &p.spuren {
+        if behalten_spuren.contains(&s.id)
+            && !st.haupt.get(&s.id).copied().unwrap_or(true)
+            && p.summen_eltern(s).is_none()
+            && let Ausgang::Bus(b) = &s.kanal.ausgang
+            && behalten_busse.insert(b.clone())
+        {
+            pfad_offen.push(b.clone());
+        }
+    }
+    for b in &p.busse {
+        if behalten_busse.contains(&b.id)
+            && !st.haupt.get(&b.id).copied().unwrap_or(true)
+            && let Ausgang::Bus(z) = &b.kanal.ausgang
+            && behalten_busse.insert(z.clone())
+        {
+            pfad_offen.push(z.clone());
+        }
+    }
+    while let Some(b) = pfad_offen.pop() {
+        if let Some(z) = bus_ausgang.get(&b)
+            && behalten_busse.insert(z.clone())
+        {
+            pfad_offen.push(z.clone());
+        }
+    }
+
+    p.spuren.retain(|s| behalten_spuren.contains(&s.id));
+    p.busse.retain(|b| behalten_busse.contains(&b.id));
+
+    for s in &mut p.spuren {
+        if !aktiv.contains(&s.id) {
+            s.clips.clear();
+            s.kanal.geraete.clear();
+            s.kanal.sends.clear();
+            s.drumkit = None;
+            s.neben_ausgaenge.clear();
+            s.eingefroren = None;
+        } else {
+            s.kanal.sends.retain(|x| behalten_busse.contains(&x.ziel));
+            s.neben_ausgaenge.retain(|na| aktiv.contains(&na.id));
+            for na in &mut s.neben_ausgaenge {
+                na.kanal.sends.retain(|x| behalten_busse.contains(&x.ziel));
+            }
+            if let Some(kit) = &mut s.drumkit {
+                for kl in &mut kit.klaenge {
+                    if !aktiv.contains(&kl.id) {
+                        kl.kanal.geraete.clear();
+                        kl.kanal.sends.clear();
+                    } else {
+                        kl.kanal.sends.retain(|x| behalten_busse.contains(&x.ziel));
+                    }
+                }
+            }
+        }
+    }
+    for b in &mut p.busse {
+        if !aktiv.contains(&b.id) {
+            b.kanal.geraete.clear();
+            b.kanal.sends.clear();
+        } else {
+            b.kanal.sends.retain(|x| behalten_busse.contains(&x.ziel));
+        }
+    }
 }
 
 fn rendern(
@@ -299,6 +542,18 @@ fn rendern(
     bereich: Option<(f64, f64)>,
     sr: u32,
     ausklang_s: f64,
+    fortschritt: &mut dyn FnMut(f32),
+) -> Result<(Vec<f32>, Vec<f32>), String> {
+    rendern_mit_cache(projekt, samples, bereich, sr, ausklang_s, None, fortschritt)
+}
+
+fn rendern_mit_cache(
+    projekt: &Projekt,
+    samples: &dyn SampleQuelle,
+    bereich: Option<(f64, f64)>,
+    sr: u32,
+    ausklang_s: f64,
+    sample_cache: Option<&GeteilterSampleCache>,
     fortschritt: &mut dyn FnMut(f32),
 ) -> Result<(Vec<f32>, Vec<f32>), String> {
     let mut p = projekt.clone();
@@ -331,7 +586,8 @@ fn rendern(
         lautheit: false,
         aufnahme_korrektur: 0,
     };
-    let (mut st, mut kern) = paar(sr, opt);
+    let mit_pool = p.spuren.len() + p.busse.len() >= 8;
+    let (mut st, mut kern) = paar_mit(sr, opt, sample_cache.cloned(), mit_pool);
     st.projekt(&p, samples);
     st.warten(Duration::from_secs(300))?;
     let fehler = st.ladefehler();
@@ -437,5 +693,105 @@ impl Wache {
         !self.platz.lebt()
             || self.platz.einhaengungen.load(Ordering::Relaxed) != self.einhaengungen
             || self.platz.bloecke_ohne.load(Ordering::Relaxed) != self.ohne
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use osynth_modell::{Abgriff, Ausgang, EigenArt, OrdnerArt, Send as ModellSend, SidechainQuelle, SpurArt, neue_id};
+
+    #[test]
+    fn stem_beschneiden_entfernt_unbeteiligte_und_behaelt_abhaengigkeiten() {
+        let mut p = Projekt::neu("PruneTest", 120.0);
+        let ret_a = {
+            let b = p.bus_hinzufuegen("RetA");
+            b.ist_return = true;
+            b.id.clone()
+        };
+        let ret_b = {
+            let b = p.bus_hinzufuegen("RetB");
+            b.ist_return = true;
+            b.id.clone()
+        };
+        let mut spur_ids = Vec::new();
+        for i in 0..32usize {
+            let s = p.spur_hinzufuegen(&format!("T{i}"), SpurArt::Audio);
+            s.kanal.sends.push(ModellSend {
+                id: neue_id("send"),
+                ziel: if i % 2 == 0 { ret_a.clone() } else { ret_b.clone() },
+                pegel_db: -12.0,
+                vor_fader: false,
+                aus: false,
+            });
+            spur_ids.push(s.id.clone());
+        }
+        // T0 bekommt Sidechain von T31 (ungerade, sonst nicht beteiligt)
+        let comp = p.spur_mut(&spur_ids[0]).unwrap().kanal.eigenes_geraet_hinzufuegen(EigenArt::Kompressor);
+        comp.sidechain.push(SidechainQuelle { kanal: spur_ids[31].clone(), abgriff: Abgriff::VorFader });
+        // Master bekommt ein Gerät mit Sidechain von T15
+        let m_fx = p.master.eigenes_geraet_hinzufuegen(EigenArt::Kompressor);
+        m_fx.sidechain.push(SidechainQuelle { kanal: spur_ids[15].clone(), abgriff: Abgriff::VorFader });
+
+        // 1) Spur T2 (ohne Sidechain, sendet nur an RetA), mit_master_fx = false:
+        //    nur T2 + RetA bleiben; Master-Geräte werden entfernt!
+        let (pruned, _) = stem_projekt_bauen(&p, &StemZiel::Spur(spur_ids[2].clone()), false).unwrap();
+        assert_eq!(pruned.spuren.len(), 1, "nur T2 behalten: {:?}", pruned.spuren.iter().map(|s| &s.name).collect::<Vec<_>>());
+        assert_eq!(pruned.spuren[0].id, spur_ids[2]);
+        assert_eq!(pruned.busse.len(), 1);
+        assert_eq!(pruned.busse[0].id, ret_a);
+        assert!(pruned.master.geraete.is_empty());
+
+        // 2) Spur T0 (Sidechain von T31, sendet an RetA), mit_master_fx = false:
+        //    T0 + T31 + RetA bleiben; alle anderen 30 Spuren & RetB entfallen!
+        let (pruned0, _) = stem_projekt_bauen(&p, &StemZiel::Spur(spur_ids[0].clone()), false).unwrap();
+        let ids0: HashSet<&str> = pruned0.spuren.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids0.len(), 2);
+        assert!(ids0.contains(spur_ids[0].as_str()) && ids0.contains(spur_ids[31].as_str()));
+        assert_eq!(pruned0.busse.len(), 1);
+        assert_eq!(pruned0.busse[0].id, ret_a);
+
+        // 3) Spur T2 mit mit_master_fx = true: Master-Sidechain-Quelle T15 bleibt zusätzlich erhalten!
+        let (pruned_m, _) = stem_projekt_bauen(&p, &StemZiel::Spur(spur_ids[2].clone()), true).unwrap();
+        let idsm: HashSet<&str> = pruned_m.spuren.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(idsm.len(), 2);
+        assert!(idsm.contains(spur_ids[2].as_str()) && idsm.contains(spur_ids[15].as_str()));
+        assert_eq!(pruned_m.master.geraete.len(), 1);
+
+        // 4) Return-Bus RetB: genau die 16 ungeraden Spuren + RetB bleiben (RetA entfällt)
+        let (pruned_ret, _) = stem_projekt_bauen(&p, &StemZiel::Bus(ret_b.clone()), false).unwrap();
+        assert_eq!(pruned_ret.spuren.len(), 16);
+        assert_eq!(pruned_ret.busse.len(), 1);
+        assert_eq!(pruned_ret.busse[0].id, ret_b);
+
+        // 5) Ordner-Stapel mit 2 Kindern: Solo auf dem Ordner behält Ordner + beide Kinder
+        let mut p_ord = Projekt::neu("Ordner", 120.0);
+        let a = p_ord.spur_hinzufuegen("A", SpurArt::Audio).id.clone();
+        let b = p_ord.spur_hinzufuegen("B", SpurArt::Audio).id.clone();
+        let c = p_ord.spur_hinzufuegen("C", SpurArt::Audio).id.clone();
+        let ord = p_ord.ordner_anlegen(&[a.clone(), b.clone()], OrdnerArt::OrdnerStapel).unwrap();
+        let (p_o, _) = stem_projekt_bauen(&p_ord, &StemZiel::Spur(ord.clone()), false).unwrap();
+        let o_ids: HashSet<&str> = p_o.spuren.iter().map(|s| s.id.as_str()).collect();
+        assert!(o_ids.contains(ord.as_str()) && o_ids.contains(a.as_str()) && o_ids.contains(b.as_str()));
+        assert!(!o_ids.contains(c.as_str()), "unbeteiligte Spur C muss entfernt werden");
+
+        // 6) Solo-Anker bei stummem Ziel-Bus + Master-Sidechain: T_bleed darf nicht entstummt werden!
+        let mut p_anc = Projekt::neu("Anker", 120.0);
+        let dead_bus = {
+            let b = p_anc.bus_hinzufuegen("StummBus");
+            b.kanal.stumm = true;
+            b.id.clone()
+        };
+        let t_target = {
+            let s = p_anc.spur_hinzufuegen("Target", SpurArt::Audio);
+            s.kanal.ausgang = Ausgang::Bus(dead_bus.clone());
+            s.id.clone()
+        };
+        let t_bleed = p_anc.spur_hinzufuegen("Bleed", SpurArt::Audio).id.clone();
+        let mf = p_anc.master.eigenes_geraet_hinzufuegen(EigenArt::Kompressor);
+        mf.sidechain.push(SidechainQuelle { kanal: t_bleed.clone(), abgriff: Abgriff::VorFader });
+        let (p_a, _) = stem_projekt_bauen(&p_anc, &StemZiel::Spur(t_target.clone()), true).unwrap();
+        let st_a = crate::graph::Stummschaltung::neu(&p_a);
+        assert!(st_a.haupt[&t_bleed], "Sidechain-Spur muss durch Solo-Anker stumm bleiben");
     }
 }

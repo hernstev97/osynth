@@ -180,7 +180,7 @@ fn pruefen(l: &[f32], r: &[f32], grenze: f32) -> Option<(SchutzArt, f32)> {
 }
 
 impl Kern {
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, dead_code)]
     pub fn neu(
         sr: u32,
         opt: KernOptionen,
@@ -190,6 +190,21 @@ impl Kern {
         rec_daten: Option<Producer<f32>>,
         sampler_rec_daten: Option<Producer<f32>>,
         lautheit: Option<Producer<f32>>,
+    ) -> Kern {
+        Kern::neu_mit_pool(sr, opt, ein, aus, anzeige, rec_daten, sampler_rec_daten, lautheit, true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn neu_mit_pool(
+        sr: u32,
+        opt: KernOptionen,
+        ein: Consumer<ZuKern>,
+        aus: Producer<VonKern>,
+        anzeige: Arc<Anzeige>,
+        rec_daten: Option<Producer<f32>>,
+        sampler_rec_daten: Option<Producer<f32>>,
+        lautheit: Option<Producer<f32>>,
+        mit_pool: bool,
     ) -> Kern {
         let srf = sr as f64;
         let tw = TransportWerte::default();
@@ -245,7 +260,7 @@ impl Kern {
             auto_zeit: crate::automation::Zeitspur::neu(),
             band: Some(Box::new(crate::band::Bandlauf::neu())),
             lastmesser: crate::last::Lastmesser::default(),
-            pool: crate::pool::DspPool::neu(),
+            pool: if mit_pool { crate::pool::DspPool::neu() } else { crate::pool::DspPool::ohne_worker() },
         }
     }
 

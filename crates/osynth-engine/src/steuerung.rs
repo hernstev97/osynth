@@ -10,7 +10,7 @@ use crate::gemeinsam::*;
 use crate::graph::{self, BauUmgebung, Layout, MASTER_ID, Stummschaltung, send_schluessel};
 use crate::kern::{Kern, KernOptionen};
 use crate::messung::Lautheit;
-use crate::samples::{RenderSchluessel, Samples};
+use crate::samples::{GeteilterSampleCache, RenderSchluessel, Samples};
 use crate::tempoclips::{Bezug, Tempolauf};
 use crate::zeit::Zeitachse;
 use crate::{Befehl, Ereignis, PluginZustand, SampleQuelle, Schutz, Status};
@@ -255,9 +255,13 @@ struct LadeErgebnis {
     ergebnis: Result<Arc<PluginPlatz>, String>,
 }
 
-/// Lade-Threads für Plugins. Sie leben so lange wie die Engine: Der Plugin-Prozess stirbt mit
-/// dem Thread, der ihn gestartet hat (`PR_SET_PDEATHSIG` gilt pro Thread).
+/// Lade-Threads für Plugins (starten erst beim ersten externen Plugin). Sie leben so lange wie
+/// die Engine: Der Plugin-Prozess stirbt mit dem Thread, der ihn gestartet hat
+/// (`PR_SET_PDEATHSIG` gilt pro Thread).
 struct Lader {
+    anzahl: usize,
+    arx: Option<Arc<Mutex<mpsc::Receiver<LadeAuftrag>>>>,
+    etx: Option<mpsc::Sender<LadeErgebnis>>,
     tx: mpsc::Sender<LadeAuftrag>,
     rx: mpsc::Receiver<LadeErgebnis>,
 }
@@ -266,51 +270,62 @@ impl Lader {
     fn neu(anzahl: usize) -> Lader {
         let (tx, arx) = mpsc::channel::<LadeAuftrag>();
         let (etx, rx) = mpsc::channel();
-        let arx = Arc::new(Mutex::new(arx));
-        for i in 0..anzahl {
-            let arx = arx.clone();
-            let etx = etx.clone();
-            let _ = std::thread::Builder::new().name(format!("osynth-plugin-lader-{i}")).spawn(move || {
-                loop {
-                    let a = match arx.lock().unwrap().recv() {
-                        Ok(a) => a,
-                        Err(_) => break,
-                    };
-                    match &a.art {
-                        LadeArt::Laden => {}
-                        LadeArt::NeuStarten => {
-                            // Ergebnis meldet die Aufsicht selbst (NeuGestartet bzw. Fehler)
-                            let _ = a.host.neu_starten(&a.plugin.id);
-                            continue;
-                        }
-                        LadeArt::ZustandSetzen(melden) => {
-                            if let Some(z) = &a.zustand {
-                                match a.host.zustand_setzen(&a.plugin.id, z) {
-                                    // danach den Zustand melden, wie das Plugin ihn jetzt hat: kommt
-                                    // nach einer älteren, noch laufenden Abfrage an und ersetzt sie
-                                    Ok(()) => {
-                                        if let Ok(z) = a.host.zustand_holen(&a.plugin.id) {
-                                            let _ = melden.send(Ereignis::PluginZustand { plugin_id: a.plugin.id.clone(), zustand: z });
+        Lader {
+            anzahl: anzahl.max(1),
+            arx: Some(Arc::new(Mutex::new(arx))),
+            etx: Some(etx),
+            tx,
+            rx,
+        }
+    }
+
+    fn senden(&mut self, auftrag: LadeAuftrag) {
+        if let (Some(arx), Some(etx)) = (self.arx.take(), self.etx.take()) {
+            for i in 0..self.anzahl {
+                let arx = arx.clone();
+                let etx = etx.clone();
+                let _ = std::thread::Builder::new().name(format!("osynth-plugin-lader-{i}")).spawn(move || {
+                    loop {
+                        let a = match arx.lock().unwrap().recv() {
+                            Ok(a) => a,
+                            Err(_) => break,
+                        };
+                        match &a.art {
+                            LadeArt::Laden => {}
+                            LadeArt::NeuStarten => {
+                                // Ergebnis meldet die Aufsicht selbst (NeuGestartet bzw. Fehler)
+                                let _ = a.host.neu_starten(&a.plugin.id);
+                                continue;
+                            }
+                            LadeArt::ZustandSetzen(melden) => {
+                                if let Some(z) = &a.zustand {
+                                    match a.host.zustand_setzen(&a.plugin.id, z) {
+                                        // danach den Zustand melden, wie das Plugin ihn jetzt hat: kommt
+                                        // nach einer älteren, noch laufenden Abfrage an und ersetzt sie
+                                        Ok(()) => {
+                                            if let Ok(z) = a.host.zustand_holen(&a.plugin.id) {
+                                                let _ = melden.send(Ereignis::PluginZustand { plugin_id: a.plugin.id.clone(), zustand: z });
+                                            }
+                                        }
+                                        Err(e) => {
+                                            let _ = melden.send(Ereignis::Fehler(format!("Zustand von {} setzen: {e}", a.plugin.name)));
                                         }
                                     }
-                                    Err(e) => {
-                                        let _ = melden.send(Ereignis::Fehler(format!("Zustand von {} setzen: {e}", a.plugin.name)));
-                                    }
                                 }
+                                continue;
                             }
-                            continue;
+                        }
+                        let ergebnis = a.host.laden(&a.plugin, a.zustand.as_deref());
+                        if etx.send(LadeErgebnis { id: a.plugin.id.clone(), version: a.version, ergebnis }).is_err() {
+                            break;
                         }
                     }
-                    let ergebnis = a.host.laden(&a.plugin, a.zustand.as_deref());
-                    if etx.send(LadeErgebnis { id: a.plugin.id.clone(), version: a.version, ergebnis }).is_err() {
-                        break;
-                    }
-                }
-                // Prozesse dieses Threads leben weiter, bis der Thread endet. Die Steuerung hat sie
-                // vorher mit `Host::entfernen` beendet.
-            });
+                    // Prozesse dieses Threads leben weiter, bis der Thread endet. Die Steuerung hat sie
+                    // vorher mit `Host::entfernen` beendet.
+                });
+            }
         }
-        Lader { tx, rx }
+        let _ = self.tx.send(auftrag);
     }
 }
 
@@ -504,6 +519,17 @@ fn kit_fassung(s: &osynth_modell::SampleVerweis, sr: u32) -> RenderSchluessel {
 
 /// Steuerung und Kern als Paar anlegen (verbunden über die Ringe).
 pub(crate) fn paar(sr: u32, opt: SteuerOptionen) -> (Steuerung, Kern) {
+    paar_mit(sr, opt, None, true)
+}
+
+/// Wie [`paar`], optional mit geteiltem Sample-Cache und deaktivierbarem DSP-Worker-Pool
+/// (für beschnittene Offline-Stems).
+pub(crate) fn paar_mit(
+    sr: u32,
+    opt: SteuerOptionen,
+    sample_cache: Option<GeteilterSampleCache>,
+    mit_pool: bool,
+) -> (Steuerung, Kern) {
     let (zu_p, zu_c) = RingBuffer::new(1024);
     let (von_p, von_c) = RingBuffer::new(8192);
     let anzeige = Arc::new(Anzeige::default());
@@ -528,7 +554,7 @@ pub(crate) fn paar(sr: u32, opt: SteuerOptionen) -> (Steuerung, Kern) {
     } else {
         (None, None)
     };
-    let kern = Kern::neu(sr, kopt, zu_c, von_p, anzeige.clone(), rec_p, srec_p, l_p);
+    let kern = Kern::neu_mit_pool(sr, kopt, zu_c, von_p, anzeige.clone(), rec_p, srec_p, l_p, mit_pool);
     let st = Steuerung {
         sr,
         n_ein,
@@ -555,7 +581,7 @@ pub(crate) fn paar(sr: u32, opt: SteuerOptionen) -> (Steuerung, Kern) {
         zustand_vorrang: HashMap::new(),
         host: Arc::new(Host::neu(sr)),
         lader: Lader::neu(3),
-        samples: Samples::neu(sr),
+        samples: Samples::neu_mit_cache(sr, sample_cache),
         spur_clips: HashMap::new(),
         spur_kits: HashMap::new(),
         tw: None,
@@ -840,7 +866,7 @@ impl Steuerung {
                         version: self.plugin_version,
                     },
                 );
-                let _ = self.lader.tx.send(LadeAuftrag {
+                self.lader.senden(LadeAuftrag {
                     plugin: g.clone(),
                     zustand,
                     version: self.plugin_version,
@@ -875,7 +901,7 @@ impl Steuerung {
         if e.zustand != Ladezustand::Laeuft {
             return false;
         }
-        let _ = self.lader.tx.send(LadeAuftrag {
+        self.lader.senden(LadeAuftrag {
             plugin: e.def.clone(),
             zustand: Some(bytes),
             version: e.version,
@@ -1296,11 +1322,14 @@ impl Steuerung {
         // im dauerhaften Lade-Thread (der Prozess lebt so lange wie sein startender Thread).
         // Derselbe Platz bleibt im Graphen, kein Umbau nötig.
         if e.platz.is_some() && self.host.zustand(plugin_id).is_some() {
-            let _ = self.lader.tx.send(LadeAuftrag {
-                plugin: e.def.clone(),
+            let def = e.def.clone();
+            let version = e.version;
+            let host = self.host.clone();
+            self.lader.senden(LadeAuftrag {
+                plugin: def,
                 zustand: None,
-                version: e.version,
-                host: self.host.clone(),
+                version,
+                host,
                 art: LadeArt::NeuStarten,
             });
             return;
@@ -1315,11 +1344,15 @@ impl Steuerung {
         e.version = self.plugin_version;
         e.platz = None;
         e.zustand = Ladezustand::Laedt;
-        let _ = self.lader.tx.send(LadeAuftrag {
-            plugin: e.def.clone(),
-            zustand: e.zustand_bytes.clone(),
-            version: self.plugin_version,
-            host: self.host.clone(),
+        let def = e.def.clone();
+        let zustand = e.zustand_bytes.clone();
+        let version = self.plugin_version;
+        let host = self.host.clone();
+        self.lader.senden(LadeAuftrag {
+            plugin: def,
+            zustand,
+            version,
+            host,
             art: LadeArt::Laden,
         });
         // bis zum Laden spielt die Spur ohne das Plugin
@@ -1920,7 +1953,7 @@ impl Steuerung {
             if t0.elapsed() > max {
                 return Err("Zeitüberschreitung beim Laden von Plugins oder Samples".into());
             }
-            std::thread::sleep(Duration::from_millis(2));
+            std::thread::sleep(Duration::from_micros(250));
         }
     }
 
