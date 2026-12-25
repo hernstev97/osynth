@@ -15,6 +15,8 @@ use std::time::UNIX_EPOCH;
 
 /// Höchstens so viele Wellenform-Übersichten bleiben gleichzeitig im Speicher.
 const MAX_CACHE: usize = 256;
+/// Höchstens so viele schnelle Kopf-Analysen bleiben gleichzeitig im Speicher.
+const MAX_SOFORT: usize = 2048;
 
 /// Datei-Fingerabdruck (Größe + Änderungszeit), erkennt geänderte Dateien.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,8 +62,8 @@ struct Ergebnis {
 /// Zwischenspeicher + Einzel-Worker für Bibliothek-Wellenformen und Sample-Analyse.
 pub struct BibVorschau {
     cache: HashMap<PathBuf, CacheEintrag>,
-    /// Schnelle Kopf-Analyse (ohne Audio-Dekodierung), bis der Worker fertig ist
-    sofort: HashMap<PathBuf, SampleInfo>,
+    /// Schnelle Kopf-Analyse (ohne Audio-Dekodierung), begrenzt (LRU), bis der Worker fertig ist
+    sofort: HashMap<PathBuf, (SampleInfo, u64)>,
     takt: u64,
     slot: Option<Arc<(Mutex<Option<Auftrag>>, Condvar)>>,
     rx: Option<Receiver<Ergebnis>>,
@@ -90,19 +92,38 @@ impl BibVorschau {
             if self.angefordert.as_deref() == Some(e.pfad.as_path()) {
                 self.angefordert = None;
             }
-            self.sofort.insert(e.pfad.clone(), e.daten.info.clone());
             self.takt += 1;
+            self.sofort.insert(e.pfad.clone(), (e.daten.info.clone(), self.takt));
             self.cache.insert(e.pfad, CacheEintrag { stand: e.stand, daten: e.daten, zuletzt: self.takt });
         }
         self.begrenzen();
     }
 
     fn begrenzen(&mut self) {
-        while self.cache.len() > MAX_CACHE {
-            if let Some(aeltester) = self.cache.iter().min_by_key(|(_, v)| v.zuletzt).map(|(k, _)| k.clone()) {
-                self.cache.remove(&aeltester);
-            } else {
-                break;
+        if self.cache.len() > MAX_CACHE {
+            let mut eintraege: Vec<(u64, PathBuf)> = self.cache.iter().map(|(k, v)| (v.zuletzt, k.clone())).collect();
+            let entfernen = self.cache.len() - MAX_CACHE + MAX_CACHE / 4;
+            let grenze = entfernen.min(eintraege.len());
+            if grenze > 0 {
+                eintraege.select_nth_unstable_by_key(grenze - 1, |(t, _)| *t);
+                for (_, k) in eintraege.into_iter().take(grenze) {
+                    self.cache.remove(&k);
+                }
+            }
+        }
+        self.sofort_begrenzen();
+    }
+
+    fn sofort_begrenzen(&mut self) {
+        if self.sofort.len() > MAX_SOFORT {
+            let mut eintraege: Vec<(u64, PathBuf)> = self.sofort.iter().map(|(k, (_, t))| (*t, k.clone())).collect();
+            let entfernen = self.sofort.len() - MAX_SOFORT + MAX_SOFORT / 4;
+            let grenze = entfernen.min(eintraege.len());
+            if grenze > 0 {
+                eintraege.select_nth_unstable_by_key(grenze - 1, |(t, _)| *t);
+                for (_, k) in eintraege.into_iter().take(grenze) {
+                    self.sofort.remove(&k);
+                }
             }
         }
     }
@@ -182,11 +203,15 @@ impl BibVorschau {
         if let Some(c) = self.cache.get(pfad) {
             return c.daten.info.clone();
         }
-        if let Some(i) = self.sofort.get(pfad) {
+        if let Some((i, t)) = self.sofort.get_mut(pfad) {
+            self.takt += 1;
+            *t = self.takt;
             return i.clone();
         }
         let info = sample_info::analysieren_mit_name(pfad, anzeigename, eintrag, false);
-        self.sofort.insert(pfad.to_path_buf(), info.clone());
+        self.takt += 1;
+        self.sofort.insert(pfad.to_path_buf(), (info.clone(), self.takt));
+        self.sofort_begrenzen();
         info
     }
 
@@ -200,5 +225,20 @@ impl BibVorschau {
         self.cache.clear();
         self.sofort.clear();
         self.angefordert = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sofort_cache_bleibt_begrenzt() {
+        let mut bv = BibVorschau::default();
+        for i in 0..(MAX_SOFORT + 500) {
+            let p = PathBuf::from(format!("/nicht-vorhanden/sample_{i}.wav"));
+            let _ = bv.info_sofort(&p, Some("kick.wav"), None);
+        }
+        assert!(bv.sofort.len() <= MAX_SOFORT, "sofort-Cache unbegrenzt gewachsen: {}", bv.sofort.len());
     }
 }

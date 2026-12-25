@@ -20,7 +20,10 @@ use osynth_modell::{
     FlangerEinstellung, KompEinstellung, KompTyp, LfoEinstellung, LimiterEinstellung, PhaserEinstellung,
     ReverbEinstellung, ReverbModus, TransientEinstellung, WerkzeugEinstellung,
 };
+use std::sync::Mutex;
 use std::time::Instant;
+
+static THEMA_SPERRE: Mutex<()> = Mutex::new(());
 
 #[test]
 fn statischer_atlas_vram_unter_1_mb_und_einmalig_gecacht() {
@@ -50,6 +53,7 @@ fn statischer_atlas_vram_unter_1_mb_und_einmalig_gecacht() {
 
 #[test]
 fn null_hz_idle_repaints_fuer_alle_neuen_module_in_beiden_themes() {
+    let _sperre = THEMA_SPERRE.lock().unwrap_or_else(|e| e.into_inner());
     struct AlleModule {
         eq: EqEinstellung,
         komp: KompEinstellung,
@@ -150,6 +154,7 @@ fn null_hz_idle_repaints_fuer_alle_neuen_module_in_beiden_themes() {
 
 #[test]
 fn dual_theme_live_umschalten_und_framezeiten_im_gemischten_rack() {
+    let _sperre = THEMA_SPERRE.lock().unwrap_or_else(|e| e.into_inner());
     theme::thema_setzen_ohne_ctx(OberflaechenThema::NachtAlu);
     let app = App::aufbauen(&egui::Context::default(), None, Start::Demo(Some("geraete".into())));
     let mut h = Harness::builder()
@@ -244,6 +249,7 @@ fn kontrast(a: eframe::egui::Color32, b: eframe::egui::Color32) -> f32 {
 
 #[test]
 fn feinschliff_kontrast_hellclips_rackwell_und_dp2_dotmatrix() {
+    let _sperre = THEMA_SPERRE.lock().unwrap_or_else(|e| e.into_inner());
     // 1. Selektierte Zeilen (Knopf::Still + an=true) müssen in BEIDEN Themes hohen Kontrast >= 7:1 liefern
     for thema in [OberflaechenThema::NachtAlu, OberflaechenThema::AluHell] {
         theme::thema_setzen_ohne_ctx(thema);

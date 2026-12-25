@@ -67,11 +67,11 @@ pub mod wache;
 pub use anzeige::{LimiterAnzeige, VERLAUF_PUNKTE, Verlauf, VerlaufPunkt};
 
 use crate::bausteine::denormal::Schutz;
-use crate::bausteine::fenster::Dreieck;
+use crate::bausteine::fenster::DreieckStereo;
 use crate::bausteine::glaettung::{Rampe, db_zu_faktor};
 use crate::bausteine::huellkurve::{GleitMaximum, db};
 use crate::bausteine::phasenteiler::Phasenteiler;
-use crate::bausteine::ueberabtastung::{KASKADE_FAKTOR, KASKADE_STUFEN, KaskadeHoch, KaskadeRunter, kaskade_latenz, kaskade_laufzeit_hoch, kaskade_laufzeit_oben};
+use crate::bausteine::ueberabtastung::{KASKADE_FAKTOR, KASKADE_STUFEN, KaskadeHochStereo, KaskadeRunterStereo, kaskade_latenz, kaskade_laufzeit_hoch, kaskade_laufzeit_oben};
 use crate::{Anzeige, Geraet};
 use dither::Dither;
 use huellstufe::Huellstufe;
@@ -169,33 +169,59 @@ impl Biquad {
     }
 }
 
-/// Einfacher Ring fester Länge für eine Verzögerung.
+/// Stereo-Ring (Zweierpotenz-Bitmaske, 0 Verzweigungen) für gepaarte Verzögerung.
+struct RingStereo {
+    d: Box<[[f64; 2]]>,
+    maske: usize,
+    pos: usize,
+}
+
+impl RingStereo {
+    fn neu(lang: usize) -> RingStereo {
+        let cap = lang.max(1).next_power_of_two();
+        RingStereo { d: vec![[0.0; 2]; cap].into_boxed_slice(), maske: cap - 1, pos: 0 }
+    }
+
+    #[inline(always)]
+    fn schreiben(&mut self, x: [f64; 2]) {
+        self.pos = (self.pos + 1) & self.maske;
+        self.d[self.pos] = x;
+    }
+
+    #[inline(always)]
+    fn alt(&self, verzug: usize) -> [f64; 2] {
+        self.d[self.pos.wrapping_sub(verzug) & self.maske]
+    }
+
+    fn fuellen(&mut self, v: [f64; 2]) {
+        self.d.fill(v);
+    }
+}
+
+/// Einfacher Ring (Zweierpotenz-Bitmaske) für eine Verzögerung.
 struct Ring {
     d: Box<[f64]>,
+    maske: usize,
     pos: usize,
 }
 
 impl Ring {
     fn neu(lang: usize) -> Ring {
-        Ring { d: vec![0.0; lang.max(1)].into_boxed_slice(), pos: 0 }
+        let cap = lang.max(1).next_power_of_two();
+        Ring { d: vec![0.0; cap].into_boxed_slice(), maske: cap - 1, pos: 0 }
     }
 
     /// `x` schreiben (wird der jüngste Wert, Verzögerung 0).
-    #[inline]
+    #[inline(always)]
     fn schreiben(&mut self, x: f64) {
-        self.pos += 1;
-        if self.pos == self.d.len() {
-            self.pos = 0;
-        }
+        self.pos = (self.pos + 1) & self.maske;
         self.d[self.pos] = x;
     }
 
     /// Wert, der `verzug` Schritte zurückliegt (0 = der jüngste). `verzug < Länge`.
-    #[inline]
+    #[inline(always)]
     fn alt(&self, verzug: usize) -> f64 {
-        let lang = self.d.len();
-        let i = self.pos + lang - verzug;
-        self.d[if i >= lang { i - lang } else { i }]
+        self.d[self.pos.wrapping_sub(verzug) & self.maske]
     }
 
     fn fuellen(&mut self, v: f64) {
@@ -278,15 +304,18 @@ pub struct Limiter {
     /// Nachbetonung (Stil Druckvoll): Anhebung vor dem Limiter, als Faktor für das nächste Sample
     nach: Nachbetonung,
     nach_faktor: [f64; 2],
-    // Überabtastung
-    hoch: [KaskadeHoch; 2],
-    runter: [KaskadeRunter; 2],
-    hoch_sc: [KaskadeHoch; 2],
+    // Überabtastung (Stereo-gepaart, SIMD-FIR)
+    hoch: KaskadeHochStereo,
+    runter: KaskadeRunterStereo,
+    hoch_sc: KaskadeHochStereo,
     // hohe Rate: Signal und Schlüssel
-    oben: [Ring; 2],
-    oben_sc: [Ring; 2],
+    oben: RingStereo,
+    oben_sc: RingStereo,
     trans_halten: [GleitMaximum; 2],
-    trans_glatt: [Dreieck; 2],
+    trans_glatt: DreieckStereo,
+    /// Countdown: 0 = `trans_halten` & `trans_glatt` sind auf beiden Kanälen leer -> überspringen
+    trans_aktiv_rest: usize,
+    trans_aktiv_voll: usize,
     // Wachstufe
     wache: [Wache; 2],
     // Eingang nach der Verstärkung, um die Latenz verzögert (Differenz abhören, Anzeige)
@@ -301,14 +330,19 @@ pub struct Limiter {
     wahre_spitze_hoechst: f64,
     spitze_hoechst: f64,
     minderung_hoechst: f64,
-    // Verlauf: neuer Ring (400 Punkte je Sekunde) und alter (60 je Sekunde)
+    // Verlauf: neuer Ring (400 Punkte je Sekunde) und alter (60 je Sekunde); linearer g_min spart log10/Sample
     eimer_laenge: usize,
     eimer_zaehler: usize,
-    eimer: [f32; 3],
+    eimer: [f32; 2],
+    eimer_g_min: f64,
     eimer_roh: f32,
     alt_eimer_laenge: usize,
     alt_eimer_zaehler: usize,
-    alt_eimer: [f32; 3],
+    alt_eimer: [f32; 2],
+    alt_eimer_g_min: f64,
+    // Stille-Schnellpfad (blockgrößen-invariant)
+    hat_signal: bool,
+    stille_proben: usize,
 }
 
 impl Limiter {
@@ -388,13 +422,15 @@ impl Limiter {
             huell_ring_g: ringe(basis_lang),
             nach: Nachbetonung::neu(sr),
             nach_faktor: [1.0; 2],
-            hoch: [KaskadeHoch::neu(sr), KaskadeHoch::neu(sr)],
-            runter: [KaskadeRunter::neu(sr), KaskadeRunter::neu(sr)],
-            hoch_sc: [KaskadeHoch::neu(sr), KaskadeHoch::neu(sr)],
-            oben: ringe(oben_lang),
-            oben_sc: ringe(oben_lang),
+            hoch: KaskadeHochStereo::neu(sr),
+            runter: KaskadeRunterStereo::neu(sr),
+            hoch_sc: KaskadeHochStereo::neu(sr),
+            oben: RingStereo::neu(oben_lang),
+            oben_sc: RingStereo::neu(oben_lang),
             trans_halten: halten(KASKADE_FAKTOR * la_max + 1),
-            trans_glatt: [Dreieck::neu(KASKADE_FAKTOR * la_max), Dreieck::neu(KASKADE_FAKTOR * la_max)],
+            trans_glatt: DreieckStereo::neu(KASKADE_FAKTOR * la_max),
+            trans_aktiv_rest: 0,
+            trans_aktiv_voll: 8,
             wache: [Wache::neu(sr), Wache::neu(sr)],
             ein_ring: ringe(latenz + 1),
             roh_ring: Ring::neu(latenz + 1),
@@ -406,11 +442,15 @@ impl Limiter {
             minderung_hoechst: 0.0,
             eimer_laenge: (sr * Verlauf::PUNKT_S).round().max(1.0) as usize,
             eimer_zaehler: 0,
-            eimer: [0.0; 3],
+            eimer: [0.0; 2],
+            eimer_g_min: 1.0,
             eimer_roh: 0.0,
             alt_eimer_laenge: (sr / 60.0).round().max(1.0) as usize,
             alt_eimer_zaehler: 0,
-            alt_eimer: [0.0; 3],
+            alt_eimer: [0.0; 2],
+            alt_eimer_g_min: 1.0,
+            hat_signal: false,
+            stille_proben: 0,
         };
         for k in 0..2 {
             l.spitze_halten[k].fenster(spitze_fenster);
@@ -433,15 +473,16 @@ impl Limiter {
         if stufen != self.stufen_aktiv {
             // andere Rate: Filter und alles bei der hohen Rate leeren
             self.stufen_aktiv = stufen;
+            self.hoch.zuruecksetzen();
+            self.runter.zuruecksetzen();
+            self.hoch_sc.zuruecksetzen();
+            self.oben.fuellen([0.0; 2]);
+            self.oben_sc.fuellen([0.0; 2]);
             for k in 0..2 {
-                self.hoch[k].zuruecksetzen();
-                self.runter[k].zuruecksetzen();
-                self.hoch_sc[k].zuruecksetzen();
-                self.oben[k].fuellen(0.0);
-                self.oben_sc[k].fuellen(0.0);
                 self.trans_halten[k].zuruecksetzen();
-                self.trans_glatt[k].fuellen(0.0);
             }
+            self.trans_glatt.fuellen([0.0; 2]);
+            self.trans_aktiv_rest = 0;
         }
         let n = 1usize << stufen;
         let la_regler = ((self.lookahead_ms.max(self.profil.halten_min_ms) * 0.001 * self.sr).round() as usize).min(self.la_max);
@@ -449,17 +490,21 @@ impl Limiter {
         // Haltezeit der Transientenstufe: mindestens ihre Vorausschau (sonst hielte der Deckel
         // nicht), je Stil auch länger
         let halten = la_trans.max(((self.profil.trans_halten_ms * 0.001 * self.sr * n as f64).round() as usize).min(n * self.la_max));
+        self.trans_aktiv_voll = halten + 1 + la_trans + 8;
         for k in 0..2 {
             self.huell_halten[k].fenster(la_regler + 1);
             self.trans_halten[k].fenster(halten + 1);
-            self.trans_glatt[k].spanne(la_trans);
+        }
+        self.trans_glatt.spanne(la_trans);
+        if self.trans_aktiv_rest > 0 {
+            self.trans_aktiv_rest = self.trans_aktiv_voll;
         }
     }
 
     /// Vorausschau der Transientenstufe in Samples der hohen Rate, wie eingestellt
     #[inline]
     fn la_trans(&self) -> usize {
-        self.trans_glatt[0].spanne_laenge()
+        self.trans_glatt.spanne_laenge()
     }
 
     /// Faktor hinter dem Deckel für 1:1 Abhören und Differenz abhören: nimmt Verstärkung
@@ -487,6 +532,179 @@ impl Limiter {
         self.wahre_spitze_hoechst = 0.0;
         self.spitze_hoechst = 0.0;
         self.minderung_hoechst = 0.0;
+    }
+
+    #[inline]
+    fn rampen_ruhen(&self) -> bool {
+        !self.gain.laeuft()
+            && !self.deckel.laeuft()
+            && !self.einheit_mix.laeuft()
+            && !self.differenz_mix.laeuft()
+            && !self.dc_mix.laeuft()
+            && !self.link_trans.laeuft()
+            && !self.link_rel.laeuft()
+    }
+
+    fn zustand_still(&self) -> bool {
+        if self.trans_aktiv_rest != 0 {
+            return false;
+        }
+        if !self.huell.ruht() || !self.nach.ruht() || !self.lautheit.filter_still() {
+            return false;
+        }
+        for k in 0..2 {
+            if self.dc[k].s.abs() >= 1.0e-18 || self.dc_sc[k].s.abs() >= 1.0e-18 {
+                return false;
+            }
+            if !self.wache[k].still() {
+                return false;
+            }
+            if self.profil.huellkurve {
+                if self.tief[k][0].z[0].abs() >= 1.0e-18
+                    || self.tief[k][0].z[1].abs() >= 1.0e-18
+                    || self.tief[k][1].z[0].abs() >= 1.0e-18
+                    || self.tief[k][1].z[1].abs() >= 1.0e-18
+                    || !self.phasen[k].still()
+                {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Filter- und Ringzustände sauber auf 0 setzen, ohne Lautheits-Histogramme/Verlauf zu löschen.
+    fn filter_leise_leeren(&mut self) {
+        self.dc = [DcHp::default(); 2];
+        self.dc_sc = [DcHp::default(); 2];
+        self.hoch.zuruecksetzen();
+        self.runter.zuruecksetzen();
+        self.hoch_sc.zuruecksetzen();
+        self.oben.fuellen([0.0; 2]);
+        self.oben_sc.fuellen([0.0; 2]);
+        for k in 0..2 {
+            self.spitze[k].zuruecksetzen();
+            self.tief[k][0].z = [0.0; 2];
+            self.tief[k][1].z = [0.0; 2];
+            self.phasen[k].zuruecksetzen();
+            self.huell_ring[k].fuellen(0.0);
+            self.spitze_halten[k].zuruecksetzen();
+            self.anf_ring[k].fuellen(0.0);
+            self.huell_halten[k].zuruecksetzen();
+            self.huell_ring_g[k].fuellen(1.0);
+            self.nach_faktor[k] = 1.0;
+            self.trans_halten[k].zuruecksetzen();
+            self.wache[k].zuruecksetzen();
+            self.ein_ring[k].fuellen(0.0);
+        }
+        self.trans_glatt.fuellen([0.0; 2]);
+        self.trans_aktiv_rest = 0;
+        self.roh_ring.fuellen(0.0);
+        self.huell.zuruecksetzen();
+        self.nach.zuruecksetzen();
+        self.lautheit.filter_leeren();
+    }
+
+    /// O(1)-Fortschritt von Lautheitsmesser und Verlaufs-Eimern über `m` stille Samples.
+    #[inline]
+    fn stille_vorruecken(&mut self, m: usize, pause: bool, anzeige: &Anzeige) {
+        if m == 0 {
+            return;
+        }
+        let az = &anzeige.limiter;
+        let mut rest = m;
+        while self.eimer_zaehler + rest >= self.eimer_laenge {
+            let schritt = self.eimer_laenge - self.eimer_zaehler;
+            rest -= schritt;
+            if !pause {
+                self.lautheit.vorruecken_stille(schritt);
+            }
+            let w = self.lautheit.werte();
+            let m_db = if self.eimer_g_min < 1.0 { -db(self.eimer_g_min) as f32 } else { 0.0 };
+            az.verlauf.schieben(VerlaufPunkt {
+                ein: self.eimer[0],
+                aus: self.eimer[1],
+                minderung_db: m_db,
+                lufs: w.momentan,
+                lufs_kurzzeit: w.kurzzeit,
+                lufs_integriert: w.integriert,
+                ein_roh: self.eimer_roh,
+            });
+            self.eimer_zaehler = 0;
+            self.eimer = [0.0; 2];
+            self.eimer_g_min = 1.0;
+            self.eimer_roh = 0.0;
+        }
+        self.eimer_zaehler += rest;
+        if !pause {
+            self.lautheit.vorruecken_stille(rest);
+        }
+
+        let mut alt_rest = m;
+        while self.alt_eimer_zaehler + alt_rest >= self.alt_eimer_laenge {
+            alt_rest -= self.alt_eimer_laenge - self.alt_eimer_zaehler;
+            let m_db = if self.alt_eimer_g_min < 1.0 { -db(self.alt_eimer_g_min) as f32 } else { 0.0 };
+            anzeige.limiter_verlauf.schieben(self.alt_eimer[0], self.alt_eimer[1], m_db);
+            self.alt_eimer_zaehler = 0;
+            self.alt_eimer = [0.0; 2];
+            self.alt_eimer_g_min = 1.0;
+        }
+        self.alt_eimer_zaehler += alt_rest;
+    }
+
+    fn anzeige_schreiben(
+        &mut self,
+        anzeige: &Anzeige,
+        n_os: usize,
+        sc_aktiv: bool,
+        block_g_min: f64,
+        letzte_g: [f64; 2],
+        block_tp: [f64; 2],
+        block_sp: [f64; 2],
+        block_ein: [f64; 2],
+    ) {
+        let az = &anzeige.limiter;
+        let block_minderung = if block_g_min < 1.0 { -db(block_g_min) } else { 0.0 };
+        let letzte_minderung = [
+            if letzte_g[0] < 1.0 { -db(letzte_g[0]) } else { 0.0 },
+            if letzte_g[1] < 1.0 { -db(letzte_g[1]) } else { 0.0 },
+        ];
+        self.minderung_hoechst = self.minderung_hoechst.max(block_minderung);
+        for k in 0..2 {
+            self.wahre_spitze_hoechst = self.wahre_spitze_hoechst.max(block_tp[k]);
+            self.spitze_hoechst = self.spitze_hoechst.max(block_sp[k]);
+            az.ein_spitze_db[k].anheben(db_f32(block_ein[k]));
+            az.aus_spitze_db[k].anheben(db_f32(block_sp[k]));
+            az.aus_wahre_spitze_db[k].anheben(db_f32(block_tp[k]));
+            az.minderung_db[k].setzen(letzte_minderung[k] as f32);
+        }
+        az.minderung_max_db.anheben(block_minderung as f32);
+        az.minderung_hoechst_db.setzen(self.minderung_hoechst as f32);
+        az.wahre_spitze_hoechst_db.setzen(db_f32(self.wahre_spitze_hoechst));
+        az.spitze_hoechst_db.setzen(db_f32(self.spitze_hoechst));
+        let w = self.lautheit.werte();
+        az.lufs_momentan.setzen(w.momentan);
+        az.lufs_kurzzeit.setzen(w.kurzzeit);
+        az.lufs_integriert.setzen(w.integriert);
+        az.lautheitsbereich_lu.setzen(w.bereich_lu);
+        az.lautheitsbereich_von_lufs.setzen(w.bereich_von);
+        az.lautheitsbereich_bis_lufs.setzen(w.bereich_bis);
+        az.lufs_momentan_hoechst.setzen(w.momentan_max);
+        az.lufs_kurzzeit_hoechst.setzen(w.kurzzeit_max);
+        az.kanal_momentan[0].setzen(w.kanal_momentan[0]);
+        az.kanal_momentan[1].setzen(w.kanal_momentan[1]);
+        az.mess_sekunden.setzen(w.sekunden);
+        az.latenz_samples.store(self.latenz as u32, Ordering::Relaxed);
+        az.faktor.store(n_os as u32, Ordering::Relaxed);
+        az.sidechain_aktiv.store(sc_aktiv, Ordering::Relaxed);
+        // gemeinsame und frühere Felder
+        anzeige.minderung_db.setzen(letzte_minderung[0].max(letzte_minderung[1]) as f32);
+        anzeige.minderung_max_db.anheben(block_minderung as f32);
+        if block_minderung > 0.05 {
+            anzeige.limiter_aktiv.store(true, Ordering::Relaxed);
+        }
+        anzeige.limiter_tp_db.anheben(db_f32(block_tp[0].max(block_tp[1])));
+        anzeige.limiter_lufs_kurz.setzen(w.kurzzeit);
     }
 }
 
@@ -586,39 +804,69 @@ impl Geraet for Limiter {
             self.ruecksetz_gesehen = stand;
             self.messung_zuruecksetzen();
         }
+        if n_block == 0 {
+            return;
+        }
         let pause = az.lautheit_pause.load(Ordering::Relaxed);
         let sc = if self.sidechain_an { sidechain.filter(|[a, b]| a.len() >= n_block && b.len() >= n_block) } else { None };
         let lage = self.lagen[self.stufen_aktiv];
         let (stufen, n) = (lage.stufen, lage.n);
+        let dither_skala = self.dither.bits().map(|b| (1u64 << (b - 1)) as f64);
+
+        // O(1)-Stille-Schnellpfad (blockgrößen-invariant, ohne Dither)
+        let mut start = 0usize;
+        if !self.hat_signal && dither_skala.is_none() && self.rampen_ruhen() {
+            let mut still_bis = n_block;
+            for i in 0..n_block {
+                let sc_still = match sc {
+                    Some([a, b]) => a[i] == 0.0 && b[i] == 0.0,
+                    None => true,
+                };
+                if l[i] != 0.0 || r[i] != 0.0 || !sc_still {
+                    still_bis = i;
+                    break;
+                }
+            }
+            if still_bis > 0 {
+                self.stille_vorruecken(still_bis, pause, anzeige);
+                l[..still_bis].fill(0.0);
+                r[..still_bis].fill(0.0);
+                if still_bis == n_block {
+                    self.anzeige_schreiben(anzeige, n, sc.is_some(), 1.0, [1.0; 2], [0.0; 2], [0.0; 2], [0.0; 2]);
+                    return;
+                }
+                start = still_bis;
+            }
+            self.hat_signal = true;
+            self.stille_proben = 0;
+        }
+
         let la_trans = self.la_trans();
         let tp = self.true_peak;
         let huellkurve = self.profil.huellkurve;
         let ziel = self.ziel();
-        // (bezogen auf das Ziel und, bei True Peak, auf das, was Anhang 2 bei tiefen Tönen mehr liest)
         let ziel_kehrwert = if tp { self.anhang2_tief / ziel } else { 1.0 / ziel };
         let wachart = if tp { Wachart::WahreSpitze } else { Wachart::Sample };
-        let dither_skala = self.dither.bits().map(|b| (1u64 << (b - 1)) as f64);
-        // Abgriffe
         let det_verzug = lage.abgriff - la_trans;
-        // Vorausschau in ganzen Samples der Basisrate, abgerundet: die Anforderung der Basisrate
-        // wird nie zu spät gelesen
         let anf_verzug = lage.anf_verzug - la_trans / n;
-        // Mit Überabtastung sieht die Transientenstufe die Samples der hohen Rate selbst. Die
-        // Spitze der Basisrate zählt dann zusätzlich nur bei True Peak und wenn die Vorausschau
-        // mindestens zwei Samples der Basisrate glättet (sonst wäre sie eine Treppe im Signal).
         let ohne_basis = stufen > 0 && (!tp || la_trans < 2 * n);
         let kopplung_nur_rest = self.profil.kopplung_nur_rest();
         let nach_an = self.nach.aktiv();
+        let trans_aktiv_voll = self.trans_aktiv_voll;
+        let stille_schwelle = self.latenz + 128;
 
-        let mut block_minderung = 0.0f64;
-        let mut letzte_minderung = [0.0f64; 2];
+        let mut block_g_min = 1.0f64;
+        let mut letzte_g = [1.0f64; 2];
         let mut block_tp = [0.0f64; 2];
         let mut block_sp = [0.0f64; 2];
         let mut block_ein = [0.0f64; 2];
 
-        for i in 0..n_block {
+        let mut i = start;
+        while i < n_block {
             // 1. Selbstheilung, DC-Filter, Verstärkung
-            let mut x = [if l[i].is_finite() { l[i] as f64 } else { 0.0 }, if r[i].is_finite() { r[i] as f64 } else { 0.0 }];
+            let l_raw = l[i];
+            let r_raw = r[i];
+            let mut x = [if l_raw.is_finite() { l_raw as f64 } else { 0.0 }, if r_raw.is_finite() { r_raw as f64 } else { 0.0 }];
             let dc = self.dc_mix.weiter();
             let g_ein = self.gain.weiter();
             let mut roh = 0.0f64;
@@ -626,31 +874,27 @@ impl Geraet for Limiter {
                 let hp = self.dc[k].schritt(x[k], self.dc_g);
                 let ohne_dc = x[k] + (hp - x[k]) * dc;
                 roh = roh.max(ohne_dc.abs());
-                // (Nachbetonung: gehört zum Signal vor dem Limiter, er begrenzt auch sie)
                 x[k] = ohne_dc * g_ein * self.nach_faktor[k];
             }
-            // Schlüssel: das Signal selbst oder die Sidechain (gleich behandelt)
             let mut key = x;
+            let mut sc_zero = true;
             if let Some([a, b]) = sc {
-                let roh = [if a[i].is_finite() { a[i] as f64 } else { 0.0 }, if b[i].is_finite() { b[i] as f64 } else { 0.0 }];
+                let al = a[i];
+                let br = b[i];
+                sc_zero = al == 0.0 && br == 0.0;
+                let roh_sc = [if al.is_finite() { al as f64 } else { 0.0 }, if br.is_finite() { br as f64 } else { 0.0 }];
                 for k in 0..2 {
-                    let hp = self.dc_sc[k].schritt(roh[k], self.dc_g);
-                    key[k] = (roh[k] + (hp - roh[k]) * dc) * g_ein;
+                    let hp = self.dc_sc[k].schritt(roh_sc[k], self.dc_g);
+                    key[k] = (roh_sc[k] + (hp - roh_sc[k]) * dc) * g_ein;
                 }
             }
 
-            // 2. Spitze des Schlüssels bei der Basisrate (gilt für das Stück ab dem Sample, das
-            //    VERZUG zurückliegt), Anforderung für beide Stufen
+            // 2. Spitze des Schlüssels bei der Basisrate
             let link_r = self.link_rel.weiter();
             let link_t = self.link_trans.weiter();
             let mut v_db = [0.0f64; 2];
             for k in 0..2 {
                 let mut p = if tp { self.spitze[k].schritt(key[k]) } else { self.spitze[k].schritt_nur_sample(key[k]) };
-                // Klirrarme Stile: Die Hüllkurve des Tieftonanteils (unter 700 Hz), zeitgleich
-                // zur Spitze und begrenzt auf die Spitze der letzten 30 ms, füllt die Lücken
-                // zwischen den Halbwellen eines tiefen Tons. Für ihn ist die Anforderung damit
-                // vom ersten Zyklus an konstant. Töne darüber hält die Transientenstufe selbst
-                // (`trans_halten_ms`); dichte Musik gibt sie zwischen den Spitzen wieder frei.
                 if huellkurve {
                     let tief = self.tief[k][0].schritt(key[k]);
                     let tief = self.tief[k][1].schritt(tief);
@@ -660,41 +904,33 @@ impl Geraet for Limiter {
                     p = p.max((e_alt * HUELLKURVE_RAND).min(gehalten));
                 }
                 let p = p * ziel_kehrwert;
-                // Für die Transientenstufe: ohne Überabtastung ist das ihr Detektor; mit
-                // Überabtastung liest er einen Ton unabhängig von der Lage der Samples gleich,
-                // was die Samples der hohen Rate bei 2× und 4× nicht tun. Beim harten Abschneiden
-                // mit Überabtastung kommt von hier nichts: Eine Treppe im Takt der Basisrate
-                // würde zurückfalten, was die Überabtastung gewinnt.
                 self.anf_ring[k].schreiben(if p > 1.0 && !ohne_basis { 1.0 - 1.0 / p } else { 0.0 });
                 let u = if p > 1.0 { db(p) } else { 0.0 };
                 v_db[k] = self.huell_halten[k].schritt(u);
             }
-            // 3. Hüllstufe (Kanäle über die Anforderung gekoppelt)
+            // 3. Hüllstufe
             let v_max = v_db[0].max(v_db[1]);
             for k in 0..2 {
                 let v = v_db[k] + (v_max - v_db[k]) * link_r;
                 let s = self.huell.schritt(k, v);
                 self.huell_ring_g[k].schreiben(if s > 0.0 { (-s * (std::f64::consts::LN_10 / 20.0)).exp() } else { 1.0 });
                 if nach_an {
-                    // was die Transientenstufe allein trägt: Anforderung minus Hüllstufe
                     let b = self.nach.schritt(k, v - s);
                     self.nach_faktor[k] = if b > 0.0 { (b * (std::f64::consts::LN_10 / 20.0)).exp() } else { 1.0 };
                 }
             }
 
-            // 4. hoch tasten
-            let mut oben = [[0.0f64; KASKADE_FAKTOR]; 2];
-            let mut oben_sc = [[0.0f64; KASKADE_FAKTOR]; 2];
-            for k in 0..2 {
-                if stufen > 0 {
-                    self.hoch[k].schritt(x[k], stufen, &mut oben[k]);
-                    if sc.is_some() {
-                        self.hoch_sc[k].schritt(key[k], stufen, &mut oben_sc[k]);
-                    }
-                } else {
-                    oben[k][0] = x[k];
-                    oben_sc[k][0] = key[k];
+            // 4. hoch tasten (Stereo-gepaart, SIMD-FIR)
+            let mut oben = [[0.0f64; 2]; KASKADE_FAKTOR];
+            let mut oben_sc = [[0.0f64; 2]; KASKADE_FAKTOR];
+            if stufen > 0 {
+                self.hoch.schritt(x, stufen, &mut oben);
+                if sc.is_some() {
+                    self.hoch_sc.schritt(key, stufen, &mut oben_sc);
                 }
+            } else {
+                oben[0] = x;
+                oben_sc[0] = key;
             }
             // Anforderung der Basisrate am Detektor und Hüllstufe an der Verstärkung
             let mut anf_basis = [0.0f64; 2];
@@ -702,75 +938,90 @@ impl Geraet for Limiter {
             for k in 0..2 {
                 anf_basis[k] = self.anf_ring[k].alt(anf_verzug);
                 if n > 1 {
-                    // Die Samples der hohen Rate eines Schritts fallen in bis zu drei Stücke der
-                    // Basisrate (Bruchteile der Laufzeit): alle drei zählen
                     anf_basis[k] = anf_basis[k].max(self.anf_ring[k].alt(anf_verzug - 1)).max(self.anf_ring[k].alt(anf_verzug - 2));
                 }
-                // Werte für die Samples κ − 1, κ, κ + 1 um die Verstärkung herum
                 huell[k] = [self.huell_ring_g[k].alt(lage.huell_verzug + 1), self.huell_ring_g[k].alt(lage.huell_verzug), self.huell_ring_g[k].alt(lage.huell_verzug - 1)];
             }
             // 5. hohe Rate: Transientenstufe, Minimum mit der Hüllstufe, Verstärkung
             let inv_n = 1.0 / n as f64;
             let mut g_min = [1.0f64; 2];
+            let koppeln = kopplung_nur_rest && link_t > 0.0;
+            let huell_eins = huell[0][0] == 1.0 && huell[0][1] == 1.0 && huell[0][2] == 1.0
+                && huell[1][0] == 1.0 && huell[1][1] == 1.0 && huell[1][2] == 1.0;
+            let d_pos = [huell[0][2] - huell[0][1], huell[1][2] - huell[1][1]];
+            let d_neg = [huell[0][0] - huell[0][1], huell[1][0] - huell[1][1]];
             for j in 0..n {
-                let mut m = [0.0f64; 2];
-                for k in 0..2 {
-                    self.oben[k].schreiben(oben[k][j]);
-                    let schluessel = if sc.is_some() {
-                        self.oben_sc[k].schreiben(oben_sc[k][j]);
-                        self.oben_sc[k].alt(det_verzug)
-                    } else {
-                        self.oben[k].alt(det_verzug)
-                    };
-                    let p = schluessel.abs() * ziel_kehrwert;
-                    m[k] = if p > 1.0 { 1.0 - 1.0 / p } else { 0.0 }.max(anf_basis[k]);
-                }
-                // Hüllstufe an dieser Stelle zwischen zwei Samples der Basisrate
-                let lage_bruch = j as f64 * inv_n - lage.huell_bruch;
-                let mut g_huell = [1.0f64; 2];
-                for k in 0..2 {
-                    let h = &huell[k];
-                    g_huell[k] = if lage_bruch >= 0.0 { h[1] + (h[2] - h[1]) * lage_bruch } else { h[1] + (h[0] - h[1]) * (-lage_bruch) };
-                }
-                // Kopplung der Transientenstufe. Klassische Stile: die ganze Anforderung des
-                // anderen Kanals. Klirrarme Stile: nur der Teil, den dessen Hüllstufe noch nicht
-                // trägt (siehe `StilProfil::kopplung_nur_rest`)
-                let rest = if kopplung_nur_rest && link_t > 0.0 {
-                    [
-                        if m[0] > 0.0 || g_huell[0] < 1.0 { (1.0 - (1.0 - m[0]) / g_huell[0]).max(0.0) } else { 0.0 },
-                        if m[1] > 0.0 || g_huell[1] < 1.0 { (1.0 - (1.0 - m[1]) / g_huell[1]).max(0.0) } else { 0.0 },
-                    ]
+                self.oben.schreiben(oben[j]);
+                let schluessel = if sc.is_some() {
+                    self.oben_sc.schreiben(oben_sc[j]);
+                    self.oben_sc.alt(det_verzug)
                 } else {
-                    [0.0, 0.0]
+                    self.oben.alt(det_verzug)
                 };
-                for k in 0..2 {
-                    // … zusätzlich zu dem, was die eigene Hüllstufe schon wegnimmt (die beiden
-                    // Stufen wirken über das Minimum; für den gekoppelten Kanal muss der Rest
-                    // deshalb auf seine Hüllstufe aufsetzen)
-                    let gekoppelt = if !kopplung_nur_rest {
-                        m[1 - k]
-                    } else if rest[1 - k] > 0.0 {
-                        1.0 - g_huell[k] * (1.0 - rest[1 - k])
+                let p0 = schluessel[0].abs() * ziel_kehrwert;
+                let p1 = schluessel[1].abs() * ziel_kehrwert;
+                let m0 = if p0 > 1.0 { 1.0 - 1.0 / p0 } else { 0.0 }.max(anf_basis[0]);
+                let m1 = if p1 > 1.0 { 1.0 - 1.0 / p1 } else { 0.0 }.max(anf_basis[1]);
+                let g_huell = if huell_eins {
+                    [1.0, 1.0]
+                } else {
+                    let lage_bruch = j as f64 * inv_n - lage.huell_bruch;
+                    if lage_bruch >= 0.0 {
+                        [huell[0][1] + d_pos[0] * lage_bruch, huell[1][1] + d_pos[1] * lage_bruch]
                     } else {
-                        0.0
+                        let b = -lage_bruch;
+                        [huell[0][1] + d_neg[0] * b, huell[1][1] + d_neg[1] * b]
+                    }
+                };
+                let sig = self.oben.alt(lage.abgriff);
+                let g = if m0 == 0.0 && m1 == 0.0 && self.trans_aktiv_rest == 0 {
+                    g_huell
+                } else {
+                    let (mk0, mk1) = if link_t == 0.0 {
+                        (m0, m1)
+                    } else if !kopplung_nur_rest {
+                        (m0 + (m0.max(m1) - m0) * link_t, m1 + (m1.max(m0) - m1) * link_t)
+                    } else {
+                        // Exakte Bedingung `1 - m < g_huell` spart alle 64 Divisionen/Sample im Release bei 32× OS
+                        let r0 = if koppeln && 1.0 - m0 < g_huell[0] { 1.0 - (1.0 - m0) / g_huell[0] } else { 0.0 };
+                        let r1 = if koppeln && 1.0 - m1 < g_huell[1] { 1.0 - (1.0 - m1) / g_huell[1] } else { 0.0 };
+                        let g0 = if r1 > 0.0 { 1.0 - g_huell[0] * (1.0 - r1) } else { 0.0 };
+                        let g1 = if r0 > 0.0 { 1.0 - g_huell[1] * (1.0 - r0) } else { 0.0 };
+                        (m0 + (m0.max(g0) - m0) * link_t, m1 + (m1.max(g1) - m1) * link_t)
                     };
-                    let mk = m[k] + (m[k].max(gekoppelt) - m[k]) * link_t;
-                    let g_t = 1.0 - self.trans_glatt[k].schritt(self.trans_halten[k].schritt(mk));
-                    let g_h = g_huell[k];
-                    let g = g_t.min(g_h);
-                    g_min[k] = g_min[k].min(g);
-                    oben[k][j] = self.oben[k].alt(lage.abgriff) * g;
-                }
+                    let g_t = if mk0 > 0.0 || mk1 > 0.0 {
+                        self.trans_aktiv_rest = trans_aktiv_voll;
+                        let h = [self.trans_halten[0].schritt(mk0), self.trans_halten[1].schritt(mk1)];
+                        let v = self.trans_glatt.schritt(h);
+                        [1.0 - v[0], 1.0 - v[1]]
+                    } else if self.trans_aktiv_rest > 0 {
+                        self.trans_aktiv_rest -= 1;
+                        let h = [self.trans_halten[0].schritt(0.0), self.trans_halten[1].schritt(0.0)];
+                        let v = self.trans_glatt.schritt(h);
+                        if self.trans_aktiv_rest == 0 {
+                            self.trans_halten[0].zuruecksetzen();
+                            self.trans_halten[1].zuruecksetzen();
+                            self.trans_glatt.fuellen([0.0; 2]);
+                        }
+                        [1.0 - v[0], 1.0 - v[1]]
+                    } else {
+                        [1.0, 1.0]
+                    };
+                    [g_t[0].min(g_huell[0]), g_t[1].min(g_huell[1])]
+                };
+                g_min[0] = g_min[0].min(g[0]);
+                g_min[1] = g_min[1].min(g[1]);
+                oben[j] = [sig[0] * g[0], sig[1] * g[1]];
             }
             // 6. herunter tasten, Wachstufe, Deckel, Dither
             let deckel = self.deckel.weiter();
             let einheit = self.einheit_mix.weiter();
             let differenz = self.differenz_mix.weiter();
+            let unten = if stufen > 0 { self.runter.schritt(&oben, stufen) } else { oben[0] };
             let mut y = [0.0f64; 2];
             let mut tp_aus = [0.0f64; 2];
             for k in 0..2 {
-                let unten = if stufen > 0 { self.runter[k].schritt(&oben[k], stufen) } else { oben[k][0] };
-                let (w, p) = self.wache[k].schritt(unten, wachart, ziel);
+                let (w, p) = self.wache[k].schritt(unten[k], wachart, ziel);
                 let mut v = w.clamp(-ziel, ziel) * deckel;
                 if let Some(skala) = dither_skala {
                     v = self.dither_z[k].schritt(v, skala, self.dither_form);
@@ -791,10 +1042,12 @@ impl Geraet for Limiter {
                 (y[0] + (ein[0] * deckel - 2.0 * y[0]) * differenz) * einheit,
                 (y[1] + (ein[1] * deckel - 2.0 * y[1]) * differenz) * einheit,
             ];
-            l[i] = aus[0] as f32;
-            r[i] = aus[1] as f32;
+            let out_l = aus[0] as f32;
+            let out_r = aus[1] as f32;
+            l[i] = out_l;
+            r[i] = out_r;
 
-            // 8. Messung am Ausgang vor 1:1 und Differenz (linear akkumulieren, `log10` nur bei Bedarf)
+            // 8. Messung am Ausgang vor 1:1 und Differenz (linear akkumulieren; `log10` nur am Eimer-/Blockende!)
             if !pause {
                 self.lautheit.schritt(y[0], y[1]);
             }
@@ -804,80 +1057,86 @@ impl Geraet for Limiter {
                 block_ein[k] = block_ein[k].max(ein[k].abs());
             }
             let g_beide = g_min[0].min(g_min[1]);
-            let m_beide = if g_beide < 1.0 { -db(g_beide) } else { 0.0 };
-            letzte_minderung = if g_min[0] < 1.0 || g_min[1] < 1.0 {
-                [if g_min[0] < 1.0 { -db(g_min[0]) } else { 0.0 }, if g_min[1] < 1.0 { -db(g_min[1]) } else { 0.0 }]
-            } else {
-                [0.0, 0.0]
-            };
-            block_minderung = block_minderung.max(m_beide);
+            letzte_g = g_min;
+            block_g_min = block_g_min.min(g_beide);
             let ein_beide = ein[0].abs().max(ein[1].abs()) as f32;
             let aus_beide = if tp { tp_aus[0].max(tp_aus[1]) } else { y[0].abs().max(y[1].abs()) } as f32;
             self.eimer[0] = self.eimer[0].max(ein_beide);
             self.eimer[1] = self.eimer[1].max(aus_beide);
-            self.eimer[2] = self.eimer[2].max(m_beide as f32);
+            self.eimer_g_min = self.eimer_g_min.min(g_beide);
             self.eimer_roh = self.eimer_roh.max(ein_roh);
             self.eimer_zaehler += 1;
             if self.eimer_zaehler >= self.eimer_laenge {
                 let w = self.lautheit.werte();
-                az.verlauf.schieben(VerlaufPunkt { ein: self.eimer[0], aus: self.eimer[1], minderung_db: self.eimer[2], lufs: w.momentan, lufs_kurzzeit: w.kurzzeit, lufs_integriert: w.integriert, ein_roh: self.eimer_roh });
+                let m_db = if self.eimer_g_min < 1.0 { -db(self.eimer_g_min) as f32 } else { 0.0 };
+                az.verlauf.schieben(VerlaufPunkt { ein: self.eimer[0], aus: self.eimer[1], minderung_db: m_db, lufs: w.momentan, lufs_kurzzeit: w.kurzzeit, lufs_integriert: w.integriert, ein_roh: self.eimer_roh });
                 self.eimer_zaehler = 0;
-                self.eimer = [0.0; 3];
+                self.eimer = [0.0; 2];
+                self.eimer_g_min = 1.0;
                 self.eimer_roh = 0.0;
             }
             self.alt_eimer[0] = self.alt_eimer[0].max(ein_beide);
             self.alt_eimer[1] = self.alt_eimer[1].max(aus_beide);
-            self.alt_eimer[2] = self.alt_eimer[2].max(m_beide as f32);
+            self.alt_eimer_g_min = self.alt_eimer_g_min.min(g_beide);
             self.alt_eimer_zaehler += 1;
             if self.alt_eimer_zaehler >= self.alt_eimer_laenge {
-                anzeige.limiter_verlauf.schieben(self.alt_eimer[0], self.alt_eimer[1], self.alt_eimer[2]);
+                let m_db = if self.alt_eimer_g_min < 1.0 { -db(self.alt_eimer_g_min) as f32 } else { 0.0 };
+                anzeige.limiter_verlauf.schieben(self.alt_eimer[0], self.alt_eimer[1], m_db);
                 self.alt_eimer_zaehler = 0;
-                self.alt_eimer = [0.0; 3];
+                self.alt_eimer = [0.0; 2];
+                self.alt_eimer_g_min = 1.0;
             }
+
+            // Übergang in den O(1)-Stille-Schnellpfad auf exaktem Sample-Index (blockgrößen-invariant)
+            if dither_skala.is_none() && l_raw == 0.0 && r_raw == 0.0 && sc_zero && out_l == 0.0 && out_r == 0.0 && g_beide == 1.0 {
+                self.stille_proben += 1;
+                if self.stille_proben >= stille_schwelle && self.rampen_ruhen() && self.zustand_still() {
+                    self.filter_leise_leeren();
+                    self.hat_signal = false;
+                    self.stille_proben = 0;
+                    i += 1;
+                    if i < n_block {
+                        let mut still_bis = n_block;
+                        for j in i..n_block {
+                            let sc_s = match sc {
+                                Some([a, b]) => a[j] == 0.0 && b[j] == 0.0,
+                                None => true,
+                            };
+                            if l[j] != 0.0 || r[j] != 0.0 || !sc_s {
+                                still_bis = j;
+                                break;
+                            }
+                        }
+                        if still_bis > i {
+                            self.stille_vorruecken(still_bis - i, pause, anzeige);
+                            l[i..still_bis].fill(0.0);
+                            r[i..still_bis].fill(0.0);
+                            letzte_g = [1.0; 2];
+                            i = still_bis;
+                        }
+                        if i < n_block {
+                            self.hat_signal = true;
+                        }
+                    }
+                    continue;
+                }
+            } else {
+                self.stille_proben = 0;
+            }
+            i += 1;
         }
 
-        // Anzeige je Block
-        self.minderung_hoechst = self.minderung_hoechst.max(block_minderung);
-        for k in 0..2 {
-            self.wahre_spitze_hoechst = self.wahre_spitze_hoechst.max(block_tp[k]);
-            self.spitze_hoechst = self.spitze_hoechst.max(block_sp[k]);
-            az.ein_spitze_db[k].anheben(db_f32(block_ein[k]));
-            az.aus_spitze_db[k].anheben(db_f32(block_sp[k]));
-            az.aus_wahre_spitze_db[k].anheben(db_f32(block_tp[k]));
-            az.minderung_db[k].setzen(letzte_minderung[k] as f32);
-        }
-        az.minderung_max_db.anheben(block_minderung as f32);
-        az.minderung_hoechst_db.setzen(self.minderung_hoechst as f32);
-        az.wahre_spitze_hoechst_db.setzen(db_f32(self.wahre_spitze_hoechst));
-        az.spitze_hoechst_db.setzen(db_f32(self.spitze_hoechst));
-        let w = self.lautheit.werte();
-        az.lufs_momentan.setzen(w.momentan);
-        az.lufs_kurzzeit.setzen(w.kurzzeit);
-        az.lufs_integriert.setzen(w.integriert);
-        az.lautheitsbereich_lu.setzen(w.bereich_lu);
-        az.lautheitsbereich_von_lufs.setzen(w.bereich_von);
-        az.lautheitsbereich_bis_lufs.setzen(w.bereich_bis);
-        az.lufs_momentan_hoechst.setzen(w.momentan_max);
-        az.lufs_kurzzeit_hoechst.setzen(w.kurzzeit_max);
-        az.kanal_momentan[0].setzen(w.kanal_momentan[0]);
-        az.kanal_momentan[1].setzen(w.kanal_momentan[1]);
-        az.mess_sekunden.setzen(w.sekunden);
-        az.latenz_samples.store(self.latenz as u32, Ordering::Relaxed);
-        az.faktor.store(n as u32, Ordering::Relaxed);
-        az.sidechain_aktiv.store(sc.is_some(), Ordering::Relaxed);
-        // gemeinsame und frühere Felder
-        anzeige.minderung_db.setzen(letzte_minderung[0].max(letzte_minderung[1]) as f32);
-        anzeige.minderung_max_db.anheben(block_minderung as f32);
-        if block_minderung > 0.05 {
-            anzeige.limiter_aktiv.store(true, Ordering::Relaxed);
-        }
-        anzeige.limiter_tp_db.anheben(db_f32(block_tp[0].max(block_tp[1])));
-        anzeige.limiter_lufs_kurz.setzen(w.kurzzeit);
+        self.anzeige_schreiben(anzeige, n, sc.is_some(), block_g_min, letzte_g, block_tp, block_sp, block_ein);
     }
 
     fn zuruecksetzen(&mut self) {
         self.dc = [DcHp::default(); 2];
         self.dc_sc = [DcHp::default(); 2];
+        self.hoch.zuruecksetzen();
+        self.runter.zuruecksetzen();
+        self.hoch_sc.zuruecksetzen();
+        self.oben.fuellen([0.0; 2]);
+        self.oben_sc.fuellen([0.0; 2]);
         for k in 0..2 {
             self.spitze[k].zuruecksetzen();
             self.tief[k][0].z = [0.0; 2];
@@ -889,17 +1148,13 @@ impl Geraet for Limiter {
             self.huell_halten[k].zuruecksetzen();
             self.huell_ring_g[k].fuellen(1.0);
             self.nach_faktor[k] = 1.0;
-            self.hoch[k].zuruecksetzen();
-            self.runter[k].zuruecksetzen();
-            self.hoch_sc[k].zuruecksetzen();
-            self.oben[k].fuellen(0.0);
-            self.oben_sc[k].fuellen(0.0);
             self.trans_halten[k].zuruecksetzen();
-            self.trans_glatt[k].fuellen(0.0);
             self.wache[k].zuruecksetzen();
             self.ein_ring[k].fuellen(0.0);
             self.dither_z[k].zuruecksetzen();
         }
+        self.trans_glatt.fuellen([0.0; 2]);
+        self.trans_aktiv_rest = 0;
         self.roh_ring.fuellen(0.0);
         self.eimer_roh = 0.0;
         self.huell.zuruecksetzen();
@@ -909,8 +1164,12 @@ impl Geraet for Limiter {
         self.spitze_hoechst = 0.0;
         self.minderung_hoechst = 0.0;
         self.eimer_zaehler = 0;
-        self.eimer = [0.0; 3];
+        self.eimer = [0.0; 2];
+        self.eimer_g_min = 1.0;
         self.alt_eimer_zaehler = 0;
-        self.alt_eimer = [0.0; 3];
+        self.alt_eimer = [0.0; 2];
+        self.alt_eimer_g_min = 1.0;
+        self.hat_signal = false;
+        self.stille_proben = 0;
     }
 }

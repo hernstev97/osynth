@@ -142,6 +142,11 @@ impl Adaa1 {
     pub fn zuruecksetzen(&mut self) {
         *self = Adaa1::default();
     }
+
+    #[inline]
+    pub fn still(&self) -> bool {
+        self.x1.abs() < 1.0e-18 && self.f1.abs() < 1.0e-18
+    }
 }
 
 /// Hebt den Höhenabfall von [`Adaa1`] im linearen Bereich wieder auf: ein einpoliges Glied
@@ -173,6 +178,11 @@ impl AdaaAusgleich {
         if self.y1.abs() < 1.0e-30 {
             self.y1 = 0.0;
         }
+    }
+
+    #[inline]
+    pub fn still(&self) -> bool {
+        self.y1.abs() < 1.0e-18
     }
 }
 

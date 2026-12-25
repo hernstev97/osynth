@@ -177,7 +177,10 @@ fn kurven_editor(ui: &mut Ui, rect: Rect, id: Id, e: &mut LfoEinstellung, u: &Um
     }
 
     // --- 2. Kurvenfläche & scharfe A-Linie-Kontur
-    if e.punkte.len() < 2 {
+    let unsauber = e.punkte.len() < 2
+        || e.punkte.iter().any(|pt| !pt.x.is_finite() || !pt.y.is_finite() || !pt.krumm.is_finite() || !(0.0..=1.0).contains(&pt.x))
+        || !e.punkte.windows(2).all(|w| w[0].x <= w[1].x);
+    if unsauber {
         e.kurve_bereinigen();
     }
     let stuetzen_n = ((innen.width() / 2.0).ceil() as usize).clamp(96, 512);
@@ -290,8 +293,9 @@ fn kurven_editor(ui: &mut Ui, rect: Rect, id: Id, e: &mut LfoEinstellung, u: &Um
                 } else if i == last {
                     e.punkte[i].x = 1.0;
                 } else {
-                    let min_x = e.punkte[i - 1].x;
-                    let max_x = e.punkte[i + 1].x;
+                    let x_a = if e.punkte[i - 1].x.is_finite() { e.punkte[i - 1].x.clamp(0.0, 1.0) } else { 0.0 };
+                    let x_b = if e.punkte[i + 1].x.is_finite() { e.punkte[i + 1].x.clamp(0.0, 1.0) } else { 1.0 };
+                    let (min_x, max_x) = if x_a <= x_b { (x_a, x_b) } else { (x_b, x_a) };
                     e.punkte[i].x = einrasten_x(px_zu_x(m.x), e.raster_schritte, frei).clamp(min_x, max_x);
                 }
                 e.preset_name.clear();

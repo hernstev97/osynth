@@ -238,7 +238,7 @@ fn phase_bei_1k(h: &[f64], fs: f64, latenz: usize) -> f64 {
     let n = h.len().next_power_of_two().max(1024);
     let mut buf: Vec<rustfft::num_complex::Complex<f64>> = h.iter().map(|&v| rustfft::num_complex::Complex::new(if v.is_finite() { v } else { 0.0 }, 0.0)).collect();
     buf.resize(n, rustfft::num_complex::Complex::new(0.0, 0.0));
-    rustfft::FftPlanner::<f64>::new().plan_fft_forward(n).process(&mut buf);
+    crate::analyse::fft_plan_vorwaerts(n).process(&mut buf);
     let k = ((1000.0 * n as f64 / fs).round() as usize).clamp(1, n / 2 - 1);
     let rest = (k as u64 * latenz as u64) % n as u64;
     let winkel = 2.0 * PI * rest as f64 / n as f64;
@@ -246,11 +246,74 @@ fn phase_bei_1k(h: &[f64], fs: f64, latenz: usize) -> f64 {
     crate::wickeln(gedreht.im.atan2(gedreht.re).to_degrees())
 }
 
+fn md_feld(s: &str) -> String {
+    let basis = crate::ausgabe::zahl::md(&s.replace('\\', "\\\\"));
+    let chars: Vec<char> = basis.chars().collect();
+    let mut out = String::with_capacity(basis.len());
+    for (i, &c) in chars.iter().enumerate() {
+        match c {
+            '[' | ']' => {
+                out.push('\\');
+                out.push(c);
+            }
+            '<' if chars
+                .get(i + 1)
+                .is_some_and(|n| n.is_ascii_alphabetic() || matches!(n, '/' | '!' | '?')) =>
+            {
+                out.push('\\');
+                out.push('<');
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn md_code(s: &str) -> String {
+    let sauber = s.replace(['\n', '\r'], " ");
+    let mut max_run = 0usize;
+    let mut run = 0usize;
+    for b in sauber.bytes() {
+        if b == b'`' {
+            run += 1;
+            max_run = max_run.max(run);
+        } else {
+            run = 0;
+        }
+    }
+    let fence = "`".repeat(max_run + 1);
+    if sauber.starts_with('`') || sauber.ends_with('`') || (sauber.starts_with(' ') && sauber.ends_with(' ')) {
+        format!("{fence} {sauber} {fence}")
+    } else {
+        format!("{fence}{sauber}{fence}")
+    }
+}
+
+fn md_bild_url(pfad: &str) -> String {
+    let mut out = String::with_capacity(pfad.len());
+    let mut fuehrend = true;
+    for &b in pfad.as_bytes() {
+        let erlaubt = b.is_ascii_alphanumeric()
+            || matches!(b, b'.' | b'_' | b'-')
+            || (b == b'/' && !fuehrend);
+        if erlaubt {
+            out.push(b as char);
+            fuehrend = false;
+        } else {
+            let _ = write!(out, "%{b:02X}");
+            if b != b'/' {
+                fuehrend = false;
+            }
+        }
+    }
+    out
+}
+
 fn abnahme_md(b: &AbnahmeBericht, zipper_grenze_dbfs: f64, zipper_ueberhoehung_db: f64) -> String {
     let mut s = String::new();
     let status = if b.bestanden { "BESTANDEN" } else { "NICHT BESTANDEN" };
-    let _ = writeln!(s, "# Abnahme-Gate: {} — **{status}**\n", b.kandidat_name);
-    let _ = writeln!(s, "- Kandidat: `{}`", b.kandidat_spec);
+    let _ = writeln!(s, "# Abnahme-Gate: {} — **{status}**\n", md_feld(&b.kandidat_name));
+    let _ = writeln!(s, "- Kandidat: {}", md_code(&b.kandidat_spec));
     let _ = writeln!(s, "- Abtastraten: {} Hz", b.raten.iter().map(|r| r.to_string()).collect::<Vec<_>>().join(", "));
     let _ = writeln!(s, "- Blockgrößen: {} Samples", b.bloecke.iter().map(|bl| bl.to_string()).collect::<Vec<_>>().join(", "));
     if let (Some(t20), Some(t30)) = (b.edc_t20_s, b.edc_t30_s) {
@@ -261,7 +324,15 @@ fn abnahme_md(b: &AbnahmeBericht, zipper_grenze_dbfs: f64, zipper_ueberhoehung_d
     s.push_str("\n## Gate-Übersicht\n\n| Gate | Urteil | Messwert | Grenze | Details |\n|---|---|---|---|---|\n");
     for g in &b.gates {
         let u = if g.bestanden { "PASS" } else { "**FAIL**" };
-        let _ = writeln!(s, "| {} | {} | {} | {} | {} |", g.name, u, g.messwert, g.grenze, g.details);
+        let _ = writeln!(
+            s,
+            "| {} | {} | {} | {} | {} |",
+            md_feld(&g.name),
+            u,
+            md_feld(&g.messwert),
+            md_feld(&g.grenze),
+            md_feld(&g.details)
+        );
     }
 
     s.push_str("\n## Stabilität & Latenz je Abtastrate und Blockgröße\n\n| Abtastrate | Block | NaN/Inf/Denorm | Stille-Spitze | Latenz gemeldet | Latenz gemessen | Abweichung | Phase (1 kHz) |\n|---:|---:|---:|---:|---:|---:|---:|---:|\n");
@@ -290,7 +361,7 @@ fn abnahme_md(b: &AbnahmeBericht, zipper_grenze_dbfs: f64, zipper_ueberhoehung_d
             let _ = writeln!(
                 s,
                 "| {} (ID {}) | {:.2} → {:.2} | {} | {:.1} dBFS / {:+.1} dB | {:.1} dBFS / {:+.1} dB | {} |",
-                z.param_name,
+                md_feld(&z.param_name),
                 z.param_id,
                 z.von_normiert,
                 z.bis_normiert,
@@ -307,7 +378,7 @@ fn abnahme_md(b: &AbnahmeBericht, zipper_grenze_dbfs: f64, zipper_ueberhoehung_d
     if !b.bilder.is_empty() {
         s.push_str("\n## Visuelle Diagnostik (PNG)\n\n");
         for bild in &b.bilder {
-            let _ = writeln!(s, "![{bild}]({bild})\n");
+            let _ = writeln!(s, "![{}]({})\n", md_feld(bild), md_bild_url(bild));
         }
     }
     s
@@ -729,4 +800,111 @@ pub fn slug(spec: &str) -> String {
 pub fn lesen(ordner: &Path) -> Result<AbnahmeBericht, String> {
     let text = std::fs::read_to_string(ordner.join("abnahme.json")).map_err(|e| format!("abnahme.json: {e}"))?;
     crate::ausgabe::json::lesen(&text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn abnahme_md_entschaerft_markdown_injektion() {
+        let kanal_ok = zipper::ZipperKanal {
+            hochpass_rest_rms_dbfs: -95.0,
+            hochpass_rest_spitze_dbfs: -90.0,
+            hochpass_basis_rms_dbfs: -97.0,
+            hochpass_ueberhoehung_db: 2.0,
+            block_grenz_rms_dbfs: -98.0,
+            block_innen_rms_dbfs: -99.0,
+            block_grenz_spitze_dbfs: -95.0,
+            block_grenz_ueberhoehung_db: 1.0,
+        };
+        let bericht = AbnahmeBericht {
+            schema: 1,
+            kandidat_name: "Evil | Synth\n[click](javascript:alert(1)) <script>x</script>".into(),
+            kandidat_spec: "spec` [pwn](javascript:1)\nnext".into(),
+            bestanden: false,
+            raten: vec![48_000],
+            bloecke: vec![512],
+            gates: vec![GateUrteil {
+                id: "g1".into(),
+                name: "Gate | A\nB".into(),
+                bestanden: false,
+                messwert: "1 | 2".into(),
+                grenze: "< -80.0 dBFS".into(),
+                details: "foo | bar\n[x](javascript:alert(1))".into(),
+            }],
+            stabilitaet: vec![],
+            dc_offset: vec![],
+            hf_aliasing: vec![],
+            zipper: vec![zipper::ZipperErgebnis {
+                param_id: 7,
+                param_name: "Gain | Drive\n](javascript:alert(1))".into(),
+                von_normiert: 0.1,
+                bis_normiert: 0.9,
+                abtastrate: 48_000,
+                blockgroesse: 128,
+                hochpass_rest_rms_dbfs: -95.0,
+                hochpass_rest_spitze_dbfs: -90.0,
+                hochpass_basis_rms_dbfs: -97.0,
+                hochpass_ueberhoehung_db: 2.0,
+                block_grenz_rms_dbfs: -98.0,
+                block_innen_rms_dbfs: -99.0,
+                block_grenz_spitze_dbfs: -95.0,
+                block_grenz_ueberhoehung_db: 1.0,
+                links: kanal_ok.clone(),
+                rechts: kanal_ok,
+                nan_oder_inf: 0,
+            }],
+            latenz: vec![],
+            edc_t20_s: None,
+            edc_t30_s: None,
+            bilder: vec![
+                "edc.png".into(),
+                "evil](javascript:alert(1)).png".into(),
+                "//evil.example/a.png".into(),
+            ],
+        };
+
+        let md = abnahme_md(&bericht, -70.0, 10.0);
+
+        // Überschrift und Kandidat-Zeile bleiben einzeilig und sicher eingezäunt.
+        let zeilen: Vec<&str> = md.lines().collect();
+        assert_eq!(
+            zeilen[0],
+            "# Abnahme-Gate: Evil \\| Synth \\[click\\](javascript:alert(1)) \\<script>x\\</script> — **NICHT BESTANDEN**"
+        );
+        assert!(zeilen.iter().any(|l| *l == "- Kandidat: ``spec` [pwn](javascript:1) next``"));
+
+        // Außerhalb der eingezäunten Inline-Code-Zeile darf nirgends rohes `](javascript:`
+        // (ohne vorangestelltes `\`) oder rohes `<script>` stehen.
+        for zeile in &zeilen {
+            if zeile.starts_with("- Kandidat: ``") {
+                continue;
+            }
+            for (pos, _) in zeile.match_indices("](javascript:") {
+                assert!(
+                    pos > 0 && zeile.as_bytes()[pos - 1] == b'\\',
+                    "Unentschärfte javascript:-Link-Injektion in Zeile: {zeile}"
+                );
+            }
+            for (pos, _) in zeile.match_indices("<script>") {
+                assert!(
+                    pos > 0 && zeile.as_bytes()[pos - 1] == b'\\',
+                    "Unentschärftes <script> in Zeile: {zeile}"
+                );
+            }
+        }
+
+        // Normale Grenzwerte und normale PNG-Pfade bleiben lesbar erhalten.
+        assert!(md.contains("| < -80.0 dBFS |"));
+        assert!(md.contains("![edc.png](edc.png)"));
+        assert!(md.contains("![evil\\](javascript:alert(1)).png](evil%5D%28javascript%3Aalert%281%29%29.png)"));
+        assert!(md.contains("![//evil.example/a.png](%2F%2Fevil.example/a.png)"));
+
+        // Gate- und Zipper-Tabellenzeilen behalten trotz `|` und `\n` ihre Spaltenzahl.
+        let gate_zeile = zeilen.iter().find(|l| l.starts_with("| Gate \\| A B |")).expect("Gate-Zeile fehlt");
+        assert!(gate_zeile.contains("| 1 \\| 2 | < -80.0 dBFS | foo \\| bar \\[x\\](javascript:alert(1)) |"));
+        let zipper_zeile = zeilen.iter().find(|l| l.starts_with("| Gain \\| Drive \\](javascript:alert(1)) (ID 7) |")).expect("Zipper-Zeile fehlt");
+        assert!(zipper_zeile.ends_with("| PASS |"));
+    }
 }

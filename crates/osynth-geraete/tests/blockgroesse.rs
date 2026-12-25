@@ -220,3 +220,133 @@ fn analyse_haengt_nicht_an_der_blockgroesse() {
         assert_eq!(d, 0.0, "Analyse ({abhoeren:?}): Abweichung zwischen Blockgrößen {d}");
     }
 }
+
+/// Testet den kompletten Stille-Lebenszyklus für alle O(1)-Stille-Schnellpfade:
+/// Stille am Start → 1. Burst → langes Ausklingen bis in den Stille-Schnellpfad → 2. Burst.
+/// Muss über Blockgrößen `[1, 7, 64, 256, 1024]` invariant bleiben (inkl. LFO- & FFT-Phase).
+#[test]
+fn stille_aufwachen_haengt_nicht_an_der_blockgroesse() {
+    const N: usize = 56_000;
+    let (b1_l, b1_r) = signal(2_048);
+    let (b2_l, b2_r) = signal(4_096);
+    let mut ein_l = vec![0.0f32; N];
+    let mut ein_r = vec![0.0f32; N];
+    for i in 0..b1_l.len() {
+        ein_l[3_003 + i] = b1_l[i] * 1.6;
+        ein_r[3_003 + i] = b1_r[i] * 1.6;
+    }
+    for i in 0..b2_l.len() {
+        ein_l[47_011 + i] = b2_l[i] * 1.6;
+        ein_r[47_011 + i] = b2_r[i] * 1.6;
+    }
+
+    let lauf = |g: &EigenGeraet, block: usize| -> (Vec<f32>, Vec<f32>) {
+        let mut l = ein_l.clone();
+        let mut r = ein_r.clone();
+        let mut inst = Instanz::neu(Geteilt::neu(g), SR, 4096);
+        let mut a = 0;
+        while a < N {
+            let b = (a + block).min(N);
+            inst.prozess(&mut l[a..b], &mut r[a..b], None);
+            a = b;
+        }
+        (l, r)
+    };
+
+    let mut b0 = EqBand::neu(0, 800.0);
+    b0.typ = EqTyp::Glocke;
+    b0.gain_db = 4.0;
+    b0.dynamik_db = -6.0;
+    let eq_dyn = EigenGeraet::KanalEq(EqEinstellung { baender: vec![b0.clone()], phasenmodus: EqPhasenmodus::OhneLatenz, ..Default::default() });
+    let eq_lin = EigenGeraet::KanalEq(EqEinstellung { baender: vec![b0.clone()], phasenmodus: EqPhasenmodus::Linear, ..Default::default() });
+    let mut b_spek = b0;
+    b_spek.dyn_modus = DynModus::Spektral;
+    let eq_spek = EigenGeraet::KanalEq(EqEinstellung { baender: vec![b_spek], phasenmodus: EqPhasenmodus::OhneLatenz, ..Default::default() });
+
+    let mb_dyn = EigenGeraet::Multiband(MbEinstellung {
+        baender: vec![MbBand::neu(0, 20.0, 400.0), MbBand::neu(1, 400.0, 2500.0), MbBand::neu(2, 2500.0, 20_000.0)],
+        modus: MbModus::Dynamisch,
+        ueberabtastung: MbUeberabtastung::X4,
+        lookahead_an: true,
+        ..Default::default()
+    });
+    let mb_lin = EigenGeraet::Multiband(MbEinstellung {
+        baender: vec![MbBand::neu(0, 20.0, 800.0), MbBand::neu(1, 800.0, 20_000.0)],
+        modus: MbModus::Linear,
+        ueberabtastung: MbUeberabtastung::Aus,
+        lookahead_an: true,
+        ..Default::default()
+    });
+
+    let faelle: Vec<(&str, EigenGeraet, f32)> = vec![
+        ("Multiband 4x Dyn", mb_dyn, 0.0),
+        ("Multiband Linear", mb_lin, 1e-6),
+        ("Limiter 8x TP", EigenGeraet::Limiter(LimiterEinstellung { verstaerkung_db: 6.0, ueberabtastung: LimiterUeberabtastung::X8, true_peak: true, ..Default::default() }), 0.0),
+        ("Clipper 8x", EigenGeraet::Clipper(ClipEinstellung { eingang_db: 4.0, ueberabtastung: ClipUeberabtastung::X8, ..Default::default() }), 0.0),
+        ("AufAb", EigenGeraet::AufAb(AufAbEinstellung { tiefe: 0.7, zeit: 0.2, ..Default::default() }), 0.0),
+        ("Kanal-EQ ZeroLat", eq_dyn, 1e-6),
+        ("Kanal-EQ Linear", eq_lin, 1e-6),
+        ("Kanal-EQ Spektral", eq_spek, 1e-6),
+        ("Delay Tape", EigenGeraet::Delay(Box::new(DelayEinstellung { charakter: DelayCharakter::Tape, sync: false, zeit_l_ms: 15.0, feedback: 0.2, mix: 0.5, ..Default::default() })), 1e-6),
+        ("Chorus Ensemble", EigenGeraet::Chorus(Box::new(ChorusEinstellung { modus: ChorusModus::Ensemble, rate_hz: 1.2, feedback: 0.2, mix: 0.6, ..Default::default() })), 1e-6),
+        ("Flanger Tape", EigenGeraet::Flanger(Box::new(FlangerEinstellung { modus: FlangerModus::Tape, rate_hz: 0.9, feedback: 0.25, mix: 0.5, ..Default::default() })), 1e-6),
+        ("Phaser 12-Stufen", EigenGeraet::Phaser(Box::new(PhaserEinstellung { modus: PhaserModus::Stufen12, rate_hz: 1.0, feedback: 0.2, mix: 0.5, ..Default::default() })), 1e-6),
+    ];
+
+    for (name, g, tol) in faelle {
+        let (l0, r0) = lauf(&g, 1024);
+        assert!(l0[..15_000].iter().any(|x| x.abs() > 0.01), "{name}: 1. Burst still");
+        assert!(l0[46_000..].iter().any(|x| x.abs() > 0.01), "{name}: 2. Burst still");
+        for block in [1, 7, 64, 256] {
+            let (l, r) = lauf(&g, block);
+            let mut max = 0f32;
+            for i in 0..N {
+                max = max.max((l[i] - l0[i]).abs()).max((r[i] - r0[i]).abs());
+            }
+            assert!(max <= tol, "{name} (Stille→Burst→Stille→Burst, Block {block}): Abweichung {max} > {tol}");
+        }
+    }
+}
+
+/// Regressionsprüfung: Weckt ein großer Block (4096 Samples) nach längerer
+/// Stille-Phase (`uebersprungen >= Ringlänge`) den Ringpuffer in demselben Block erneut auf,
+/// muss der Ring wieder als unrein markiert werden (exakte Blockgrößen-Invarianz 1 vs 4096).
+#[test]
+fn stille_aufwachen_im_selben_grossen_block_markiert_ring_unrein() {
+    const N: usize = 16_384;
+    let mut ein_l = vec![0.0f32; N];
+    let mut ein_r = vec![0.0f32; N];
+    ein_l[50] = 0.9;
+    ein_r[50] = -0.8;
+    ein_l[3_900] = 0.85;
+    ein_r[3_900] = 0.75;
+    ein_l[11_000] = -0.7;
+    ein_r[11_000] = 0.6;
+
+    let faelle = [
+        ("Flanger Tape", EigenGeraet::Flanger(Box::new(FlangerEinstellung { modus: FlangerModus::Tape, rate_hz: 0.9, feedback: 0.35, mix: 0.5, ..Default::default() }))),
+        ("Chorus Ensemble", EigenGeraet::Chorus(Box::new(ChorusEinstellung { modus: ChorusModus::Ensemble, rate_hz: 1.2, feedback: 0.3, mix: 0.6, ..Default::default() }))),
+        ("Delay Tape", EigenGeraet::Delay(Box::new(DelayEinstellung { charakter: DelayCharakter::Tape, sync: false, zeit_l_ms: 15.0, feedback: 0.25, mix: 0.5, ..Default::default() }))),
+    ];
+
+    for (name, g) in faelle {
+        let mut l1 = ein_l.clone();
+        let mut r1 = ein_r.clone();
+        let mut inst1 = Instanz::neu(Geteilt::neu(&g), SR, 4096);
+        for i in 0..N {
+            inst1.prozess(&mut l1[i..i + 1], &mut r1[i..i + 1], None);
+        }
+        let mut l4 = ein_l.clone();
+        let mut r4 = ein_r.clone();
+        let mut inst4 = Instanz::neu(Geteilt::neu(&g), SR, 4096);
+        for a in (0..N).step_by(4096) {
+            let b = (a + 4096).min(N);
+            inst4.prozess(&mut l4[a..b], &mut r4[a..b], None);
+        }
+        let mut max = 0f32;
+        for i in 0..N {
+            max = max.max((l1[i] - l4[i]).abs()).max((r1[i] - r4[i]).abs());
+        }
+        assert!(max <= 1e-6, "{name}: Block 4096 weicht von Block 1 ab: {max}");
+    }
+}

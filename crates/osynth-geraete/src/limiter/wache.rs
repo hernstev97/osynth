@@ -48,6 +48,42 @@ pub enum Wachart {
     WahreSpitze,
 }
 
+/// O(1)-Oberschranke des laufenden Spitzenbetrags über mindestens die letzten 64 Samples
+/// (8 Blöcke à 8 Samples -> echte Obermenge der letzten 64 Samples, Kosten: 1 `max` je Sample).
+#[derive(Clone, Copy, Debug, Default)]
+struct SpitzenSchranke64 {
+    bloecke: [f64; 8],
+    block_pos: usize,
+    sub_pos: usize,
+    aktuell: f64,
+    gesamt_alt: f64,
+}
+
+impl SpitzenSchranke64 {
+    #[inline(always)]
+    fn schritt(&mut self, ax: f64) -> f64 {
+        self.aktuell = self.aktuell.max(ax);
+        let oben = self.gesamt_alt.max(self.aktuell);
+        self.sub_pos += 1;
+        if self.sub_pos == 8 {
+            self.sub_pos = 0;
+            self.bloecke[self.block_pos] = self.aktuell;
+            self.aktuell = 0.0;
+            self.block_pos = (self.block_pos + 1) & 7;
+            let mut m = self.bloecke[0];
+            for &v in &self.bloecke[1..] {
+                m = m.max(v);
+            }
+            self.gesamt_alt = m;
+        }
+        oben
+    }
+
+    fn zuruecksetzen(&mut self) {
+        *self = SpitzenSchranke64::default();
+    }
+}
+
 /// Ein Durchgang für einen Kanal.
 #[derive(Clone, Debug)]
 struct Durchgang {
@@ -55,6 +91,8 @@ struct Durchgang {
     /// langer Detektor (nur im ersten Durchgang) und die Werte des kurzen, um den Unterschied
     /// der Lage verzögert
     lang: Option<Langspitze>,
+    /// Billige exakte Oberschranke der letzten >= 64 Samples für die L1-Wache vor `Langspitze`
+    schranke64: SpitzenSchranke64,
     kurz_ring: [f64; VERZUG_LANG - VERZUG],
     kurz_pos: usize,
     halten: GleitMaximum,
@@ -92,6 +130,7 @@ impl Durchgang {
         Durchgang {
             spitze: Zwischenspitze::neu(),
             lang: lang.then(Langspitze::neu),
+            schranke64: SpitzenSchranke64::default(),
             kurz_ring: [0.0; VERZUG_LANG - VERZUG],
             kurz_pos: 0,
             halten,
@@ -110,6 +149,11 @@ impl Durchgang {
         }
     }
 
+    #[inline]
+    fn still(&self) -> bool {
+        self.aktiv_rest == 0 && self.huelle == 0.0 && self.sockel == 0.0
+    }
+
     /// Liefert das verzögerte, abgesenkte Sample und die Spitze des Stücks ab diesem Sample
     /// nach der Absenkung. `messen`: die wahre Spitze auch dann rechnen, wenn sie nicht
     /// begrenzt wird (für die Anzeige).
@@ -122,10 +166,18 @@ impl Durchgang {
         } else if self.aktiv_rest > 0 {
             self.aktiv_rest -= 1;
         }
+        let max64 = if self.lang.is_some() { self.schranke64.schritt(x.abs()) } else { f64::INFINITY };
         // (gemeldet wird die Spitze nur aus dem zweiten Durchgang; hier dient sie der Absenkung)
+        // Im ersten Durchgang (`!messen`) spart die exakte L1-Schranke `max64 * L1 <= ziel` die
+        // teure 12-/64-Tap-Faltung vollständig, weil das FIR garantiert `<= ziel` bleibt!
         let (mut p_anzeige, mut p) = if art == Wachart::WahreSpitze || messen {
-            let voll = self.spitze.schritt(x);
-            (voll, if art == Wachart::WahreSpitze { voll } else { self.spitze.sample().abs() })
+            if !messen && max64 * self.spitze.l1_schranke() <= ziel {
+                let s = self.spitze.schritt_nur_sample(x);
+                (s, s)
+            } else {
+                let voll = self.spitze.schritt(x);
+                (voll, if art == Wachart::WahreSpitze { voll } else { self.spitze.sample().abs() })
+            }
         } else {
             let s = self.spitze.schritt_nur_sample(x);
             (s, s)
@@ -140,11 +192,11 @@ impl Durchgang {
                 self.kurz_pos = 0;
             }
             p = alt;
-            if art == Wachart::WahreSpitze {
+            if art == Wachart::WahreSpitze && max64 * lang.l1_schranke() > ziel {
                 p = p.max(lang.schritt(x));
                 p_anzeige = p;
             } else {
-                // Sample-Deckel: der lange Detektor rechnet nicht, bleibt aber im Takt
+                // Sample-Deckel oder garantiert unter `ziel`: nur Ring nachführen (0 MACs!)
                 lang.schritt_leer(x);
             }
         }
@@ -183,6 +235,7 @@ impl Durchgang {
         if let Some(l) = self.lang.as_mut() {
             l.zuruecksetzen();
         }
+        self.schranke64.zuruecksetzen();
         self.kurz_ring = [0.0; VERZUG_LANG - VERZUG];
         self.aktiv_rest = 0;
         self.kurz_pos = 0;
@@ -249,6 +302,11 @@ impl Wache {
     pub fn schritt(&mut self, x: f64, art: Wachart, ziel: f64) -> (f64, f64) {
         let (y, _) = self.a.schritt(x, art, ziel, false);
         self.b.schritt(y, art, ziel, true)
+    }
+
+    #[inline]
+    pub fn still(&self) -> bool {
+        self.a.still() && self.b.still()
     }
 
     pub fn zuruecksetzen(&mut self) {

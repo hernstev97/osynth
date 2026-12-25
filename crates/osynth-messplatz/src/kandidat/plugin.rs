@@ -410,7 +410,7 @@ impl PluginKandidat {
             // Grenzen prüft `Shm::neben_kanal` gegen die eigene Mapping-Größe, nicht gegen den Header.
             for c in 0..d.im_vorrat as usize {
                 let Some(idx) = (d.erster as usize).checked_add(c) else { break };
-                let Some(k) = shm.neben_kanal(idx) else { break };
+                let Some(k) = (unsafe { shm.neben_kanal(idx) }) else { break };
                 let k = &mut k[..n];
                 match (d.kanaele, c) {
                     (1, 0) => {

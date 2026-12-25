@@ -183,6 +183,11 @@ impl Zweige {
             }
         }
     }
+
+    #[inline]
+    fn still(&self) -> bool {
+        self.x.iter().chain(self.y.iter()).all(|v| v.abs() < 1.0e-18)
+    }
 }
 
 /// Aufwärtstaster 1× → 2× (IIR, ohne Latenz). Durchlassverstärkung 1.
@@ -209,6 +214,11 @@ impl Hoch2 {
 
     pub fn beruhigen(&mut self) {
         self.z.beruhigen();
+    }
+
+    #[inline]
+    pub fn still(&self) -> bool {
+        self.z.still()
     }
 }
 
@@ -238,6 +248,11 @@ impl Runter2 {
 
     pub fn beruhigen(&mut self) {
         self.z.beruhigen();
+    }
+
+    #[inline]
+    pub fn still(&self) -> bool {
+        self.z.still()
     }
 }
 
@@ -489,13 +504,88 @@ pub fn halbband_fir(sperr_db: f64, uebergang: f64) -> Vec<f64> {
 }
 
 /// Gemeinsamer Kern der FIR-Taster: die Koeffizienten ungleich 0 abseits der Mitte (eine
-/// Hälfte, symmetrisch) und ein Ring für die Eingangswerte.
+/// Hälfte, symmetrisch) und ein gespiegelter Ringpuffer (`2 · cap`) für zusammenhängendes
+/// Lesen ohne Bitmasken und mit SIMD-Faltung (AVX/SSE2).
 #[derive(Clone, Debug)]
 struct FirKern {
-    /// `h[c ± (2k + 1)]` für k = 0 …
+    /// `h[c ± (2k + 1)]` für k = 0 … m − 1
     seite: Box<[f64]>,
+    /// Gespiegelter Ringpuffer der Länge `2 · cap` (`cap = 2 · m`): jedes Sample steht an `pos`
+    /// und `pos + cap`, sodass vor- und rückwärts zusammenhängende Slices gelesen werden können.
     ring: Box<[f64]>,
+    cap: usize,
     pos: usize,
+    avx: bool,
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx")]
+unsafe fn fir_ungerade_mono_avx(seite: &[f64], fwd: &[f64], bwd: &[f64]) -> f64 {
+    use std::arch::x86_64::*;
+    let m = seite.len();
+    let hp = seite.as_ptr();
+    let fp = fwd.as_ptr();
+    let bp = bwd.as_ptr();
+    let mut a0 = _mm256_setzero_pd();
+    let mut a1 = _mm256_setzero_pd();
+    let mut k = 0usize;
+    while k + 8 <= m {
+        unsafe {
+            let vf0 = _mm256_loadu_pd(fp.add(k));
+            let vb0 = _mm256_loadu_pd(bp.add(m - k - 4));
+            let vb0 = _mm256_permute_pd(_mm256_permute2f128_pd(vb0, vb0, 0x01), 0b0101);
+            let vh0 = _mm256_loadu_pd(hp.add(k));
+            a0 = _mm256_add_pd(a0, _mm256_mul_pd(vh0, _mm256_add_pd(vf0, vb0)));
+
+            let vf1 = _mm256_loadu_pd(fp.add(k + 4));
+            let vb1 = _mm256_loadu_pd(bp.add(m - k - 8));
+            let vb1 = _mm256_permute_pd(_mm256_permute2f128_pd(vb1, vb1, 0x01), 0b0101);
+            let vh1 = _mm256_loadu_pd(hp.add(k + 4));
+            a1 = _mm256_add_pd(a1, _mm256_mul_pd(vh1, _mm256_add_pd(vf1, vb1)));
+        }
+        k += 8;
+    }
+    if k + 4 <= m {
+        unsafe {
+            let vf0 = _mm256_loadu_pd(fp.add(k));
+            let vb0 = _mm256_loadu_pd(bp.add(m - k - 4));
+            let vb0 = _mm256_permute_pd(_mm256_permute2f128_pd(vb0, vb0, 0x01), 0b0101);
+            let vh0 = _mm256_loadu_pd(hp.add(k));
+            a0 = _mm256_add_pd(a0, _mm256_mul_pd(vh0, _mm256_add_pd(vf0, vb0)));
+        }
+        k += 4;
+    }
+    let sum256 = _mm256_add_pd(a0, a1);
+    let sum128 = _mm_add_pd(_mm256_castpd256_pd128(sum256), _mm256_extractf128_pd(sum256, 1));
+    let mut s = _mm_cvtsd_f64(_mm_add_sd(sum128, _mm_unpackhi_pd(sum128, sum128)));
+    while k < m {
+        unsafe {
+            s += *hp.add(k) * (*fp.add(k) + *bp.add(m - 1 - k));
+        }
+        k += 1;
+    }
+    s
+}
+
+#[inline]
+fn fir_ungerade_mono_skalar(seite: &[f64], fwd: &[f64], bwd: &[f64]) -> f64 {
+    let m = seite.len();
+    let (mut s0, mut s1, mut s2, mut s3) = (0.0, 0.0, 0.0, 0.0);
+    let mut k = 0usize;
+    while k + 4 <= m {
+        let j = m - 1 - k;
+        s0 += seite[k] * (fwd[k] + bwd[j]);
+        s1 += seite[k + 1] * (fwd[k + 1] + bwd[j - 1]);
+        s2 += seite[k + 2] * (fwd[k + 2] + bwd[j - 2]);
+        s3 += seite[k + 3] * (fwd[k + 3] + bwd[j - 3]);
+        k += 4;
+    }
+    let mut s = (s0 + s1) + (s2 + s3);
+    while k < m {
+        s += seite[k] * (fwd[k] + bwd[m - 1 - k]);
+        k += 1;
+    }
+    s
 }
 
 impl FirKern {
@@ -503,8 +593,12 @@ impl FirKern {
         let h = halbband_fir(sperr_db, uebergang);
         let c = (h.len() - 1) / 2;
         let seite: Box<[f64]> = (0..).map(|k| c + 2 * k + 1).take_while(|&i| i < h.len()).map(|i| h[i]).collect();
-        let lang = (2 * seite.len()).next_power_of_two();
-        FirKern { seite, ring: vec![0.0; lang].into_boxed_slice(), pos: 0 }
+        let cap = (2 * seite.len()).max(2);
+        #[cfg(target_arch = "x86_64")]
+        let avx = std::is_x86_feature_detected!("avx");
+        #[cfg(not(target_arch = "x86_64"))]
+        let avx = false;
+        FirKern { seite, ring: vec![0.0; 2 * cap].into_boxed_slice(), cap, pos: 0, avx }
     }
 
     /// Länge des vollen Filters in Samples der hohen Rate
@@ -512,31 +606,210 @@ impl FirKern {
         4 * self.seite.len() - 1
     }
 
-    #[inline]
+    #[inline(always)]
     fn schieben(&mut self, x: f64) {
-        self.pos = (self.pos + 1) & (self.ring.len() - 1);
+        self.pos += 1;
+        if self.pos == self.cap {
+            self.pos = 0;
+        }
         self.ring[self.pos] = x;
+        self.ring[self.pos + self.cap] = x;
     }
 
-    /// Wert `k` Schritte zurück (0 = der jüngste)
-    #[inline]
+    /// Wert `k` Schritte zurück (0 = der jüngste, `k < cap`)
+    #[inline(always)]
     fn alt(&self, k: usize) -> f64 {
-        self.ring[(self.pos + self.ring.len() - k) & (self.ring.len() - 1)]
+        self.ring[self.pos + self.cap - k]
     }
 
     /// Faltung mit den ungeraden Koeffizienten über die `2 · seite.len()` jüngsten Werte
-    #[inline]
+    #[inline(always)]
     fn ungerade(&self) -> f64 {
         let m = self.seite.len();
-        let mut s = 0.0;
-        for (k, &h) in self.seite.iter().enumerate() {
-            s += h * (self.alt(m - 1 - k) + self.alt(m + k));
+        let p = self.pos + self.cap;
+        let fwd = &self.ring[p - m + 1..p + 1];
+        let bwd = &self.ring[p - 2 * m + 1..p - m + 1];
+        #[cfg(target_arch = "x86_64")]
+        if self.avx {
+            // SAFETY: `self.avx` ist nur wahr, wenn `is_x86_feature_detected!("avx")` beim Anlegen wahr war.
+            return unsafe { fir_ungerade_mono_avx(&self.seite, fwd, bwd) };
         }
-        s
+        fir_ungerade_mono_skalar(&self.seite, fwd, bwd)
     }
 
     fn zuruecksetzen(&mut self) {
         self.ring.fill(0.0);
+        self.pos = 0;
+    }
+}
+
+/// Stereo-gepaarter FIR-Kern (`[L, R]` nebeneinander im gespiegelten Ringpuffer): beide Kanäle
+/// teilen sich dieselben Koeffizienten `h[k]` im Cache und rechnen parallel in SSE2/AVX2+FMA.
+#[derive(Clone, Debug)]
+struct FirKernStereo {
+    /// Koeffizienten je Tap verdoppelt `[h0, h0, h1, h1, ...]` für direkte 128-/256-Bit-Loads
+    seite_2x: Box<[f64]>,
+    m: usize,
+    ring: Box<[[f64; 2]]>,
+    cap: usize,
+    pos: usize,
+    avx2_fma: bool,
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+#[inline]
+unsafe fn fir_ungerade_stereo_fma(seite_2x: *const f64, m: usize, fp: *const f64, bp: *const f64) -> [f64; 2] {
+    use std::arch::x86_64::*;
+    unsafe {
+        // Reines 128-Bit-FMA (exakt 16-Byte-[L,R]-Loads): keine Store-to-Load-Forwarding-Stalls,
+        // keine 256-Bit-Permutes (`vperm2f128`) und kein `vzeroupper` zwischen Stufen!
+        if m <= 4 {
+            let s = match m {
+                2 => {
+                    let s0 = _mm_mul_pd(_mm_loadu_pd(seite_2x), _mm_add_pd(_mm_loadu_pd(fp), _mm_loadu_pd(bp.add(2))));
+                    _mm_fmadd_pd(_mm_loadu_pd(seite_2x.add(2)), _mm_add_pd(_mm_loadu_pd(fp.add(2)), _mm_loadu_pd(bp)), s0)
+                }
+                3 => {
+                    let s0 = _mm_mul_pd(_mm_loadu_pd(seite_2x), _mm_add_pd(_mm_loadu_pd(fp), _mm_loadu_pd(bp.add(4))));
+                    let s1 = _mm_mul_pd(_mm_loadu_pd(seite_2x.add(2)), _mm_add_pd(_mm_loadu_pd(fp.add(2)), _mm_loadu_pd(bp.add(2))));
+                    _mm_add_pd(_mm_fmadd_pd(_mm_loadu_pd(seite_2x.add(4)), _mm_add_pd(_mm_loadu_pd(fp.add(4)), _mm_loadu_pd(bp)), s0), s1)
+                }
+                4 => {
+                    let s0 = _mm_mul_pd(_mm_loadu_pd(seite_2x), _mm_add_pd(_mm_loadu_pd(fp), _mm_loadu_pd(bp.add(6))));
+                    let s1 = _mm_mul_pd(_mm_loadu_pd(seite_2x.add(2)), _mm_add_pd(_mm_loadu_pd(fp.add(2)), _mm_loadu_pd(bp.add(4))));
+                    let s0 = _mm_fmadd_pd(_mm_loadu_pd(seite_2x.add(4)), _mm_add_pd(_mm_loadu_pd(fp.add(4)), _mm_loadu_pd(bp.add(2))), s0);
+                    let s1 = _mm_fmadd_pd(_mm_loadu_pd(seite_2x.add(6)), _mm_add_pd(_mm_loadu_pd(fp.add(6)), _mm_loadu_pd(bp)), s1);
+                    _mm_add_pd(s0, s1)
+                }
+                _ => _mm_mul_pd(_mm_loadu_pd(seite_2x), _mm_add_pd(_mm_loadu_pd(fp), _mm_loadu_pd(bp))),
+            };
+            let mut aus = [0.0f64; 2];
+            _mm_storeu_pd(aus.as_mut_ptr(), s);
+            return aus;
+        }
+        let mut a0 = _mm_setzero_pd();
+        let mut a1 = _mm_setzero_pd();
+        let mut a2 = _mm_setzero_pd();
+        let mut a3 = _mm_setzero_pd();
+        let mut k = 0usize;
+        while k + 4 <= m {
+            let j = m - 1 - k;
+            a0 = _mm_fmadd_pd(_mm_loadu_pd(seite_2x.add(2 * k)), _mm_add_pd(_mm_loadu_pd(fp.add(2 * k)), _mm_loadu_pd(bp.add(2 * j))), a0);
+            a1 = _mm_fmadd_pd(_mm_loadu_pd(seite_2x.add(2 * (k + 1))), _mm_add_pd(_mm_loadu_pd(fp.add(2 * (k + 1))), _mm_loadu_pd(bp.add(2 * (j - 1)))), a1);
+            a2 = _mm_fmadd_pd(_mm_loadu_pd(seite_2x.add(2 * (k + 2))), _mm_add_pd(_mm_loadu_pd(fp.add(2 * (k + 2))), _mm_loadu_pd(bp.add(2 * (j - 2)))), a2);
+            a3 = _mm_fmadd_pd(_mm_loadu_pd(seite_2x.add(2 * (k + 3))), _mm_add_pd(_mm_loadu_pd(fp.add(2 * (k + 3))), _mm_loadu_pd(bp.add(2 * (j - 3)))), a3);
+            k += 4;
+        }
+        let mut s = _mm_add_pd(_mm_add_pd(a0, a1), _mm_add_pd(a2, a3));
+        while k < m {
+            let j = m - 1 - k;
+            s = _mm_fmadd_pd(_mm_loadu_pd(seite_2x.add(2 * k)), _mm_add_pd(_mm_loadu_pd(fp.add(2 * k)), _mm_loadu_pd(bp.add(2 * j))), s);
+            k += 1;
+        }
+        let mut aus = [0.0f64; 2];
+        _mm_storeu_pd(aus.as_mut_ptr(), s);
+        aus
+    }
+}
+
+#[inline]
+fn fir_ungerade_stereo_skalar(seite_2x: &[f64], m: usize, fwd: &[[f64; 2]], bwd: &[[f64; 2]]) -> [f64; 2] {
+    let (mut s0, mut s1) = ([0.0f64; 2], [0.0f64; 2]);
+    let mut k = 0usize;
+    while k + 2 <= m {
+        let j = m - 1 - k;
+        let h0 = seite_2x[2 * k];
+        let h1 = seite_2x[2 * k + 2];
+        s0[0] += h0 * (fwd[k][0] + bwd[j][0]);
+        s0[1] += h0 * (fwd[k][1] + bwd[j][1]);
+        s1[0] += h1 * (fwd[k + 1][0] + bwd[j - 1][0]);
+        s1[1] += h1 * (fwd[k + 1][1] + bwd[j - 1][1]);
+        k += 2;
+    }
+    let mut s = [s0[0] + s1[0], s0[1] + s1[1]];
+    if k < m {
+        let h = seite_2x[2 * k];
+        s[0] += h * (fwd[k][0] + bwd[m - 1 - k][0]);
+        s[1] += h * (fwd[k][1] + bwd[m - 1 - k][1]);
+    }
+    s
+}
+
+impl FirKernStereo {
+    fn neu(sperr_db: f64, uebergang: f64) -> FirKernStereo {
+        let h = halbband_fir(sperr_db, uebergang);
+        let c = (h.len() - 1) / 2;
+        let mut seite_2x = Vec::new();
+        let mut m = 0;
+        let mut k = 0;
+        while c + 2 * k + 1 < h.len() {
+            let v = h[c + 2 * k + 1];
+            seite_2x.push(v);
+            seite_2x.push(v);
+            m += 1;
+            k += 1;
+        }
+        let cap = (2 * m).max(2);
+        #[cfg(target_arch = "x86_64")]
+        let avx2_fma = std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma");
+        #[cfg(not(target_arch = "x86_64"))]
+        let avx2_fma = false;
+        FirKernStereo { seite_2x: seite_2x.into_boxed_slice(), m, ring: vec![[0.0; 2]; 2 * cap].into_boxed_slice(), cap, pos: 0, avx2_fma }
+    }
+
+    fn laenge(&self) -> usize {
+        4 * self.m - 1
+    }
+
+    #[inline(always)]
+    fn schieben(&mut self, x: [f64; 2]) {
+        self.pos += 1;
+        if self.pos == self.cap {
+            self.pos = 0;
+        }
+        self.ring[self.pos] = x;
+        self.ring[self.pos + self.cap] = x;
+    }
+
+    #[inline(always)]
+    fn alt(&self, k: usize) -> [f64; 2] {
+        self.ring[self.pos + self.cap - k]
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2,fma")]
+    #[inline]
+    unsafe fn ungerade_fma(&self) -> [f64; 2] {
+        let m = self.m;
+        let p = self.pos + self.cap;
+        unsafe {
+            let rp = self.ring.as_ptr() as *const f64;
+            let fp = rp.add(2 * (p - m + 1));
+            let bp = rp.add(2 * (p - 2 * m + 1));
+            fir_ungerade_stereo_fma(self.seite_2x.as_ptr(), m, fp, bp)
+        }
+    }
+
+    #[inline(always)]
+    fn ungerade(&self) -> [f64; 2] {
+        let m = self.m;
+        let p = self.pos + self.cap;
+        #[cfg(target_arch = "x86_64")]
+        if self.avx2_fma && m > 4 {
+            return unsafe {
+                let rp = self.ring.as_ptr() as *const f64;
+                fir_ungerade_stereo_fma(self.seite_2x.as_ptr(), m, rp.add(2 * (p - m + 1)), rp.add(2 * (p - 2 * m + 1)))
+            };
+        }
+        let fwd = &self.ring[p - m + 1..p + 1];
+        let bwd = &self.ring[p - 2 * m + 1..p - m + 1];
+        fir_ungerade_stereo_skalar(&self.seite_2x, m, fwd, bwd)
+    }
+
+    fn zuruecksetzen(&mut self) {
+        self.ring.fill([0.0; 2]);
+        self.pos = 0;
     }
 }
 
@@ -556,7 +829,7 @@ impl Hoch2Fir {
         (self.k.laenge() - 1) / 2
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn schritt(&mut self, x: f64) -> [f64; 2] {
         self.k.schieben(x);
         let m = self.k.seite.len();
@@ -570,11 +843,190 @@ impl Hoch2Fir {
     }
 }
 
+/// Stereo-gepaarter Aufwärtstaster 1× → 2×, linearphasig.
+#[derive(Clone, Debug)]
+pub struct Hoch2FirStereo {
+    k: FirKernStereo,
+}
+
+impl Hoch2FirStereo {
+    pub fn neu(sperr_db: f64, uebergang: f64) -> Hoch2FirStereo {
+        Hoch2FirStereo { k: FirKernStereo::neu(sperr_db, uebergang) }
+    }
+
+    pub fn latenz(&self) -> usize {
+        (self.k.laenge() - 1) / 2
+    }
+
+    /// Ein Stereo-Sample `[L, R]` → zwei Stereo-Samples der doppelten Rate (zeitlich geordnet).
+    #[inline(always)]
+    pub fn schritt(&mut self, x: [f64; 2]) -> [[f64; 2]; 2] {
+        self.k.schieben(x);
+        let u = self.k.ungerade();
+        let m = self.k.alt(self.k.m - 1);
+        [[2.0 * u[0], 2.0 * u[1]], m]
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2,fma")]
+    #[inline]
+    unsafe fn schritt_fma(&mut self, x: [f64; 2]) -> [[f64; 2]; 2] {
+        self.k.schieben(x);
+        let u = unsafe { self.k.ungerade_fma() };
+        let m = self.k.alt(self.k.m - 1);
+        [[2.0 * u[0], 2.0 * u[1]], m]
+    }
+
+    /// Register-gepinnter FMA-Blocklauf für kurze Stufen (`m == 4` oder `m == 5`, z. B. 8×..32×-Kaskade):
+    /// hält den gesamten Verzögerungszustand komplett in XMM-Registern (0 Ring-Zugriffe!).
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2,fma")]
+    #[inline]
+    unsafe fn schritt_block_fma(&mut self, ein: &[[f64; 2]], aus: &mut [[f64; 2]]) {
+        use std::arch::x86_64::*;
+        let n = ein.len();
+        if self.k.m == 5 && n >= 2 {
+            unsafe {
+                let hp = self.k.seite_2x.as_ptr();
+                let zwei = _mm_set1_pd(2.0);
+                let mut r1 = _mm_loadu_pd(self.k.alt(0).as_ptr());
+                let mut r2 = _mm_loadu_pd(self.k.alt(1).as_ptr());
+                let mut r3 = _mm_loadu_pd(self.k.alt(2).as_ptr());
+                let mut r4 = _mm_loadu_pd(self.k.alt(3).as_ptr());
+                let mut r5 = _mm_loadu_pd(self.k.alt(4).as_ptr());
+                let mut r6 = _mm_loadu_pd(self.k.alt(5).as_ptr());
+                let mut r7 = _mm_loadu_pd(self.k.alt(6).as_ptr());
+                let mut r8 = _mm_loadu_pd(self.k.alt(7).as_ptr());
+                let mut r9 = _mm_loadu_pd(self.k.alt(8).as_ptr());
+                let ep = ein.as_ptr() as *const f64;
+                let ap = aus.as_mut_ptr() as *mut f64;
+                for i in 0..n {
+                    let r0 = _mm_loadu_pd(ep.add(2 * i));
+                    let s0 = _mm_mul_pd(_mm_loadu_pd(hp), _mm_add_pd(r4, r5));
+                    let s1 = _mm_mul_pd(_mm_loadu_pd(hp.add(2)), _mm_add_pd(r3, r6));
+                    let s0 = _mm_fmadd_pd(_mm_loadu_pd(hp.add(4)), _mm_add_pd(r2, r7), s0);
+                    let s1 = _mm_fmadd_pd(_mm_loadu_pd(hp.add(6)), _mm_add_pd(r1, r8), s1);
+                    let s0 = _mm_fmadd_pd(_mm_loadu_pd(hp.add(8)), _mm_add_pd(r0, r9), s0);
+                    let u2 = _mm_mul_pd(zwei, _mm_add_pd(s0, s1));
+                    _mm_storeu_pd(ap.add(4 * i), u2);
+                    _mm_storeu_pd(ap.add(4 * i + 2), r4);
+                    r9 = r8;
+                    r8 = r7;
+                    r7 = r6;
+                    r6 = r5;
+                    r5 = r4;
+                    r4 = r3;
+                    r3 = r2;
+                    r2 = r1;
+                    r1 = r0;
+                }
+                let cap = self.k.cap;
+                let rp = self.k.ring.as_mut_ptr() as *mut f64;
+                for (k, v) in [(9, r1), (8, r2), (7, r3), (6, r4), (5, r5), (4, r6), (3, r7), (2, r8), (1, r9)] {
+                    _mm_storeu_pd(rp.add(2 * k), v);
+                    _mm_storeu_pd(rp.add(2 * (cap + k)), v);
+                }
+                self.k.pos = 9;
+            }
+            return;
+        }
+        if self.k.m == 4 && n >= 2 {
+            unsafe {
+                let hp = self.k.seite_2x.as_ptr();
+                let h0 = _mm_loadu_pd(hp);
+                let h1 = _mm_loadu_pd(hp.add(2));
+                let h2 = _mm_loadu_pd(hp.add(4));
+                let h3 = _mm_loadu_pd(hp.add(6));
+                let zwei = _mm_set1_pd(2.0);
+                let mut r1 = _mm_loadu_pd(self.k.alt(0).as_ptr());
+                let mut r2 = _mm_loadu_pd(self.k.alt(1).as_ptr());
+                let mut r3 = _mm_loadu_pd(self.k.alt(2).as_ptr());
+                let mut r4 = _mm_loadu_pd(self.k.alt(3).as_ptr());
+                let mut r5 = _mm_loadu_pd(self.k.alt(4).as_ptr());
+                let mut r6 = _mm_loadu_pd(self.k.alt(5).as_ptr());
+                let mut r7 = _mm_loadu_pd(self.k.alt(6).as_ptr());
+                let ep = ein.as_ptr() as *const f64;
+                let ap = aus.as_mut_ptr() as *mut f64;
+                for i in 0..n {
+                    let r0 = _mm_loadu_pd(ep.add(2 * i));
+                    let s0 = _mm_mul_pd(h0, _mm_add_pd(r3, r4));
+                    let s1 = _mm_mul_pd(h1, _mm_add_pd(r2, r5));
+                    let s0 = _mm_fmadd_pd(h2, _mm_add_pd(r1, r6), s0);
+                    let s1 = _mm_fmadd_pd(h3, _mm_add_pd(r0, r7), s1);
+                    let u2 = _mm_mul_pd(zwei, _mm_add_pd(s0, s1));
+                    _mm_storeu_pd(ap.add(4 * i), u2);
+                    _mm_storeu_pd(ap.add(4 * i + 2), r3);
+                    r7 = r6;
+                    r6 = r5;
+                    r5 = r4;
+                    r4 = r3;
+                    r3 = r2;
+                    r2 = r1;
+                    r1 = r0;
+                }
+                let cap = self.k.cap;
+                let rp = self.k.ring.as_mut_ptr() as *mut f64;
+                // r1..r7 sind die neuesten 7 Samples (r1 = jüngstes); bei `pos = 7` liegen sie auf 7..=1
+                _mm_storeu_pd(rp.add(2 * 7), r1);
+                _mm_storeu_pd(rp.add(2 * (cap + 7)), r1);
+                _mm_storeu_pd(rp.add(2 * 6), r2);
+                _mm_storeu_pd(rp.add(2 * (cap + 6)), r2);
+                _mm_storeu_pd(rp.add(2 * 5), r3);
+                _mm_storeu_pd(rp.add(2 * (cap + 5)), r3);
+                _mm_storeu_pd(rp.add(2 * 4), r4);
+                _mm_storeu_pd(rp.add(2 * (cap + 4)), r4);
+                _mm_storeu_pd(rp.add(2 * 3), r5);
+                _mm_storeu_pd(rp.add(2 * (cap + 3)), r5);
+                _mm_storeu_pd(rp.add(2 * 2), r6);
+                _mm_storeu_pd(rp.add(2 * (cap + 2)), r6);
+                _mm_storeu_pd(rp.add(2 * 1), r7);
+                _mm_storeu_pd(rp.add(2 * (cap + 1)), r7);
+                self.k.pos = 7;
+            }
+            return;
+        }
+        for i in 0..n {
+            let [a, b] = unsafe { self.schritt_fma(ein[i]) };
+            aus[2 * i] = a;
+            aus[2 * i + 1] = b;
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2,fma")]
+    unsafe fn schritt_stueck_avx2(&mut self, ein: &[[f64; 2]], aus: &mut [[f64; 2]]) {
+        for (i, &x) in ein.iter().enumerate() {
+            let [a, b] = unsafe { self.schritt_fma(x) };
+            aus[2 * i] = a;
+            aus[2 * i + 1] = b;
+        }
+    }
+
+    /// Blockweises Hochtasten (`aus.len() >= 2 * ein.len()`): ein AVX2+FMA-Eintritt für den ganzen Block.
+    #[inline]
+    pub fn schritt_stueck(&mut self, ein: &[[f64; 2]], aus: &mut [[f64; 2]]) {
+        #[cfg(target_arch = "x86_64")]
+        if self.k.avx2_fma {
+            unsafe { self.schritt_stueck_avx2(ein, aus) };
+            return;
+        }
+        for (i, &x) in ein.iter().enumerate() {
+            let [a, b] = self.schritt(x);
+            aus[2 * i] = a;
+            aus[2 * i + 1] = b;
+        }
+    }
+
+    pub fn zuruecksetzen(&mut self) {
+        self.k.zuruecksetzen();
+    }
+}
+
 /// Abwärtstaster 2× → 1×, linearphasig. Reserviert beim Anlegen.
 #[derive(Clone, Debug)]
 pub struct Runter2Fir {
     k: FirKern,
-    /// Verzögerung für den Zweig des mittleren Koeffizienten
+    /// Verzögerung für den Zweig des mittleren Koeffizienten (exakte Länge `m`)
     mitte: Box<[f64]>,
     mpos: usize,
 }
@@ -582,7 +1034,7 @@ pub struct Runter2Fir {
 impl Runter2Fir {
     pub fn neu(sperr_db: f64, uebergang: f64) -> Runter2Fir {
         let k = FirKern::neu(sperr_db, uebergang);
-        let lang = (k.seite.len() + 1).next_power_of_two();
+        let lang = k.seite.len().max(1);
         Runter2Fir { k, mitte: vec![0.0; lang].into_boxed_slice(), mpos: 0 }
     }
 
@@ -591,22 +1043,245 @@ impl Runter2Fir {
         (self.k.laenge() - 1) / 2
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn schritt(&mut self, x: [f64; 2]) -> f64 {
         // Polyphasen: das erste Sample jedes Paars trifft die Koeffizienten abseits der Mitte,
         // das zweite (um die halbe Filterlänge verzögert) den mittleren. So ist die Verzögerung
         // des Rundwegs mit `Hoch2Fir` eine ganze Zahl von Samples der niedrigen Rate.
         self.k.schieben(x[0]);
-        self.mpos = (self.mpos + 1) & (self.mitte.len() - 1);
+        let mitte = self.mitte[self.mpos];
         self.mitte[self.mpos] = x[1];
-        let m = self.k.seite.len();
-        let mitte = self.mitte[(self.mpos + self.mitte.len() - m) & (self.mitte.len() - 1)];
+        self.mpos += 1;
+        if self.mpos == self.mitte.len() {
+            self.mpos = 0;
+        }
         0.5 * mitte + self.k.ungerade()
     }
 
     pub fn zuruecksetzen(&mut self) {
         self.k.zuruecksetzen();
         self.mitte.fill(0.0);
+        self.mpos = 0;
+    }
+}
+
+/// Stereo-gepaarter Abwärtstaster 2× → 1×, linearphasig.
+#[derive(Clone, Debug)]
+pub struct Runter2FirStereo {
+    k: FirKernStereo,
+    mitte: Box<[[f64; 2]]>,
+    mpos: usize,
+}
+
+impl Runter2FirStereo {
+    pub fn neu(sperr_db: f64, uebergang: f64) -> Runter2FirStereo {
+        let k = FirKernStereo::neu(sperr_db, uebergang);
+        let lang = k.m.max(1);
+        Runter2FirStereo { k, mitte: vec![[0.0; 2]; lang].into_boxed_slice(), mpos: 0 }
+    }
+
+    pub fn latenz(&self) -> usize {
+        (self.k.laenge() - 1) / 2
+    }
+
+    /// Zwei Stereo-Samples `[s0, s1]` der doppelten Rate → ein Stereo-Sample der Basisrate.
+    #[inline(always)]
+    pub fn schritt(&mut self, x: [[f64; 2]; 2]) -> [f64; 2] {
+        self.k.schieben(x[0]);
+        let mitte = self.mitte[self.mpos];
+        self.mitte[self.mpos] = x[1];
+        self.mpos += 1;
+        if self.mpos == self.mitte.len() {
+            self.mpos = 0;
+        }
+        let u = self.k.ungerade();
+        [0.5 * mitte[0] + u[0], 0.5 * mitte[1] + u[1]]
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2,fma")]
+    #[inline]
+    unsafe fn schritt_fma(&mut self, x: [[f64; 2]; 2]) -> [f64; 2] {
+        self.k.schieben(x[0]);
+        let mitte = self.mitte[self.mpos];
+        self.mitte[self.mpos] = x[1];
+        self.mpos += 1;
+        if self.mpos == self.mitte.len() {
+            self.mpos = 0;
+        }
+        let u = unsafe { self.k.ungerade_fma() };
+        [0.5 * mitte[0] + u[0], 0.5 * mitte[1] + u[1]]
+    }
+
+    /// Register-gepinnter FMA-Blocklauf für kurze Abwärtsstufen (`m == 4` oder `m == 5`): 0 Ring-Zugriffe!
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2,fma")]
+    #[inline]
+    unsafe fn schritt_block_fma(&mut self, ein: &[[f64; 2]], aus: &mut [[f64; 2]]) {
+        use std::arch::x86_64::*;
+        let n = aus.len();
+        if self.k.m == 5 && n >= 2 {
+            unsafe {
+                let hp = self.k.seite_2x.as_ptr();
+                let halb = _mm_set1_pd(0.5);
+                let mut r1 = _mm_loadu_pd(self.k.alt(0).as_ptr());
+                let mut r2 = _mm_loadu_pd(self.k.alt(1).as_ptr());
+                let mut r3 = _mm_loadu_pd(self.k.alt(2).as_ptr());
+                let mut r4 = _mm_loadu_pd(self.k.alt(3).as_ptr());
+                let mut r5 = _mm_loadu_pd(self.k.alt(4).as_ptr());
+                let mut r6 = _mm_loadu_pd(self.k.alt(5).as_ptr());
+                let mut r7 = _mm_loadu_pd(self.k.alt(6).as_ptr());
+                let mut r8 = _mm_loadu_pd(self.k.alt(7).as_ptr());
+                let mut r9 = _mm_loadu_pd(self.k.alt(8).as_ptr());
+                let mp = self.mpos;
+                let idx5 = |k: usize| { let s = mp + k; if s >= 5 { s - 5 } else { s } };
+                let mut m0 = _mm_loadu_pd(self.mitte[idx5(0)].as_ptr());
+                let mut m1 = _mm_loadu_pd(self.mitte[idx5(1)].as_ptr());
+                let mut m2 = _mm_loadu_pd(self.mitte[idx5(2)].as_ptr());
+                let mut m3 = _mm_loadu_pd(self.mitte[idx5(3)].as_ptr());
+                let mut m4 = _mm_loadu_pd(self.mitte[idx5(4)].as_ptr());
+                let ep = ein.as_ptr() as *const f64;
+                let ap = aus.as_mut_ptr() as *mut f64;
+                for i in 0..n {
+                    let r0 = _mm_loadu_pd(ep.add(4 * i));
+                    let x1 = _mm_loadu_pd(ep.add(4 * i + 2));
+                    let s0 = _mm_mul_pd(_mm_loadu_pd(hp), _mm_add_pd(r4, r5));
+                    let s1 = _mm_mul_pd(_mm_loadu_pd(hp.add(2)), _mm_add_pd(r3, r6));
+                    let s0 = _mm_fmadd_pd(_mm_loadu_pd(hp.add(4)), _mm_add_pd(r2, r7), s0);
+                    let s1 = _mm_fmadd_pd(_mm_loadu_pd(hp.add(6)), _mm_add_pd(r1, r8), s1);
+                    let s0 = _mm_fmadd_pd(_mm_loadu_pd(hp.add(8)), _mm_add_pd(r0, r9), s0);
+                    let y = _mm_fmadd_pd(halb, m0, _mm_add_pd(s0, s1));
+                    _mm_storeu_pd(ap.add(2 * i), y);
+                    r9 = r8;
+                    r8 = r7;
+                    r7 = r6;
+                    r6 = r5;
+                    r5 = r4;
+                    r4 = r3;
+                    r3 = r2;
+                    r2 = r1;
+                    r1 = r0;
+                    m0 = m1;
+                    m1 = m2;
+                    m2 = m3;
+                    m3 = m4;
+                    m4 = x1;
+                }
+                let cap = self.k.cap;
+                let rp = self.k.ring.as_mut_ptr() as *mut f64;
+                for (k, v) in [(9, r1), (8, r2), (7, r3), (6, r4), (5, r5), (4, r6), (3, r7), (2, r8), (1, r9)] {
+                    _mm_storeu_pd(rp.add(2 * k), v);
+                    _mm_storeu_pd(rp.add(2 * (cap + k)), v);
+                }
+                self.k.pos = 9;
+                let mtp = self.mitte.as_mut_ptr() as *mut f64;
+                for (k, v) in [(0, m0), (1, m1), (2, m2), (3, m3), (4, m4)] {
+                    _mm_storeu_pd(mtp.add(2 * k), v);
+                }
+                self.mpos = 0;
+            }
+            return;
+        }
+        if self.k.m == 4 && n >= 2 {
+            unsafe {
+                let hp = self.k.seite_2x.as_ptr();
+                let h0 = _mm_loadu_pd(hp);
+                let h1 = _mm_loadu_pd(hp.add(2));
+                let h2 = _mm_loadu_pd(hp.add(4));
+                let h3 = _mm_loadu_pd(hp.add(6));
+                let halb = _mm_set1_pd(0.5);
+                let mut r1 = _mm_loadu_pd(self.k.alt(0).as_ptr());
+                let mut r2 = _mm_loadu_pd(self.k.alt(1).as_ptr());
+                let mut r3 = _mm_loadu_pd(self.k.alt(2).as_ptr());
+                let mut r4 = _mm_loadu_pd(self.k.alt(3).as_ptr());
+                let mut r5 = _mm_loadu_pd(self.k.alt(4).as_ptr());
+                let mut r6 = _mm_loadu_pd(self.k.alt(5).as_ptr());
+                let mut r7 = _mm_loadu_pd(self.k.alt(6).as_ptr());
+                let mp = self.mpos;
+                let mut m0 = _mm_loadu_pd(self.mitte[mp].as_ptr());
+                let mut m1 = _mm_loadu_pd(self.mitte[(mp + 1) & 3].as_ptr());
+                let mut m2 = _mm_loadu_pd(self.mitte[(mp + 2) & 3].as_ptr());
+                let mut m3 = _mm_loadu_pd(self.mitte[(mp + 3) & 3].as_ptr());
+                let ep = ein.as_ptr() as *const f64;
+                let ap = aus.as_mut_ptr() as *mut f64;
+                for i in 0..n {
+                    let r0 = _mm_loadu_pd(ep.add(4 * i));
+                    let x1 = _mm_loadu_pd(ep.add(4 * i + 2));
+                    let s0 = _mm_mul_pd(h0, _mm_add_pd(r3, r4));
+                    let s1 = _mm_mul_pd(h1, _mm_add_pd(r2, r5));
+                    let s0 = _mm_fmadd_pd(h2, _mm_add_pd(r1, r6), s0);
+                    let s1 = _mm_fmadd_pd(h3, _mm_add_pd(r0, r7), s1);
+                    let u = _mm_add_pd(s0, s1);
+                    let y = _mm_fmadd_pd(halb, m0, u);
+                    _mm_storeu_pd(ap.add(2 * i), y);
+                    r7 = r6;
+                    r6 = r5;
+                    r5 = r4;
+                    r4 = r3;
+                    r3 = r2;
+                    r2 = r1;
+                    r1 = r0;
+                    m0 = m1;
+                    m1 = m2;
+                    m2 = m3;
+                    m3 = x1;
+                }
+                let cap = self.k.cap;
+                let rp = self.k.ring.as_mut_ptr() as *mut f64;
+                _mm_storeu_pd(rp.add(2 * 7), r1);
+                _mm_storeu_pd(rp.add(2 * (cap + 7)), r1);
+                _mm_storeu_pd(rp.add(2 * 6), r2);
+                _mm_storeu_pd(rp.add(2 * (cap + 6)), r2);
+                _mm_storeu_pd(rp.add(2 * 5), r3);
+                _mm_storeu_pd(rp.add(2 * (cap + 5)), r3);
+                _mm_storeu_pd(rp.add(2 * 4), r4);
+                _mm_storeu_pd(rp.add(2 * (cap + 4)), r4);
+                _mm_storeu_pd(rp.add(2 * 3), r5);
+                _mm_storeu_pd(rp.add(2 * (cap + 3)), r5);
+                _mm_storeu_pd(rp.add(2 * 2), r6);
+                _mm_storeu_pd(rp.add(2 * (cap + 2)), r6);
+                _mm_storeu_pd(rp.add(2 * 1), r7);
+                _mm_storeu_pd(rp.add(2 * (cap + 1)), r7);
+                self.k.pos = 7;
+                let mtp = self.mitte.as_mut_ptr() as *mut f64;
+                _mm_storeu_pd(mtp, m0);
+                _mm_storeu_pd(mtp.add(2), m1);
+                _mm_storeu_pd(mtp.add(4), m2);
+                _mm_storeu_pd(mtp.add(6), m3);
+                self.mpos = 0;
+            }
+            return;
+        }
+        for i in 0..n {
+            aus[i] = unsafe { self.schritt_fma([ein[2 * i], ein[2 * i + 1]]) };
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2,fma")]
+    unsafe fn schritt_stueck_avx2(&mut self, ein: &[[f64; 2]], aus: &mut [[f64; 2]]) {
+        for (i, y) in aus.iter_mut().enumerate() {
+            *y = unsafe { self.schritt_fma([ein[2 * i], ein[2 * i + 1]]) };
+        }
+    }
+
+    /// Blockweises Runtertasten (`ein.len() >= 2 * aus.len()`): ein AVX2+FMA-Eintritt für den ganzen Block.
+    #[inline]
+    pub fn schritt_stueck(&mut self, ein: &[[f64; 2]], aus: &mut [[f64; 2]]) {
+        #[cfg(target_arch = "x86_64")]
+        if self.k.avx2_fma {
+            unsafe { self.schritt_stueck_avx2(ein, aus) };
+            return;
+        }
+        for (i, y) in aus.iter_mut().enumerate() {
+            *y = self.schritt([ein[2 * i], ein[2 * i + 1]]);
+        }
+    }
+
+    pub fn zuruecksetzen(&mut self) {
+        self.k.zuruecksetzen();
+        self.mitte.fill([0.0; 2]);
+        self.mpos = 0;
     }
 }
 
@@ -670,22 +1345,126 @@ impl KaskadeHoch {
     }
 
     /// Ein Sample der Basisrate → `2^stufen` Samples in `aus[..2^stufen]` (zeitlich geordnet).
+    /// Ping-Pong-Wechsel zwischen `aus` und `tmp` spart alle Zwischen-`copy_from_slice`s.
     #[inline]
     pub fn schritt(&mut self, x: f64, stufen: usize, aus: &mut [f64; KASKADE_FAKTOR]) {
         let k = stufen.min(KASKADE_STUFEN);
-        aus[0] = x;
-        let mut anzahl = 1;
+        if k == 0 {
+            aus[0] = x;
+            return;
+        }
+        let mut tmp = [0.0f64; KASKADE_FAKTOR / 2];
+        // Parität so wählen, dass die letzte Stufe direkt in `aus` schreibt
+        let mut quelle_in_aus = k % 2 == 0;
+        if quelle_in_aus {
+            aus[0] = x;
+        } else {
+            tmp[0] = x;
+        }
+        let mut anzahl = 1usize;
         for stufe in self.stufen.iter_mut().take(k) {
-            // von hinten nach vorn schreiben geht nicht (Reihenfolge der Filterzustände), also
-            // erst rechnen, dann spreizen
-            let mut tmp = [0.0f64; KASKADE_FAKTOR];
-            for i in 0..anzahl {
-                let [a, b] = stufe.schritt(aus[i]);
-                tmp[2 * i] = a;
-                tmp[2 * i + 1] = b;
+            if quelle_in_aus {
+                for i in 0..anzahl {
+                    let [a, b] = stufe.schritt(aus[i]);
+                    tmp[2 * i] = a;
+                    tmp[2 * i + 1] = b;
+                }
+            } else {
+                for i in 0..anzahl {
+                    let [a, b] = stufe.schritt(tmp[i]);
+                    aus[2 * i] = a;
+                    aus[2 * i + 1] = b;
+                }
             }
             anzahl *= 2;
-            aus[..anzahl].copy_from_slice(&tmp[..anzahl]);
+            quelle_in_aus = !quelle_in_aus;
+        }
+    }
+
+    pub fn zuruecksetzen(&mut self) {
+        for s in self.stufen.iter_mut() {
+            s.zuruecksetzen();
+        }
+    }
+}
+
+/// Stereo-gepaarter linearphasiger Aufwärtstaster 1× → 2^k (k = 1 … 5).
+#[derive(Clone, Debug)]
+pub struct KaskadeHochStereo {
+    stufen: [Hoch2FirStereo; KASKADE_STUFEN],
+}
+
+impl KaskadeHochStereo {
+    pub fn neu(abtastrate: f64) -> KaskadeHochStereo {
+        KaskadeHochStereo { stufen: std::array::from_fn(|i| Hoch2FirStereo::neu(KASKADE_SPERR_DB, kaskade_uebergang(i + 1, abtastrate))) }
+    }
+
+    /// Ein Stereo-Sample → `2^stufen` Stereo-Samples in `aus[..2^stufen]` (zeitlich geordnet).
+    #[inline]
+    pub fn schritt(&mut self, x: [f64; 2], stufen: usize, aus: &mut [[f64; 2]; KASKADE_FAKTOR]) {
+        let k = stufen.min(KASKADE_STUFEN);
+        if k == 0 {
+            aus[0] = x;
+            return;
+        }
+        #[cfg(target_arch = "x86_64")]
+        if self.stufen[0].k.avx2_fma {
+            // Ein einziger AVX2+FMA-Eintritt für alle Stufen: keine `vzeroupper`-Übergänge!
+            unsafe { self.schritt_avx2(x, k, aus) };
+            return;
+        }
+        let mut tmp = [[0.0f64; 2]; KASKADE_FAKTOR / 2];
+        let mut quelle_in_aus = k % 2 == 0;
+        if quelle_in_aus {
+            aus[0] = x;
+        } else {
+            tmp[0] = x;
+        }
+        let mut anzahl = 1usize;
+        for stufe in self.stufen.iter_mut().take(k) {
+            if quelle_in_aus {
+                for i in 0..anzahl {
+                    let [a, b] = stufe.schritt(aus[i]);
+                    tmp[2 * i] = a;
+                    tmp[2 * i + 1] = b;
+                }
+            } else {
+                for i in 0..anzahl {
+                    let [a, b] = stufe.schritt(tmp[i]);
+                    aus[2 * i] = a;
+                    aus[2 * i + 1] = b;
+                }
+            }
+            anzahl *= 2;
+            quelle_in_aus = !quelle_in_aus;
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2,fma")]
+    unsafe fn schritt_avx2(&mut self, x: [f64; 2], k: usize, aus: &mut [[f64; 2]; KASKADE_FAKTOR]) {
+        if k == 1 {
+            let [a, b] = unsafe { self.stufen[0].schritt_fma(x) };
+            aus[0] = a;
+            aus[1] = b;
+            return;
+        }
+        let mut tmp = [[0.0f64; 2]; KASKADE_FAKTOR / 2];
+        let mut quelle_in_aus = k % 2 == 0;
+        if quelle_in_aus {
+            aus[0] = x;
+        } else {
+            tmp[0] = x;
+        }
+        let mut anzahl = 1usize;
+        for stufe in self.stufen.iter_mut().take(k) {
+            if quelle_in_aus {
+                unsafe { stufe.schritt_block_fma(&aus[..anzahl], &mut tmp[..2 * anzahl]) };
+            } else {
+                unsafe { stufe.schritt_block_fma(&tmp[..anzahl], &mut aus[..2 * anzahl]) };
+            }
+            anzahl *= 2;
+            quelle_in_aus = !quelle_in_aus;
         }
     }
 
@@ -711,15 +1490,96 @@ impl KaskadeRunter {
     #[inline]
     pub fn schritt(&mut self, ein: &[f64; KASKADE_FAKTOR], stufen: usize) -> f64 {
         let k = stufen.min(KASKADE_STUFEN);
-        let mut buf = *ein;
-        let mut anzahl = 1usize << k;
-        for stufe in self.stufen[..k].iter_mut().rev() {
+        if k == 0 {
+            return ein[0];
+        }
+        if k == 1 {
+            return self.stufen[0].schritt([ein[0], ein[1]]);
+        }
+        let mut buf = [0.0f64; KASKADE_FAKTOR / 2];
+        let mut anzahl = 1usize << (k - 1);
+        let erste = &mut self.stufen[k - 1];
+        for i in 0..anzahl {
+            buf[i] = erste.schritt([ein[2 * i], ein[2 * i + 1]]);
+        }
+        for stufe in self.stufen[..k - 1].iter_mut().rev() {
             anzahl /= 2;
             for i in 0..anzahl {
                 buf[i] = stufe.schritt([buf[2 * i], buf[2 * i + 1]]);
             }
         }
         buf[0]
+    }
+
+    pub fn zuruecksetzen(&mut self) {
+        for s in self.stufen.iter_mut() {
+            s.zuruecksetzen();
+        }
+    }
+}
+
+/// Stereo-gepaarter linearphasiger Abwärtstaster 2^k → 1×, Gegenstück zu [`KaskadeHochStereo`].
+#[derive(Clone, Debug)]
+pub struct KaskadeRunterStereo {
+    stufen: [Runter2FirStereo; KASKADE_STUFEN],
+}
+
+impl KaskadeRunterStereo {
+    pub fn neu(abtastrate: f64) -> KaskadeRunterStereo {
+        KaskadeRunterStereo { stufen: std::array::from_fn(|i| Runter2FirStereo::neu(KASKADE_SPERR_DB, kaskade_uebergang(i + 1, abtastrate))) }
+    }
+
+    /// `2^stufen` Stereo-Samples der hohen Rate → ein Stereo-Sample der Basisrate.
+    #[inline]
+    pub fn schritt(&mut self, ein: &[[f64; 2]; KASKADE_FAKTOR], stufen: usize) -> [f64; 2] {
+        let k = stufen.min(KASKADE_STUFEN);
+        if k == 0 {
+            return ein[0];
+        }
+        #[cfg(target_arch = "x86_64")]
+        if self.stufen[0].k.avx2_fma {
+            return unsafe { self.schritt_avx2(ein, k) };
+        }
+        if k == 1 {
+            return self.stufen[0].schritt([ein[0], ein[1]]);
+        }
+        let mut buf = [[0.0f64; 2]; KASKADE_FAKTOR / 2];
+        let mut anzahl = 1usize << (k - 1);
+        let erste = &mut self.stufen[k - 1];
+        for i in 0..anzahl {
+            buf[i] = erste.schritt([ein[2 * i], ein[2 * i + 1]]);
+        }
+        for stufe in self.stufen[..k - 1].iter_mut().rev() {
+            anzahl /= 2;
+            for i in 0..anzahl {
+                buf[i] = stufe.schritt([buf[2 * i], buf[2 * i + 1]]);
+            }
+        }
+        buf[0]
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2,fma")]
+    unsafe fn schritt_avx2(&mut self, ein: &[[f64; 2]; KASKADE_FAKTOR], k: usize) -> [f64; 2] {
+        if k == 1 {
+            return unsafe { self.stufen[0].schritt_fma([ein[0], ein[1]]) };
+        }
+        let mut buf = [[0.0f64; 2]; KASKADE_FAKTOR / 2];
+        let mut anzahl = 1usize << (k - 1);
+        let erste = &mut self.stufen[k - 1];
+        unsafe { erste.schritt_block_fma(&ein[..2 * anzahl], &mut buf[..anzahl]) };
+        let mut tmp = [[0.0f64; 2]; KASKADE_FAKTOR / 4];
+        let mut in_buf = true;
+        for stufe in self.stufen[..k - 1].iter_mut().rev() {
+            anzahl /= 2;
+            if in_buf {
+                unsafe { stufe.schritt_block_fma(&buf[..2 * anzahl], &mut tmp[..anzahl]) };
+            } else {
+                unsafe { stufe.schritt_block_fma(&tmp[..2 * anzahl], &mut buf[..anzahl]) };
+            }
+            in_buf = !in_buf;
+        }
+        if in_buf { buf[0] } else { tmp[0] }
     }
 
     pub fn zuruecksetzen(&mut self) {
@@ -999,6 +1859,52 @@ mod tests {
                 .collect();
             let (alias, _) = anteil(&aus[2192..2192 + 6000], 18_000.0 / fs);
             assert!(20.0 * alias.max(1e-12).log10() < -100.0, "{n}×: Alias {} dB", 20.0 * alias.max(1e-12).log10());
+        }
+    }
+
+    #[test]
+    fn stereo_fir_und_kaskade_stimmen_mit_mono_ueberein_und_sind_dual_mono_bitgleich() {
+        let fs = 48_000.0;
+        for stufen in 1..=KASKADE_STUFEN {
+            let n = 1usize << stufen;
+            let mut hm0 = KaskadeHoch::neu(fs);
+            let mut hm1 = KaskadeHoch::neu(fs);
+            let mut rm0 = KaskadeRunter::neu(fs);
+            let mut rm1 = KaskadeRunter::neu(fs);
+            let mut hs = KaskadeHochStereo::neu(fs);
+            let mut rs = KaskadeRunterStereo::neu(fs);
+            for i in 0..512 {
+                let xl = (0.17 * i as f64).sin() + 0.3 * (0.71 * i as f64).cos();
+                let xr = (0.29 * i as f64).cos() - 0.4 * (0.53 * i as f64).sin();
+                let mut ml = [0.0; KASKADE_FAKTOR];
+                let mut mr = [0.0; KASKADE_FAKTOR];
+                let mut st = [[0.0; 2]; KASKADE_FAKTOR];
+                hm0.schritt(xl, stufen, &mut ml);
+                hm1.schritt(xr, stufen, &mut mr);
+                hs.schritt([xl, xr], stufen, &mut st);
+                for j in 0..n {
+                    assert!((st[j][0] - ml[j]).abs() < 1e-14, "stufen {stufen} i {i} j {j} L");
+                    assert!((st[j][1] - mr[j]).abs() < 1e-14, "stufen {stufen} i {i} j {j} R");
+                }
+                let yl = rm0.schritt(&ml, stufen);
+                let yr = rm1.schritt(&mr, stufen);
+                let ys = rs.schritt(&st, stufen);
+                assert!((ys[0] - yl).abs() < 1e-14, "runter stufen {stufen} i {i} L");
+                assert!((ys[1] - yr).abs() < 1e-14, "runter stufen {stufen} i {i} R");
+            }
+            // Dual-Mono (L == R): bitgleich!
+            hs.zuruecksetzen();
+            rs.zuruecksetzen();
+            for i in 0..256 {
+                let x = (0.31 * i as f64).sin();
+                let mut st = [[0.0; 2]; KASKADE_FAKTOR];
+                hs.schritt([x, x], stufen, &mut st);
+                for j in 0..n {
+                    assert_eq!(st[j][0].to_bits(), st[j][1].to_bits(), "dual-mono hoch stufen {stufen}");
+                }
+                let y = rs.schritt(&st, stufen);
+                assert_eq!(y[0].to_bits(), y[1].to_bits(), "dual-mono runter stufen {stufen}");
+            }
         }
     }
 }

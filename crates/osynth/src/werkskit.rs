@@ -22,7 +22,6 @@ use osynth_drummer::klang::{self, Kit};
 use osynth_modell::drummer::{KitArt, Rolle};
 use osynth_modell::{Klang, SampleVerweis, Spur, SpurArt};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Wie die Kits in der Oberfläche heißen. Frage an Steven (Bericht des Drummer-Kerns, Frage 1):
 /// eigene Namen oder die Modellnummern, die jeder Produzent kennt.
@@ -103,25 +102,20 @@ pub enum KitModus {
     NurFehlende,
 }
 
-fn zaehler() -> u32 {
-    static Z: AtomicU32 = AtomicU32::new(0);
-    Z.fetch_add(1, Ordering::Relaxed)
-}
-
 impl Sitzung {
-    /// Einen Werks-Klang rechnen und wie jedes Sample ins Projekt importieren. Der Weg führt
-    /// über eine Datei im Temp-Ordner (der Import liest Dateien), die danach wieder weg ist.
+    /// Einen Werks-Klang rechnen und wie jedes Sample direkt im Objektlager des Projekts ablegen
+    /// (atomar über `verlauf/tmp`, ohne weltbeschreibbaren `/tmp`-Umweg).
     pub fn werksklang_importieren(&mut self, art: KitArt, rolle: Rolle) -> Result<SampleVerweis, String> {
-        let ordner = std::env::temp_dir().join(format!("osynth-werkskit-{}-{}", std::process::id(), zaehler()));
-        std::fs::create_dir_all(&ordner).map_err(|e| format!("Werks-Klang: {e}"))?;
-        let datei = ordner.join(dateiname(art, rolle));
         let faktor = 10f64.powf(WERKS_PEGEL_DB / 20.0) as f32;
         let k = kit(art).klang(rolle);
         let samples: Vec<f32> = k.samples.iter().map(|x| x * faktor).collect();
-        let ergebnis = std::fs::write(&datei, klang::wav_bytes(&samples, k.abtastrate)).map_err(|e| format!("Werks-Klang: {e}")).and_then(|_| self.sample_importieren(&datei));
-        let _ = std::fs::remove_file(&datei);
-        let _ = std::fs::remove_dir(&ordner);
-        ergebnis.map(|i| i.sample)
+        let wav = klang::wav_bytes(&samples, k.abtastrate);
+        let (inhalt, _) = self.speicher().lager().ablegen_bytes(&wav).map_err(|e| format!("Werks-Klang: {e}"))?;
+        Ok(SampleVerweis {
+            datei: dateiname(art, rolle),
+            inhalt,
+            bytes: wav.len() as u64,
+        })
     }
 
     /// **Werks-Kit in das Drum-Kit einer Spur laden.** Jede der zwölf Rollen kommt als eigenes
@@ -241,5 +235,56 @@ pub fn zeilen_menue(ui: &mut egui::Ui, wahl: &mut KitArt, clip_id: &str, aktione
                 ui.close();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn werksklang_import_nutzt_kein_temp_dir_und_legt_im_projektlager_ab() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ordner = tmp.path().join("WerkskitTest");
+        let mut s = Sitzung::neu(&ordner, "WerkskitTest").unwrap();
+
+        let praefix = format!("osynth-werkskit-{}-", std::process::id());
+        let vorher: BTreeSet<_> = std::fs::read_dir(std::env::temp_dir())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .filter(|n| n.to_string_lossy().starts_with(&praefix))
+            .collect();
+
+        let verweis = s.werksklang_importieren(KitArt::Hart, Rolle::Kick).unwrap();
+        assert_eq!(verweis.datei, dateiname(KitArt::Hart, Rolle::Kick));
+        assert!(verweis.bytes > 44);
+        let pfad = s.sample_pfad(&verweis);
+        assert!(pfad.starts_with(&ordner) && pfad.is_file());
+        assert!(s.sample_dauer(&verweis).unwrap() > 0.05);
+        assert_eq!(
+            s.speicher().lager().pruefen(&verweis.inhalt),
+            projektstand::inhalt::Objektzustand::InOrdnung { bytes: verweis.bytes }
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let modus = std::fs::metadata(&pfad).unwrap().permissions().mode() & 0o777;
+            assert_eq!(modus, 0o444, "Objekt im Lager muss schreibgeschützt (0o444) sein");
+        }
+        assert_eq!(
+            std::fs::read_dir(ordner.join("verlauf").join("tmp")).unwrap().count(),
+            0,
+            "verlauf/tmp muss danach leer sein"
+        );
+
+        let nachher: BTreeSet<_> = std::fs::read_dir(std::env::temp_dir())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .filter(|n| n.to_string_lossy().starts_with(&praefix))
+            .collect();
+        assert_eq!(vorher, nachher, "es darf nichts unter temp_dir entstehen");
     }
 }

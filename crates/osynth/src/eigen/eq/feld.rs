@@ -36,7 +36,7 @@ use crate::theme;
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use osynth_geraete::eq::anzeige::KEIN_PEGEL_DB;
 use osynth_geraete::eq::{Abhoeren, abhoeren_code};
-use osynth_modell::{DynAusloeser, DynModus, DynQuelle, EqBand, EqEinstellung, EqKanal, eq_param};
+use osynth_modell::{DynAusloeser, DynModus, DynQuelle, EQ_BAENDER, EqBand, EqEinstellung, EqKanal, eq_param};
 
 /// Größe des Felds ohne Buckel
 pub(crate) const BREITE: f32 = 441.0;
@@ -81,12 +81,16 @@ fn dynamik_auf_automatik(ctx: &egui::Context, e: &mut EqEinstellung, u: &Umfeld,
 /// Ist der Dynamikteil für dieses Band aufgeklappt? Auch dann, wenn etwas darin nicht auf
 /// Automatik steht (sonst wären wirksame Einstellungen unsichtbar).
 fn dynamik_offen(z: &Zustand, b: &EqBand) -> bool {
-    b.dynamisch() && (z.dyn_offen & (1 << b.platz) != 0 || !dynamik_automatisch(b))
+    let Some(bit) = 1u32.checked_shl(u32::from(b.platz)) else { return false };
+    usize::from(b.platz) < EQ_BAENDER && b.dynamisch() && (z.dyn_offen & bit != 0 || !dynamik_automatisch(b))
 }
 
 /// Fläche des Felds für die gewählten Bänder (für Bilder und Tests: Wo liegt es?).
 pub(crate) fn lage(plan: &Plan, e: &EqEinstellung, z: &Zustand) -> Option<Buckelfeld> {
     let platz = *z.gewaehlt.last()?;
+    if usize::from(platz) >= EQ_BAENDER {
+        return None;
+    }
     let b = e.band(platz)?;
     let offen = z.gewaehlt.len() == 1 && dynamik_offen(z, b);
     let breite = (BREITE + if offen { DYN_BREITE } else { 0.0 }).min(plan.kurven_rechts - plan.display.left() - 16.0);
@@ -103,16 +107,20 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
     use eq_param::*;
     let ctx = ui.ctx().clone();
     let mut z = zustand(&ctx, u);
-    let Some(platz) = z.gewaehlt.last().copied() else { return };
+    z.gewaehlt.retain(|p| usize::from(*p) < EQ_BAENDER && e.band(*p).is_some());
+    let Some(platz) = z.gewaehlt.last().copied() else {
+        zustand_setzen(&ctx, u, z);
+        return;
+    };
     let Some(b) = e.band(platz).cloned() else { return };
     let Some(feld) = lage(plan, e, &z) else { return };
     let mehrere = z.gewaehlt.len() > 1;
     let ziele = z.gewaehlt.clone();
     let offen = !mehrere && dynamik_offen(&z, &b);
-    if offen {
+    if offen && let Some(bit) = 1u32.checked_shl(u32::from(platz)) {
         // was offen ist, bleibt offen, bis man es zuklappt: Wer bei offenem Dynamikteil die
         // Schwelle auf Automatik stellt, dem klappt das Feld nicht unter der Maus zu
-        z.dyn_offen |= 1 << platz;
+        z.dyn_offen |= bit;
     }
     let kid = feld_id(u);
     // das Feld fängt Klicks und Ziehen ab, damit darunter nichts ausgewählt, angelegt oder
@@ -193,7 +201,7 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
         let pid = id_von(platz);
         // Sonderfälle (Rundung, Q-Zählung, Tab) gelten nur für die Regler des ersten Blocks
         let k = if ext { u32::MAX } else { k };
-        let bereich = eq_param::bereich(pid).expect("Band-Parameter");
+        let Some(bereich) = eq_param::bereich(pid) else { return };
         let modell = lesen(e, pid);
         let gezeigt = crate::eigen::zeigen(&ctx, u.plugin_id, pid, bereich.normiert(modell));
         let name = eq_param::name(pid).unwrap_or_default();
@@ -264,13 +272,15 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
             let zeilen: Vec<&str> = if k == FREQUENZ { vec![&name, &text, &note] } else { vec![&name, &text] };
             vorbild::wertfeld(ui, &PAL, pos2(mitte.x, feld.rect.bottom() + 14.0), &zeilen);
         }
-        resp
     };
     regler(ui, e, false, FREQUENZ, at(132.0, 40.0), 54.0, "FREQ", 81.0, false, false);
 
     // Ring für den dynamischen Bereich (unter dem Gain-Regler, damit dessen Kappe oben liegt)
     let gain_m = at(221.0, 37.0);
-    let gb = eq_param::bereich(band(platz, GAIN)).expect("Gain");
+    let Some(gb) = eq_param::bereich(band(platz, GAIN)) else {
+        zustand_setzen(&ctx, u, z);
+        return;
+    };
     if b.typ.kann_dynamik() && !mehrere {
         let rr = ui.interact(Rect::from_center_size(gain_m, Vec2::splat(88.0)), kid.with("ring"), Sense::click_and_drag());
         let name = eq_param::name(band(platz, DYNAMIK)).unwrap_or_default();
@@ -312,7 +322,9 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
         if vorbild::symbolknopf(ui, &PAL, kid.with("dyn-weg"), Rect::from_center_size(at(BUCKEL_X[0], -9.0), Vec2::splat(17.0)), Symbol::Kreuz, "Dynamik löschen: Das Band wird wieder statisch", None, false).clicked() {
             for zp in &ziele {
                 dynamik_setzen(&ctx, e, u, &naht, *zp, 0.0);
-                z.dyn_offen &= !(1 << *zp);
+                if let Some(bit) = 1u32.checked_shl(u32::from(*zp)) {
+                    z.dyn_offen &= !bit;
+                }
             }
         }
         // Dynamik umgehen: Das Band bleibt dynamisch eingestellt, regelt aber nicht
@@ -367,8 +379,10 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
         }
         if !offen && !mehrere {
             let x = BUCKEL_X[3];
-            if vorbild::symbolknopf(ui, &PAL, kid.with("dyn-auf"), Rect::from_center_size(at(x, -9.0), Vec2::splat(17.0)), Symbol::DoppelRechts, "Dynamik aufklappen", None, false).clicked() {
-                z.dyn_offen |= 1 << platz;
+            if vorbild::symbolknopf(ui, &PAL, kid.with("dyn-auf"), Rect::from_center_size(at(x, -9.0), Vec2::splat(17.0)), Symbol::DoppelRechts, "Dynamik aufklappen", None, false).clicked()
+                && let Some(bit) = 1u32.checked_shl(u32::from(platz))
+            {
+                z.dyn_offen |= bit;
             }
         }
     } else if !mehrere {
@@ -382,39 +396,42 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
         p.rect_filled(teil, 8.0, deck(hex(0xffffff), 0.022));
         if vorbild::symbolknopf(ui, &PAL, kid.with("dyn-zu"), Rect::from_center_size(at(257.0, -9.0), Vec2::splat(17.0)), Symbol::DoppelLinks, "Dynamik zuklappen: Schwelle, Attack und Release wieder automatisch", None, false).clicked() {
             dynamik_auf_automatik(&ctx, e, u, &naht, platz);
-            z.dyn_offen &= !(1 << platz);
+            if let Some(bit) = 1u32.checked_shl(u32::from(platz)) {
+                z.dyn_offen &= !bit;
+            }
         }
         // Schwelle: senkrechter Schieber, oben „A“ für automatisch
-        let sb = eq_param::bereich(band(platz, SCHWELLE)).expect("Schwelle");
-        let sr = Rect::from_min_max(at(280.0, -2.0), at(287.0, 86.0));
-        let auto = jetzt_b.schwelle_auto;
-        let sname = eq_param::name(band(platz, SCHWELLE)).unwrap_or_default();
-        // laufender Pegel am Auslöser und die wirksame Schwelle aus dem Rechenkern: Bei
-        // automatischer Schwelle steht die Marke dort, wo die Schwelle gerade liegt
-        let (pegel, wirksam) = pegel_im_schieber(&ctx, u, platz, &sb);
-        let wert = match (auto, wirksam) {
-            (true, Some(w)) => w,
-            (true, None) => 1.0,
-            (false, _) => sb.normiert(jetzt_b.schwelle_db),
-        };
-        let (resp, neu) = vorbild::schieber_senkrecht(ui, &PAL, kid.with("schwelle"), sr, &sname, jetzt_b.schwelle_db, wert, pegel, (hex(0x638e06), hex(0xd98a1c)));
-        if resp.changed() {
-            aendern(&ctx, e, u, &resp, band(platz, SCHWELLE_AUTO), 0.0);
-            aendern(&ctx, e, u, &resp, band(platz, SCHWELLE), zehntel(sb.wert(neu)));
+        if let Some(sb) = eq_param::bereich(band(platz, SCHWELLE)) {
+            let sr = Rect::from_min_max(at(280.0, -2.0), at(287.0, 86.0));
+            let auto = jetzt_b.schwelle_auto;
+            let sname = eq_param::name(band(platz, SCHWELLE)).unwrap_or_default();
+            // laufender Pegel am Auslöser und die wirksame Schwelle aus dem Rechenkern: Bei
+            // automatischer Schwelle steht die Marke dort, wo die Schwelle gerade liegt
+            let (pegel, wirksam) = pegel_im_schieber(&ctx, u, platz, &sb);
+            let wert = match (auto, wirksam) {
+                (true, Some(w)) => w,
+                (true, None) => 1.0,
+                (false, _) => sb.normiert(jetzt_b.schwelle_db),
+            };
+            let (resp, neu) = vorbild::schieber_senkrecht(ui, &PAL, kid.with("schwelle"), sr, &sname, jetzt_b.schwelle_db, wert, pegel, (hex(0x638e06), hex(0xd98a1c)));
+            if resp.changed() {
+                aendern(&ctx, e, u, &resp, band(platz, SCHWELLE_AUTO), 0.0);
+                aendern(&ctx, e, u, &resp, band(platz, SCHWELLE), zehntel(sb.wert(neu)));
+            }
+            if resp.hovered() || resp.dragged() {
+                let text = if lesen(e, band(platz, SCHWELLE_AUTO)) >= 0.5 { "automatisch".to_string() } else { sb.text(lesen(e, band(platz, SCHWELLE))) };
+                vorbild::wertfeld(ui, &PAL, pos2(sr.center().x, feld.rect.bottom() + 14.0), &[&sname, &text]);
+            }
+            let ar = Rect::from_center_size(at(283.5, -13.0), vec2(20.0, 13.0));
+            let aresp = ui.interact(ar, kid.with("auto"), Sense::click());
+            aresp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, auto, "Schwelle automatisch"));
+            p.rect_filled(ar, 3.0, if auto { hex(0x6b6570) } else if aresp.hovered() { hex(0x5a5460) } else { hex(0x4a454e) });
+            p.text(ar.center(), Align2::CENTER_CENTER, "A", theme::schrift_semibold(theme::FS_KLEIN), if auto { hex(0xffffff) } else { PAL.text_matt });
+            if aresp.clicked() {
+                aendern(&ctx, e, u, &aresp, band(platz, SCHWELLE_AUTO), if auto { 0.0 } else { 1.0 });
+            }
+            aresp.on_hover_text("Schwelle automatisch: Sie folgt dem Pegel des Auslösesignals");
         }
-        if resp.hovered() || resp.dragged() {
-            let text = if lesen(e, band(platz, SCHWELLE_AUTO)) >= 0.5 { "automatisch".to_string() } else { sb.text(lesen(e, band(platz, SCHWELLE))) };
-            vorbild::wertfeld(ui, &PAL, pos2(sr.center().x, feld.rect.bottom() + 14.0), &[&sname, &text]);
-        }
-        let ar = Rect::from_center_size(at(283.5, -13.0), vec2(20.0, 13.0));
-        let aresp = ui.interact(ar, kid.with("auto"), Sense::click());
-        aresp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, auto, "Schwelle automatisch"));
-        p.rect_filled(ar, 3.0, if auto { hex(0x6b6570) } else if aresp.hovered() { hex(0x5a5460) } else { hex(0x4a454e) });
-        p.text(ar.center(), Align2::CENTER_CENTER, "A", theme::schrift_semibold(theme::FS_KLEIN), if auto { hex(0xffffff) } else { PAL.text_matt });
-        if aresp.clicked() {
-            aendern(&ctx, e, u, &aresp, band(platz, SCHWELLE_AUTO), if auto { 0.0 } else { 1.0 });
-        }
-        aresp.on_hover_text("Schwelle automatisch: Sie folgt dem Pegel des Auslösesignals");
         // Quelle: eigenes Signal oder Sidechain
         let sc = jetzt_b.dyn_quelle == DynQuelle::Sidechain;
         let hilfe = if sc { "Dynamik hört auf die Sidechain" } else { "Dynamik hört auf das eigene Signal" };
@@ -459,10 +476,9 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
             }
             bresp.on_hover_text("Worauf die Dynamik hört: auf den Frequenzbereich des Bands oder auf einen frei gewählten (die Linie über dem Feld)");
         }
-        if spektral {
+        if spektral && let Some(db) = eq_param::bereich(band_ext(platz, SPEKTRAL_DICHTE)) {
             // Dichte: wie eng geregelt wird; links wenige breite, rechts viele schmale Linien
             let did = band_ext(platz, SPEKTRAL_DICHTE);
-            let db = eq_param::bereich(did).expect("Dichte");
             let dname = eq_param::name(did).unwrap_or_default();
             let dmodell = lesen(e, did);
             let dgezeigt = crate::eigen::zeigen(&ctx, u.plugin_id, did, db.normiert(dmodell));
@@ -516,18 +532,21 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
         }
         let naechster = kette[(kette.iter().position(|x| *x == k).map(|i| i + 1).unwrap_or(0)) % kette.len()];
         let pid = band(platz, naechster);
-        let (wert, bereich) = if naechster == Q { (guete_zeigen(zaehlung, &jetzt_b, lesen(e, pid)), guete_bereich(zaehlung, &jetzt_b)) } else { (lesen(e, pid), eq_param::bereich(pid).expect("Band-Parameter")) };
-        bedien::eingabe_starten(&ctx, kid.with(("regler", naechster)).with("zahl"), &bedien::eingabe_text(wert, &bereich));
+        let bereich = if naechster == Q { Some(guete_bereich(zaehlung, &jetzt_b)) } else { eq_param::bereich(pid) };
+        if let Some(bereich) = bereich {
+            let wert = if naechster == Q { guete_zeigen(zaehlung, &jetzt_b, lesen(e, pid)) } else { lesen(e, pid) };
+            bedien::eingabe_starten(&ctx, kid.with(("regler", naechster)).with("zahl"), &bedien::eingabe_text(wert, &bereich));
+        }
     }
 
     // --- voriges und nächstes Band, Nummer, Löschen
-    let plaetze: Vec<u8> = e.baender.iter().map(|x| x.platz).collect();
+    let plaetze: Vec<u8> = e.baender.iter().filter(|x| usize::from(x.platz) < EQ_BAENDER).map(|x| x.platz).collect();
     let stelle = plaetze.iter().position(|x| *x == platz).unwrap_or(0);
     let mut wechsel = None;
     if vorbild::symbolknopf(ui, &PAL, kid.with("vor"), Rect::from_center_size(at(368.0 + s, 12.0), vec2(14.0, 18.0)), Symbol::PfeilLinks, "Voriges Band", Some(PAL.mikro), false).clicked() && !plaetze.is_empty() {
         wechsel = Some(plaetze[(stelle + plaetze.len() - 1) % plaetze.len()]);
     }
-    p.text(at(383.0 + s, 12.0), Align2::CENTER_CENTER, if mehrere { "#".to_string() } else { format!("{}", platz + 1) }, theme::schrift_medium(theme::FS_NEBEN), PAL.text_matt);
+    p.text(at(383.0 + s, 12.0), Align2::CENTER_CENTER, if mehrere { "#".to_string() } else { format!("{}", usize::from(platz) + 1) }, theme::schrift_medium(theme::FS_NEBEN), PAL.text_matt);
     if vorbild::symbolknopf(ui, &PAL, kid.with("nach"), Rect::from_center_size(at(398.0 + s, 12.0), vec2(14.0, 18.0)), Symbol::PfeilRechts, "Nächstes Band", Some(PAL.mikro), false).clicked() && !plaetze.is_empty() {
         wechsel = Some(plaetze[(stelle + 1) % plaetze.len()]);
     }
@@ -594,8 +613,10 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
         ausloeser_linie(ui, plan, e, u, &feld, &jb);
     }
     // nicht dynamische Bänder haben nichts aufgeklappt (sonst klappt es beim nächsten Mal von selbst auf)
-    if !e.band(platz).is_some_and(|x| x.dynamisch()) {
-        z.dyn_offen &= !(1 << platz);
+    if !e.band(platz).is_some_and(|x| x.dynamisch())
+        && let Some(bit) = 1u32.checked_shl(u32::from(platz))
+    {
+        z.dyn_offen &= !bit;
     }
     zustand_setzen(&ctx, u, z);
 }
@@ -644,13 +665,21 @@ const AUSLOESER_UEBER: f32 = 43.0;
 /// die Grenzen, das Stück selbst verschiebt beide.
 fn ausloeser_linie(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld, feld: &Buckelfeld, b: &EqBand) {
     use eq_param::*;
-    let ctx = ui.ctx().clone();
     let platz = b.platz;
+    if usize::from(platz) >= EQ_BAENDER {
+        return;
+    }
+    let ctx = ui.ctx().clone();
     let id = feld_id(u).with("ausloeser-linie");
     let y = feld.rect.top() - AUSLOESER_UEBER;
     let farbe = bandfarbe(platz);
     let (links, rechts) = (plan.display.left(), plan.kurven_rechts);
-    let (x0, x1) = (plan.a.x_von(b.ausloeser_tief).clamp(links + 6.0, rechts - 6.0), plan.a.x_von(b.ausloeser_hoch).clamp(links + 6.0, rechts - 6.0));
+    let tief_roh = if b.ausloeser_tief.is_finite() { b.ausloeser_tief.clamp(AUSLOESER_MIN, AUSLOESER_MAX) } else { AUSLOESER_MIN };
+    let hoch_roh = if b.ausloeser_hoch.is_finite() { b.ausloeser_hoch.clamp(AUSLOESER_MIN, AUSLOESER_MAX) } else { AUSLOESER_MAX };
+    let (tief, hoch) = if tief_roh <= hoch_roh { (tief_roh, hoch_roh) } else { (hoch_roh, tief_roh) };
+    let x_lo = links + 6.0;
+    let x_hi = (rechts - 6.0).max(x_lo);
+    let (x0, x1) = (plan.a.x_von(tief).clamp(x_lo, x_hi), plan.a.x_von(hoch).clamp(x_lo, x_hi));
     let p = ui.painter().clone();
     // der Bereich schimmert im Display darüber, eine dünne Linie läuft über die ganze Breite
     p.rect_filled(Rect::from_min_max(pos2(x0, plan.a.oben), pos2(x1, y)), 0.0, deck(farbe, 0.05));
@@ -660,19 +689,22 @@ fn ausloeser_linie(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld, 
     p.line_segment([pos2(x0, y), pos2(x1, y)], Stroke::new(3.0, farbe));
 
     let (tid, hid) = (band_ext(platz, AUSLOESER_TIEF), band_ext(platz, AUSLOESER_HOCH));
-    let f_von = |x: f32| gueltig(plan.a.f_von(x.clamp(links, rechts)).clamp(AUSLOESER_MIN, AUSLOESER_MAX), 3);
-    let bereich = eq_param::bereich(tid).expect("Auslöser");
+    let f_von = |x: f32| gueltig(plan.a.f_von(x.clamp(links, rechts.max(links))).clamp(AUSLOESER_MIN, AUSLOESER_MAX), 3);
+    let Some(bereich) = eq_param::bereich(tid) else { return };
+    let band_nr = usize::from(platz) + 1;
     // Stück zwischen den Griffen: verschiebt beide Grenzen (auf der logarithmischen Achse)
     if x1 - x0 > 24.0 {
         let mr = ui.interact(Rect::from_min_max(pos2(x0 + 8.0, y - 7.0), pos2(x1 - 8.0, y + 7.0)), id.with("mitte"), Sense::drag());
-        let name = format!("Band {} Auslöser-Bereich", platz + 1);
+        let name = format!("Band {band_nr} Auslöser-Bereich");
         mr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, &name));
         if mr.dragged() {
             ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
             let faktor = plan.a.f_von(x0 + vorbild::zieh_weg(ui, &mr).x) / plan.a.f_von(x0);
-            let faktor = faktor.clamp(AUSLOESER_MIN / b.ausloeser_tief, AUSLOESER_MAX / b.ausloeser_hoch);
-            aendern(&ctx, e, u, &mr, tid, b.ausloeser_tief * faktor);
-            aendern(&ctx, e, u, &mr, hid, b.ausloeser_hoch * faktor);
+            let f_min = AUSLOESER_MIN / tief;
+            let f_max = (AUSLOESER_MAX / hoch).max(f_min);
+            let faktor = if faktor.is_finite() { faktor.clamp(f_min, f_max) } else { 1.0 };
+            aendern(&ctx, e, u, &mr, tid, tief * faktor);
+            aendern(&ctx, e, u, &mr, hid, hoch * faktor);
         } else if mr.hovered() {
             ctx.set_cursor_icon(egui::CursorIcon::Grab);
         }
@@ -680,7 +712,7 @@ fn ausloeser_linie(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld, 
     for (k, (x, pid, text)) in [(x0, tid, "tief"), (x1, hid, "hoch")].into_iter().enumerate() {
         let gr = Rect::from_center_size(pos2(x, y), vec2(14.0, 19.0));
         let resp = ui.interact(gr, id.with(k), Sense::drag());
-        let name = format!("Band {} Auslöser {text}", platz + 1);
+        let name = format!("Band {band_nr} Auslöser {text}");
         resp.widget_info(|| egui::WidgetInfo::slider(true, lesen(e, pid), &name));
         let aktiv = resp.hovered() || resp.dragged();
         // halbrunder Griff: links nach links gewölbt, rechts nach rechts

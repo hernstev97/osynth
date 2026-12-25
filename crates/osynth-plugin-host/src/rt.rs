@@ -23,10 +23,29 @@
 //! eine Blockdauer). Hält der Audio-Thread länger als 2 s eine Anfrage fest (die Engine hat
 //! `abholen` nie aufgerufen), wird der alte Block absichtlich nicht freigegeben (kleines Leck statt
 //! Zugriff auf freigegebenen Speicher).
-use osynth_ipc::{Ev, MAX_FRAMES, Outcome, Shm, Transport, engine_send};
+use osynth_ipc::{Ev, MAX_FRAMES, MAX_NEBEN_BUSSE, NebenBus, Outcome, Shm, Transport, engine_send};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
+
+/// Prozesslokaler, beim Einhängen einmalig validierter Schnappschuss des aktiven SHM-Blocks
+/// samt seiner Neben-Bus-Tabelle. Der Audio-Thread liest Neben-Bus-Metadaten niemals erneut aus
+/// dem vom Worker beschreibbaren Shared Memory (Zero-Trust-IPC, null RT-Allokation).
+struct Eingehaengt {
+    shm: Arc<Shm>,
+    n_neben_ein: usize,
+    n_neben_aus: usize,
+    neben_ein: [NebenBus; MAX_NEBEN_BUSSE],
+    neben_aus: [NebenBus; MAX_NEBEN_BUSSE],
+}
+
+fn validiere_neben_bus(d: NebenBus, vorrat: usize) -> NebenBus {
+    let erster = d.erster as usize;
+    let verfuegbar = vorrat.saturating_sub(erster);
+    let im_vorrat = (d.im_vorrat as usize).min(d.kanaele as usize).min(verfuegbar) as u32;
+    let erster = if im_vorrat == 0 { 0 } else { d.erster };
+    NebenBus { kanaele: d.kanaele, erster, im_vorrat, _pad: 0 }
+}
 
 /// Ein angestoßener Block, den der Audio-Thread später mit [`PluginPlatz::abholen`] einsammelt.
 /// Zu jedem `Some(Anfrage)` aus `anstossen` gehört genau ein `abholen` (oder `loslassen`).
@@ -35,14 +54,14 @@ pub struct Anfrage {
     seq: u32,
     t0: u64,
     n: u32,
-    shm: *const Shm,
+    aktiv: *const Eingehaengt,
 }
 
 /// Ein Gerät in einer Geräte-Kette, aus Sicht des Audio-Threads.
 pub struct PluginPlatz {
-    shm: AtomicPtr<Shm>,
-    /// Besitz des aktuellen Blocks (nur der Hauptthread fasst das an)
-    halter: std::sync::Mutex<Option<Arc<Shm>>>,
+    aktiv: AtomicPtr<Eingehaengt>,
+    /// Besitz des aktuellen Blocks samt Schnappschuss (nur der Hauptthread fasst das an)
+    halter: std::sync::Mutex<Option<Arc<Eingehaengt>>>,
     /// Gecachte Neben-Eingänge/-Ausgänge (einmal beim Einhängen gelesen; vermeidet Mutex+Vec in status())
     neben_cache: std::sync::Mutex<(Vec<u32>, Vec<u32>)>,
     /// ungerade = der Audio-Thread benutzt gerade einen Block (siehe Moduldoku)
@@ -75,7 +94,7 @@ unsafe impl Sync for PluginPlatz {}
 impl PluginPlatz {
     pub fn neu(instrument: bool) -> Self {
         PluginPlatz {
-            shm: AtomicPtr::new(std::ptr::null_mut()),
+            aktiv: AtomicPtr::new(std::ptr::null_mut()),
             halter: std::sync::Mutex::new(None),
             neben_cache: std::sync::Mutex::new((Vec::new(), Vec::new())),
             benutzung: AtomicU64::new(0),
@@ -98,14 +117,29 @@ impl PluginPlatz {
     /// Hauptthread: Speicherblock eines (neu) gestarteten Prozesses einhängen. Gibt den alten
     /// Block erst frei, wenn der Audio-Thread ihn nicht mehr benutzt (siehe Moduldoku).
     pub fn einhaengen(&self, shm: Arc<Shm>) {
-        let p = Arc::as_ptr(&shm) as *mut Shm;
-        self.latenz.store(shm.header().plugin_latency.load(Ordering::Acquire), Ordering::Relaxed);
-        let ein: Vec<u32> = shm.neben_eingaenge().iter().map(|b| b.kanaele).collect();
-        let aus: Vec<u32> = shm.neben_ausgaenge().iter().map(|b| b.kanaele).collect();
+        let lat = shm.header().plugin_latency.load(Ordering::Acquire).min(osynth_ipc::MAX_PLUGIN_LATENZ);
+        self.latenz.store(lat, Ordering::Relaxed);
+        let vorrat = shm.neben_vorrat();
+        let roh_ein = shm.neben_eingaenge();
+        let roh_aus = shm.neben_ausgaenge();
+        let mut neben_ein = [NebenBus::default(); MAX_NEBEN_BUSSE];
+        let n_neben_ein = roh_ein.len().min(MAX_NEBEN_BUSSE);
+        for (dst, &src) in neben_ein[..n_neben_ein].iter_mut().zip(&roh_ein[..n_neben_ein]) {
+            *dst = validiere_neben_bus(src, vorrat);
+        }
+        let mut neben_aus = [NebenBus::default(); MAX_NEBEN_BUSSE];
+        let n_neben_aus = roh_aus.len().min(MAX_NEBEN_BUSSE);
+        for (dst, &src) in neben_aus[..n_neben_aus].iter_mut().zip(&roh_aus[..n_neben_aus]) {
+            *dst = validiere_neben_bus(src, vorrat);
+        }
+        let ein: Vec<u32> = neben_ein[..n_neben_ein].iter().map(|b| b.kanaele).collect();
+        let aus: Vec<u32> = neben_aus[..n_neben_aus].iter().map(|b| b.kanaele).collect();
         *self.neben_cache.lock().unwrap_or_else(|e| e.into_inner()) = (ein, aus);
+        let neu = Arc::new(Eingehaengt { shm, n_neben_ein, n_neben_aus, neben_ein, neben_aus });
+        let p = Arc::as_ptr(&neu) as *mut Eingehaengt;
         let mut halter = self.halter.lock().unwrap_or_else(|e| e.into_inner());
-        self.shm.swap(p, Ordering::SeqCst);
-        let alt = halter.replace(shm);
+        self.aktiv.swap(p, Ordering::SeqCst);
+        let alt = halter.replace(neu);
         drop(halter);
         // `alt` wird am Ende dieses `if` freigegeben (munmap), außer der Audio-Thread hält eine
         // Anfrage seit über 2 s: dann lieber nie freigeben
@@ -141,8 +175,8 @@ impl PluginPlatz {
         // Ein `abholen`, das gerade auf diesen Block wartet, sofort wecken (es prüft `lebt`).
         // Der Block gehört weiter `halter`, ist also noch gültig.
         let halter = self.halter.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(shm) = halter.as_ref() {
-            osynth_ipc::futex_wake(&shm.header().done);
+        if let Some(e) = halter.as_ref() {
+            osynth_ipc::futex_wake(&e.shm.header().done);
         }
     }
 
@@ -192,12 +226,13 @@ impl PluginPlatz {
         }
         // Benutzung beginnt (ungerade), erst danach den Zeiger lesen
         self.benutzung.fetch_add(1, Ordering::SeqCst);
-        let p = self.shm.load(Ordering::SeqCst);
+        let p = self.aktiv.load(Ordering::SeqCst);
         if p.is_null() {
             self.freigeben();
             return None;
         }
-        let shm = unsafe { &*p };
+        let aktiv = unsafe { &*p };
+        let shm = &aktiv.shm;
         let h = shm.header();
         // Erst prüfen, ob der Prozess den vorigen Block fertig hat; sonst nichts überschreiben.
         // Während einer Neuaktivierung (CLAP request_restart) gar nicht anstoßen.
@@ -211,11 +246,11 @@ impl PluginPlatz {
             h.input_mut(1, n).copy_from_slice(&eingang[1][..n]);
         }
         let mut gefuellt = 0u32;
-        for (b, q) in neben.iter().enumerate().take(h.neben_ein_anzahl()) {
-            let Some(d) = h.neben_ein_bus(b) else { break };
+        for (b, q) in neben.iter().enumerate().take(aktiv.n_neben_ein) {
+            let d = aktiv.neben_ein[b];
             for c in 0..d.im_vorrat as usize {
                 let Some(idx) = (d.erster as usize).checked_add(c) else { break };
-                let Some(k) = shm.neben_kanal(idx) else { break };
+                let Some(k) = (unsafe { shm.neben_kanal(idx) }) else { break };
                 let k = &mut k[..n];
                 match (d.kanaele, c) {
                     (1, 0) => {
@@ -234,7 +269,7 @@ impl PluginPlatz {
         h.n_events.store(ne as u32, Ordering::Release);
         unsafe { h.set_transport(*transport) };
         match engine_send(h, n as u32) {
-            Some((seq, t0)) => Some(Anfrage { seq, t0, n: n as u32, shm: p }),
+            Some((seq, t0)) => Some(Anfrage { seq, t0, n: n as u32, aktiv: p }),
             None => {
                 self.bloecke_ohne.fetch_add(1, Ordering::Relaxed);
                 self.freigeben();
@@ -260,7 +295,8 @@ impl PluginPlatz {
         mut neben: impl FnMut(usize, &[f32], &[f32]),
         frist_ns: u64,
     ) -> bool {
-        let shm = unsafe { &*a.shm };
+        let aktiv = unsafe { &*a.aktiv };
+        let shm = &aktiv.shm;
         let h = shm.header();
         let (o, rundlauf) = osynth_ipc::engine_wait_solange(h, a.seq, a.t0, frist_ns, &self.lebt);
         let ok = o == Outcome::Ok;
@@ -272,15 +308,14 @@ impl PluginPlatz {
                 l[..n].copy_from_slice(h.output_slice(0, n));
                 r[..n].copy_from_slice(h.output_slice(1, n));
             }
-            for b in 0..h.neben_aus_anzahl() {
-                let Some(d) = h.neben_aus_bus(b) else { break };
+            for (b, &d) in aktiv.neben_aus[..aktiv.n_neben_aus].iter().enumerate() {
                 if d.im_vorrat == 0 {
                     continue;
                 }
-                let Some(nl) = shm.neben_kanal_lesen(d.erster as usize) else { continue };
+                let Some(nl) = (unsafe { shm.neben_kanal_lesen(d.erster as usize) }) else { continue };
                 if d.im_vorrat >= 2 {
                     if let Some(idx1) = (d.erster as usize).checked_add(1)
-                        && let Some(nr) = shm.neben_kanal_lesen(idx1)
+                        && let Some(nr) = (unsafe { shm.neben_kanal_lesen(idx1) })
                     {
                         neben(b, &nl[..n], &nr[..n]);
                     }
@@ -414,5 +449,76 @@ mod tests {
         assert_eq!(platz.einhaengungen.load(Ordering::Relaxed), runden);
         // nur noch der Platz und unser `shm` halten den aktuellen Block
         assert_eq!(Arc::strong_count(&shm), 2);
+    }
+
+    #[test]
+    fn einhaengen_begrenzt_latenz() {
+        let shm = Arc::new(Shm::create_mit_vorrat("osynth-test-rt-lat", 48000, 4).unwrap());
+        shm.header().plugin_latency.store(u32::MAX, Ordering::Release);
+
+        let platz = PluginPlatz::neu(false);
+        platz.einhaengen(shm);
+
+        assert_eq!(
+            platz.latenz.load(Ordering::Relaxed),
+            osynth_ipc::MAX_PLUGIN_LATENZ,
+            "einhaengen muss plugin_latency auf MAX_PLUGIN_LATENZ begrenzen"
+        );
+    }
+
+    #[test]
+    fn einhaengen_ignoriert_spaetere_nebenbus_manipulation() {
+        let shm = Arc::new(Shm::create_mit_vorrat("osynth-test-rt-neben", 48000, 4).unwrap());
+        shm.neben_beschreiben(&[2], &[2]);
+        let platz = PluginPlatz::neu(false);
+        platz.einhaengen(shm.clone());
+
+        // Bösartiger Worker überschreibt nach einhaengen die SHM-Tabelle:
+        // Jetzt meldet SHM keine Neben-Eingänge mehr (oder andere Indizes).
+        shm.neben_beschreiben(&[], &[2]);
+        for i in 0..4 {
+            unsafe { shm.neben_kanal(i).unwrap()[..16].fill(0.0) };
+        }
+
+        let main_in = [0.1f32; 16];
+        let sc_l = [0.75f32; 16];
+        let sc_r = [-0.5f32; 16];
+        let a = platz
+            .anstossen_neben([&main_in, &main_in], &[[&sc_l, &sc_r]], &[], &Transport::default(), 16)
+            .expect("Anstoß muss gelingen");
+        // Audio-Thread muss den beim Einhängen gesicherten Snapshot (Kanal 0 und 1) beschrieben haben,
+        // nicht die nachträglich manipulierte SHM-Tabelle!
+        assert_eq!(unsafe { shm.neben_kanal_lesen(0).unwrap()[0] }, 0.75, "Sidechain L muss über Snapshot in Kanal 0 landen");
+        assert_eq!(unsafe { shm.neben_kanal_lesen(1).unwrap()[0] }, -0.5, "Sidechain R muss über Snapshot in Kanal 1 landen");
+
+        // Auch abholen_mit_neben muss den beim Einhängen gesicherten Snapshot für Neben-Ausgänge nutzen:
+        // SHM hat oben auf &[2] ohne Eingänge überschrieben (erster=0 statt 2), Snapshot hat noch erster=2!
+        unsafe {
+            shm.neben_kanal(2).unwrap()[..16].fill(0.33);
+            shm.neben_kanal(3).unwrap()[..16].fill(-0.22);
+        }
+        let req = shm.header().req.load(Ordering::Acquire);
+        shm.header().done.store(req, Ordering::Release);
+        let (mut out_l, mut out_r) = ([0.0f32; 16], [0.0f32; 16]);
+        let mut gesehen = Vec::new();
+        assert!(platz.abholen_mit_neben(
+            a,
+            [&mut out_l, &mut out_r],
+            |b, l, r| gesehen.push((b, l[0], r[0])),
+            1_000_000,
+        ));
+        assert_eq!(gesehen, vec![(0, 0.33, -0.22)]);
+    }
+
+    #[test]
+    fn validiere_neben_bus_begrenzt_ausserhalb_vorrat() {
+        let b1 = validiere_neben_bus(NebenBus { kanaele: 2, erster: u32::MAX, im_vorrat: 2, _pad: 0 }, 8);
+        assert_eq!((b1.erster, b1.im_vorrat), (0, 0));
+
+        let b2 = validiere_neben_bus(NebenBus { kanaele: 2, erster: 7, im_vorrat: 2, _pad: 0 }, 8);
+        assert_eq!((b2.erster, b2.im_vorrat), (7, 1));
+
+        let b3 = validiere_neben_bus(NebenBus { kanaele: 1, erster: 0, im_vorrat: 8, _pad: 0 }, 8);
+        assert_eq!((b3.erster, b3.im_vorrat), (0, 1));
     }
 }

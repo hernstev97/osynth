@@ -56,7 +56,7 @@ use crate::malen;
 use crate::widgets::Spitzenhaltung;
 use eframe::egui::{self, Color32, Id, Pos2, Rect, Response, Sense, Ui, pos2};
 use osynth_geraete::eq::soll;
-use osynth_modell::{DynModus, EQ_FLANKEN, EigenGeraet, EqBand, EqEinstellung, EqGueteZaehlung, EqKanal, EqTyp, ParamBereich, ParamEinheit, eq_param};
+use osynth_modell::{DynModus, EQ_BAENDER, EQ_FLANKEN, EigenGeraet, EqBand, EqEinstellung, EqGueteZaehlung, EqKanal, EqTyp, ParamBereich, ParamEinheit, eq_param};
 
 pub mod analyzer;
 pub mod angleich;
@@ -406,11 +406,15 @@ pub fn instanzliste_offen(ctx: &egui::Context, plugin_id: &str) -> bool {
 
 /// Dynamikteil des Bedienfelds für ein Band auf- oder zuklappen (Bilder).
 pub fn dynamik_aufklappen(ctx: &egui::Context, plugin_id: &str, platz: u8, offen: bool) {
+    if usize::from(platz) >= EQ_BAENDER {
+        return;
+    }
+    let Some(bit) = 1u32.checked_shl(u32::from(platz)) else { return };
     zustand_aendern(ctx, plugin_id, |z| {
         if offen {
-            z.dyn_offen |= 1 << platz;
+            z.dyn_offen |= bit;
         } else {
-            z.dyn_offen &= !(1 << platz);
+            z.dyn_offen &= !bit;
         }
     });
 }
@@ -492,6 +496,9 @@ pub(crate) fn gezeigt(ctx: &egui::Context, u: &Umfeld, e: &EqEinstellung) -> EqE
     g.skalierung = gezeigter_wert(ctx, u, SKALIERUNG, e.skalierung);
     for b in &mut g.baender {
         let p = b.platz;
+        if usize::from(p) >= EQ_BAENDER {
+            continue;
+        }
         b.frequenz = gezeigter_wert(ctx, u, band(p, FREQUENZ), b.frequenz);
         b.gain_db = gezeigter_wert(ctx, u, band(p, GAIN), b.gain_db);
         b.q = gezeigter_wert(ctx, u, band(p, Q), b.q);

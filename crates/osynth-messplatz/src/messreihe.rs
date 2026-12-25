@@ -650,8 +650,52 @@ pub struct Zeile {
     pub fehler: Option<String>,
 }
 
+/// Prüft, dass `name` ein einzelnes, sicheres Pfadsegment ohne Traversal, Pfadtrenner oder
+/// Steuerzeichen ist.
+pub fn sicherer_pfadname(name: &str) -> Result<(), String> {
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains(['/', '\\', '\0'])
+        || name.chars().any(|c| c.is_control())
+    {
+        return Err(format!("Ungültiger Pfadname „{name}“: nur ein einzelner sicherer Ordnername erlaubt"));
+    }
+    let mut comps = Path::new(name).components();
+    match (comps.next(), comps.next()) {
+        (Some(std::path::Component::Normal(seg)), None) if seg == name => Ok(()),
+        _ => Err(format!("Ungültiger Pfadname „{name}“: nur ein einzelner sicherer Ordnername erlaubt")),
+    }
+}
+
+fn reihe_pfadnamen_pruefen(reihe: &Messreihe) -> Result<(), String> {
+    for kname in reihe.kandidaten.keys() {
+        sicherer_pfadname(kname).map_err(|e| format!("Kandidat: {e}"))?;
+    }
+    for fall in &reihe.faelle {
+        sicherer_pfadname(&fall.name).map_err(|e| format!("Fall: {e}"))?;
+        for kname in fall.einstellung.keys() {
+            sicherer_pfadname(kname).map_err(|e| format!("Fall „{}“, Einstellung: {e}", fall.name))?;
+        }
+        if let Some((a, b)) = &fall.vergleich {
+            sicherer_pfadname(a).map_err(|e| format!("Fall „{}“, Vergleich A: {e}", fall.name))?;
+            sicherer_pfadname(b).map_err(|e| format!("Fall „{}“, Vergleich B: {e}", fall.name))?;
+        }
+        if let Some(summe) = &fall.summe {
+            for (tname, je_kandidat) in &summe.teile {
+                sicherer_pfadname(tname).map_err(|e| format!("Fall „{}“, Summe-Teil: {e}", fall.name))?;
+                for kname in je_kandidat.keys() {
+                    sicherer_pfadname(kname).map_err(|e| format!("Fall „{}“, Summe-Teil „{tname}“: {e}", fall.name))?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Ganze Messreihe laufen lassen. Fehler eines Falls brechen die Reihe nicht ab.
 pub fn laufen(reihe: &Messreihe, nur: Option<&str>) -> Result<Vec<Zeile>, String> {
+    reihe_pfadnamen_pruefen(reihe)?;
     std::fs::create_dir_all(&reihe.aus).map_err(|e| format!("{}: {e}", reihe.aus.display()))?;
     let mut zeilen = Vec::new();
     let mut gehalten: BTreeMap<String, Gehalten> = BTreeMap::new();
@@ -741,7 +785,9 @@ pub fn laufen(reihe: &Messreihe, nur: Option<&str>) -> Result<Vec<Zeile>, String
                     // zweiter Ausgang (rechts oder Seite), wenn beide Seiten ihn haben
                     if let (Some(za), Some(zb)) = (&da.zweite, &db.zweite) {
                         let name = za.fall.ausgang.clone().unwrap_or_else(|| "zweiter".into());
-                        if let Err(e) = ausgabe::vergleich_schreiben(&reihe.aus.join(&fall.name).join(format!("vergleich_{name}")), za, zb) {
+                        if let Err(e) = sicherer_pfadname(&name) {
+                            fehler.push(format!("Vergleich ({name}): {e}"));
+                        } else if let Err(e) = ausgabe::vergleich_schreiben(&reihe.aus.join(&fall.name).join(format!("vergleich_{name}")), za, zb) {
                             fehler.push(format!("Vergleich ({name}): {e}"));
                         }
                     }
@@ -755,4 +801,85 @@ pub fn laufen(reihe: &Messreihe, nur: Option<&str>) -> Result<Vec<Zeile>, String
         zeilen.push(Zeile { fall: fall.name.clone(), kennzahlen, fehler: (!fehler.is_empty()).then(|| fehler.join("; ")) });
     }
     Ok(zeilen)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sicherer_pfadname_weist_traversal_und_sonderzeichen_ab() {
+        for ok in ["glocke_1k_q1_+6db", "kanal-eq", "v1.2", "teil1"] {
+            assert!(sicherer_pfadname(ok).is_ok(), "{ok:?} sollte gültig sein");
+        }
+        for bad in ["", ".", "..", "../escape", "/tmp/outside", "a/b", "a\\b", "a\0b", "a\nb", "a\rb"] {
+            assert!(sicherer_pfadname(bad).is_err(), "{bad:?} muss abgewiesen werden");
+        }
+    }
+
+    #[test]
+    fn laufen_weist_pfad_traversal_vor_ordneranlage_ab() {
+        let basis = std::env::temp_dir().join(format!("osynth-messreihe-traversal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&basis);
+        let sandbox = basis.join("sandbox");
+        let aus = sandbox.join("out");
+        let outside = basis.join("outside_abs");
+
+        let faelle_json = [
+            serde_json::json!({
+                "aus": &aus,
+                "kandidaten": { "ok": { "spec": "referenz:{\"geraet\":\"durch\"}" } },
+                "faelle": [
+                    { "name": "../escape", "messung": { "art": "frequenzgang", "laenge_s": 0.1 }, "einstellung": { "ok": [] } }
+                ]
+            }),
+            serde_json::json!({
+                "aus": &aus,
+                "kandidaten": { "..": { "spec": "referenz:{\"geraet\":\"durch\"}" } },
+                "faelle": [
+                    { "name": "..", "messung": { "art": "frequenzgang", "laenge_s": 0.1 }, "einstellung": { "..": [] } }
+                ]
+            }),
+            serde_json::json!({
+                "aus": &aus,
+                "kandidaten": { outside.to_str().unwrap(): { "spec": "referenz:{\"geraet\":\"durch\"}" } },
+                "faelle": [
+                    { "name": "ok", "messung": { "art": "frequenzgang", "laenge_s": 0.1 }, "einstellung": { outside.to_str().unwrap(): [] } }
+                ]
+            }),
+            serde_json::json!({
+                "aus": &aus,
+                "kandidaten": { "ok": { "spec": "referenz:{\"geraet\":\"durch\"}" } },
+                "faelle": [
+                    {
+                        "name": "ok",
+                        "messung": { "art": "frequenzgang", "laenge_s": 0.1 },
+                        "einstellung": { "ok": [] },
+                        "summe": { "teile": { "../x": { "ok": [] } } }
+                    }
+                ]
+            }),
+            serde_json::json!({
+                "aus": &aus,
+                "kandidaten": { "ok": { "spec": "referenz:{\"geraet\":\"durch\"}" } },
+                "faelle": [
+                    { "name": "a/b", "messung": { "art": "frequenzgang", "laenge_s": 0.1 }, "einstellung": { "ok": [] } }
+                ]
+            }),
+            serde_json::json!({
+                "aus": &aus,
+                "kandidaten": { "ok": { "spec": "referenz:{\"geraet\":\"durch\"}" } },
+                "faelle": [
+                    { "name": "ok", "messung": { "art": "frequenzgang", "laenge_s": 0.1 }, "einstellung": { "ok": [] }, "vergleich": ["../a", "ok"] }
+                ]
+            }),
+        ];
+
+        for (idx, val) in faelle_json.iter().enumerate() {
+            let reihe: Messreihe = serde_json::from_value(val.clone()).unwrap();
+            let err = laufen(&reihe, None);
+            assert!(err.is_err(), "Traversal-Fall {idx} muss mit Err abgewiesen werden");
+            assert!(!basis.exists(), "Traversal-Fall {idx} darf keinerlei Ordner anlegen");
+        }
+    }
 }

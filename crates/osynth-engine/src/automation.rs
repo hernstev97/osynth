@@ -33,9 +33,9 @@ use crate::gemeinsam::{MAX_BLOCK, ZuKern, schieben};
 use crate::graph::{Graph, Layout};
 use crate::zeit::Zeitachse;
 use osynth_ipc::Ev;
-use osynth_modell::automation::{sprung_in, wert_bei};
-use osynth_modell::{Automation, AutomationsZiel, Kanal, Projekt, Punkt, Skala, db_zu_faktor};
+use osynth_modell::{Automation, AutomationsZiel, Kanal, Kurvenform, Projekt, Punkt, Skala, db_zu_faktor};
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 
 /// Länge eines Stücks beim Mischen mit Automation, Samples (0,33 ms bei 48 kHz)
 pub(crate) const SCHRITT: usize = 16;
@@ -46,6 +46,100 @@ pub(crate) const PARAM_SCHRITT: usize = 64;
 const PARAM_BUDGET: usize = 96;
 /// Kleinere Änderungen eines Parameters werden nicht gesendet
 const PARAM_SCHWELLE: f64 = 1e-7;
+
+/// Identisch zu `punkte.partition_point(|p| p.schlag <= schlag)`, nutzt aber einen monotonen
+/// Hinweis-Index `hint` für O(1)-Treffer bei fortlaufender Wiedergabe.
+#[inline]
+fn index_bei(punkte: &[Punkt], schlag: f64, hint: &mut usize) -> usize {
+    let n = punkte.len();
+    let mut h = (*hint).min(n);
+    if h == 0 || punkte[h - 1].schlag <= schlag {
+        for _ in 0..4 {
+            if h == n || punkte[h].schlag > schlag {
+                *hint = h;
+                return h;
+            }
+            h += 1;
+        }
+        // Weiter vorn: binäre Suche nur im Rest `h..n`
+        let i = h + punkte[h..].partition_point(|p| p.schlag <= schlag);
+        *hint = i;
+        return i;
+    }
+    let i = punkte[..h].partition_point(|p| p.schlag <= schlag);
+    *hint = i;
+    i
+}
+
+/// Bitgleich zu `osynth_modell::automation::wert_bei`, mit O(1)-Cursor-Hinweis.
+#[inline]
+fn wert_bei_mit_idx(punkte: &[Punkt], schlag: f64, hint: &mut usize) -> Option<f64> {
+    let n = punkte.len();
+    if n == 0 {
+        return None;
+    }
+    let i = index_bei(punkte, schlag, hint);
+    if i == 0 {
+        return Some(punkte[0].wert);
+    }
+    if i == n {
+        return Some(punkte[n - 1].wert);
+    }
+    let (a, b) = (&punkte[i - 1], &punkte[i]);
+    let t = (schlag - a.schlag) / (b.schlag - a.schlag);
+    Some(a.wert + (b.wert - a.wert) * a.form.anteil(t))
+}
+
+/// Bitgleich zu `osynth_modell::automation::sprung_in`, mit O(1)-Cursor-Hinweis.
+#[inline]
+fn sprung_in_mit_idx(punkte: &[Punkt], von: f64, bis: f64, hint: &mut usize) -> Option<(f64, f64)> {
+    let n = punkte.len();
+    let mut i = index_bei(punkte, von, hint);
+    while i < n && punkte[i].schlag <= bis {
+        let s = punkte[i].schlag;
+        let mut j = i;
+        while j + 1 < n && punkte[j + 1].schlag == s {
+            j += 1;
+        }
+        let danach = punkte[j].wert;
+        let davor = match i.checked_sub(1).map(|v| &punkte[v]) {
+            Some(v) => v.wert + (punkte[i].wert - v.wert) * v.form.anteil(1.0),
+            None => punkte[i].wert,
+        };
+        if danach != davor {
+            return Some((s, danach));
+        }
+        i = j + 1;
+    }
+    None
+}
+
+/// Liefert `Some(wert)`, wenn `punkte` auf dem gesamten geschlossenen Intervall `[b_min, b_max]`
+/// streng konstant und sprungfrei ist (in O(1) über den monotonen Hinweis `hint`).
+#[inline]
+fn kurve_konstant_wert(punkte: &[Punkt], b_min: f64, b_max: f64, hint: &mut usize) -> Option<f64> {
+    let n = punkte.len();
+    if n == 0 {
+        return None;
+    }
+    if n == 1 {
+        return Some(punkte[0].wert);
+    }
+    let i = index_bei(punkte, b_min, hint);
+    if i == 0 {
+        return (b_max < punkte[0].schlag).then_some(punkte[0].wert);
+    }
+    if i == n {
+        return Some(punkte[n - 1].wert);
+    }
+    // `punkte[i - 1].schlag <= b_min < punkte[i].schlag`. Liegt `b_max` strikt vor `punkte[i]`,
+    // gibt es weder Knick noch Sprung in `(b_min, b_max]`.
+    if b_max < punkte[i].schlag && (punkte[i - 1].wert == punkte[i].wert || punkte[i - 1].form == Kurvenform::Sprung) {
+        Some(punkte[i - 1].wert)
+    } else {
+        None
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum RtZiel {
@@ -63,16 +157,21 @@ pub(crate) struct RtKurve {
     pub punkte: Box<[Punkt]>,
     /// zuletzt an das Plugin gesendeter Wert (NaN = noch keiner)
     letzter: f64,
+    /// monotoner Such-Hinweis in `punkte`
+    last_idx: usize,
 }
 
 /// Automation eines Kanals für den Audio-Thread.
 pub(crate) struct AutoKanal {
+    /// Erst Mischkurven, danach Parameterkurven nach `geraet` gruppiert (`param_bereiche`).
     pub kurven: Vec<RtKurve>,
     laut: Option<usize>,
     pan: Option<usize>,
     stumm: Option<usize>,
     /// je Send des Kanals (wie `RtKanal::sends`) die Kurve
     sends: Box<[Option<usize>]>,
+    /// je Geräte-Index der Kette der Bereich `(start, end)` in `kurven` (O(1)-Nachschlag)
+    param_bereiche: Box<[(usize, usize)]>,
     /// Lautstärke, Pan, Stumm oder ein Send ist automatisiert: in Stücken mischen
     pub mischt: bool,
     /// Mindestens eine Plugin-/Geräte-Parameterkurve aktiv (O(1)-Abbruch in `parameter`)
@@ -80,53 +179,73 @@ pub(crate) struct AutoKanal {
 }
 
 impl AutoKanal {
-    #[inline]
-    fn wert(&self, k: Option<usize>, schlag: f64) -> Option<f64> {
-        wert_bei(&self.kurven[k?].punkte, schlag)
+    /// Baut `param_bereiche` für nach `geraet` sortierte Parameterkurven am Ende von `kurven`.
+    fn param_bereiche_bauen(kurven: &mut [RtKurve], misch_len: usize) -> Box<[(usize, usize)]> {
+        let param_slice = &mut kurven[misch_len..];
+        if param_slice.is_empty() {
+            return Box::new([]);
+        }
+        param_slice.sort_by_key(|k| match k.ziel {
+            RtZiel::Parameter { geraet, param_id } => (geraet, param_id),
+            _ => (usize::MAX, 0),
+        });
+        let max_g = param_slice
+            .iter()
+            .filter_map(|k| match k.ziel {
+                RtZiel::Parameter { geraet, .. } => Some(geraet),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0);
+        let mut bereiche = vec![(0usize, 0usize); max_g + 1];
+        let mut idx = misch_len;
+        while idx < kurven.len() {
+            let RtZiel::Parameter { geraet, .. } = kurven[idx].ziel else {
+                idx += 1;
+                continue;
+            };
+            let start = idx;
+            while idx < kurven.len() && matches!(kurven[idx].ziel, RtZiel::Parameter { geraet: g, .. } if g == geraet) {
+                idx += 1;
+            }
+            bereiche[geraet] = (start, idx);
+        }
+        bereiche.into_boxed_slice()
     }
 
-    /// Prüft in O(log P), ob alle Mischkurven (`laut`, `pan`, `stumm`, `sends`) auf dem
-    /// gesamten geschlossenen Intervall `[b_min, b_max]` streng konstant sind.
     #[inline]
-    fn mischkurven_konstant(&self, b_min: f64, b_max: f64) -> bool {
-        fn kurve_konstant(punkte: &[Punkt], b_min: f64, b_max: f64) -> bool {
-            if punkte.len() <= 1 {
-                return true;
-            }
-            if b_max < punkte[0].schlag || b_min >= punkte[punkte.len() - 1].schlag {
-                return true;
-            }
-            // Erster Punkt mit `schlag > b_min`: liegt er `<= b_max`, gibt es einen Knick/Sprung im Block
-            let i = punkte.partition_point(|p| p.schlag <= b_min);
-            if i == 0 || i >= punkte.len() {
-                return true;
-            }
-            if punkte[i].schlag <= b_max {
+    fn wert(&self, k: Option<usize>, schlag: f64) -> Option<f64> {
+        osynth_modell::automation::wert_bei(&self.kurven[k?].punkte, schlag)
+    }
+
+    /// Prüft in O(1) über die monotonen Hinweise, ob alle Mischkurven (`laut`, `pan`, `stumm`,
+    /// `sends`) auf dem gesamten geschlossenen Intervall `[b_min, b_max]` streng konstant sind.
+    #[inline]
+    fn mischkurven_konstant(&mut self, b_min: f64, b_max: f64) -> bool {
+        if let Some(k) = self.laut {
+            let kv = &mut self.kurven[k];
+            if kurve_konstant_wert(&kv.punkte, b_min, b_max, &mut kv.last_idx).is_none() {
                 return false;
             }
-            // Das Intervall liegt strikt zwischen `punkte[i - 1]` und `punkte[i]`: konstant bei gleichem Wert
-            punkte[i - 1].wert == punkte[i].wert
         }
-        if let Some(k) = self.laut
-            && !kurve_konstant(&self.kurven[k].punkte, b_min, b_max)
-        {
-            return false;
+        if let Some(k) = self.pan {
+            let kv = &mut self.kurven[k];
+            if kurve_konstant_wert(&kv.punkte, b_min, b_max, &mut kv.last_idx).is_none() {
+                return false;
+            }
         }
-        if let Some(k) = self.pan
-            && !kurve_konstant(&self.kurven[k].punkte, b_min, b_max)
-        {
-            return false;
-        }
-        if let Some(k) = self.stumm
-            && !kurve_konstant(&self.kurven[k].punkte, b_min, b_max)
-        {
-            return false;
+        if let Some(k) = self.stumm {
+            let kv = &mut self.kurven[k];
+            if kurve_konstant_wert(&kv.punkte, b_min, b_max, &mut kv.last_idx).is_none() {
+                return false;
+            }
         }
         for &opt in self.sends.iter() {
-            if let Some(k) = opt
-                && !kurve_konstant(&self.kurven[k].punkte, b_min, b_max)
-            {
-                return false;
+            if let Some(k) = opt {
+                let kv = &mut self.kurven[k];
+                if kurve_konstant_wert(&kv.punkte, b_min, b_max, &mut kv.last_idx).is_none() {
+                    return false;
+                }
             }
         }
         true
@@ -162,8 +281,10 @@ impl AutoKanal {
         if !self.hat_param || n == 0 {
             return;
         }
-        let gehoert = |z: &RtZiel| matches!(z, RtZiel::Parameter { geraet: g, .. } if *g == geraet);
-        let anzahl = self.kurven.iter().filter(|k| gehoert(&k.ziel)).count();
+        let Some(&(start, end)) = self.param_bereiche.get(geraet) else {
+            return;
+        };
+        let anzahl = end - start;
         if anzahl == 0 {
             return;
         }
@@ -172,52 +293,144 @@ impl AutoKanal {
             schritt *= 2;
         }
         let uhr = spur.block_uhr - verz as i64;
-        for k in self.kurven.iter_mut() {
-            let RtZiel::Parameter { geraet: g, param_id } = k.ziel else { continue };
-            if g != geraet {
+        // Stetigen Block einmal je Gerät bestimmen (O(1) für alle flachen Kurven;
+        // kein Stack-Array auf dem Schnellpfad!)
+        let stetig = spur.bereich_stetig(uhr, uhr + (n - 1) as i64);
+        let mut erste_bewegt: Option<usize> = None;
+        if let Some((p0, p1, laeuft)) = stetig {
+            let b0 = zeit.schlag(p0);
+            let b1 = if laeuft && p1 != p0 { zeit.schlag(p1) } else { b0 };
+            let (b_min, b_max) = if b0 <= b1 { (b0, b1) } else { (b1, b0) };
+            for (idx, k) in self.kurven[start..end].iter_mut().enumerate() {
+                let RtZiel::Parameter { param_id, .. } = k.ziel else { continue };
+                if let Some(w) = kurve_konstant_wert(&k.punkte, b_min, b_max, &mut k.last_idx) {
+                    if !((w - k.letzter).abs() <= PARAM_SCHWELLE) {
+                        let e = Ev {
+                            offset: 0,
+                            kind: osynth_ipc::EV_PARAM,
+                            flags: osynth_ipc::EV_FLAG_AUTOMATION,
+                            param_id,
+                            value: w,
+                            ..Default::default()
+                        };
+                        if schieben(ev, e) {
+                            k.letzter = w;
+                        }
+                    }
+                } else {
+                    erste_bewegt = Some(start + idx);
+                    break;
+                }
+            }
+            if erste_bewegt.is_none() {
+                return;
+            }
+        }
+        let ab = erste_bewegt.unwrap_or(start);
+        Self::parameter_bewegt(&mut self.kurven[ab..end], uhr, n, schritt, stetig, spur, zeit, ev);
+    }
+
+    #[cold]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn parameter_bewegt(
+        kurven: &mut [RtKurve],
+        uhr: i64,
+        n: usize,
+        schritt: usize,
+        stetig: Option<(i64, i64, bool)>,
+        spur: &Zeitspur,
+        zeit: &Zeitachse,
+        ev: &mut Vec<Ev>,
+    ) {
+        let (b_min, b_max, p0_stetig, s0_stetig) = if let Some((p0, p1, laeuft)) = stetig {
+            let b0 = zeit.schlag(p0);
+            let b1 = if laeuft && p1 != p0 { zeit.schlag(p1) } else { b0 };
+            let (lo, hi) = if b0 <= b1 { (b0, b1) } else { (b1, b0) };
+            (lo, hi, p0, b0)
+        } else {
+            (f64::NAN, f64::NAN, 0, 0.0)
+        };
+
+        const MAX_SCHRITTE: usize = MAX_BLOCK / PARAM_SCHRITT + 2;
+        let raster_p0 = if stetig.is_some() { p0_stetig } else { spur.bei(uhr) };
+        let raster_s0 = if stetig.is_some() { s0_stetig } else { zeit.schlag(raster_p0) };
+        let mut raster_stuecke = [(0usize, 0usize, 0usize, 0i64, 0.0f64); MAX_SCHRITTE];
+        let mut raster_n = 0usize;
+        let mut j0 = 0usize;
+        loop {
+            let j1 = (j0 + schritt).min(n);
+            let je = if j1 < n { j1 } else { n - 1 };
+            if je > j0 {
+                let pe = if let Some((p0, _, laeuft)) = stetig {
+                    if laeuft { p0 + je as i64 } else { p0 }
+                } else {
+                    spur.bei(uhr + je as i64)
+                };
+                let se = zeit.schlag(pe);
+                raster_stuecke[raster_n] = (j0, j1, je, pe, se);
+                raster_n += 1;
+            }
+            if j1 >= n {
+                break;
+            }
+            j0 = j1;
+        }
+
+        for k in kurven.iter_mut() {
+            let RtZiel::Parameter { param_id, .. } = k.ziel else { continue };
+            if stetig.is_some()
+                && let Some(w) = kurve_konstant_wert(&k.punkte, b_min, b_max, &mut k.last_idx)
+            {
+                if !((w - k.letzter).abs() <= PARAM_SCHWELLE) {
+                    let e = Ev {
+                        offset: 0,
+                        kind: osynth_ipc::EV_PARAM,
+                        flags: osynth_ipc::EV_FLAG_AUTOMATION,
+                        param_id,
+                        value: w,
+                        ..Default::default()
+                    };
+                    if schieben(ev, e) {
+                        k.letzter = w;
+                    }
+                }
                 continue;
             }
             let mut melden = |letzter: &mut f64, off: usize, wert: f64| {
                 if !((wert - *letzter).abs() <= PARAM_SCHWELLE) {
-                    let e = Ev { offset: off as u32, kind: osynth_ipc::EV_PARAM, flags: osynth_ipc::EV_FLAG_AUTOMATION, param_id, value: wert, ..Default::default() };
+                    let e = Ev {
+                        offset: off as u32,
+                        kind: osynth_ipc::EV_PARAM,
+                        flags: osynth_ipc::EV_FLAG_AUTOMATION,
+                        param_id,
+                        value: wert,
+                        ..Default::default()
+                    };
                     if schieben(ev, e) {
                         *letzter = wert;
                     }
                 }
             };
-            let mut j0 = 0usize;
-            let mut p0 = spur.bei(uhr);
-            let mut s0 = zeit.schlag(p0);
-            if let Some(w) = wert_bei(&k.punkte, s0) {
+            let mut p0 = raster_p0;
+            let mut s0 = raster_s0;
+            if let Some(w) = wert_bei_mit_idx(&k.punkte, s0, &mut k.last_idx) {
                 melden(&mut k.letzter, 0, w);
             }
-            loop {
-                let j1 = (j0 + schritt).min(n);
-                // letztes Sample, das dieses Teilstück prüft: der nächste Rasterpunkt, am
-                // Blockende das letzte Sample des Blocks
-                let je = if j1 < n { j1 } else { n - 1 };
-                if je > j0 {
-                    let pe = spur.bei(uhr + je as i64);
-                    let se = zeit.schlag(pe);
-                    // nur ohne Sprung der Zeitachse (Cycle, Start) liegt ein Kurvensprung auf einem Sample dazwischen
-                    if pe - p0 == (je - j0) as i64
-                        && let Some((s, danach)) = sprung_in(&k.punkte, s0, se)
-                    {
-                        let off = j0 + (zeit.sample(s) - p0).clamp(0, (je - j0) as i64) as usize;
-                        melden(&mut k.letzter, off, danach);
-                    }
-                    if j1 < n
-                        && let Some(w) = wert_bei(&k.punkte, se)
-                    {
-                        melden(&mut k.letzter, j1, w);
-                    }
-                    p0 = pe;
-                    s0 = se;
+            for &(j0, j1, je, pe, se) in &raster_stuecke[..raster_n] {
+                if pe - p0 == (je - j0) as i64
+                    && let Some((s, danach)) = sprung_in_mit_idx(&k.punkte, s0, se, &mut k.last_idx)
+                {
+                    let off = j0 + (zeit.sample(s) - p0).clamp(0, (je - j0) as i64) as usize;
+                    melden(&mut k.letzter, off, danach);
                 }
-                if j1 >= n {
-                    break;
+                if j1 < n
+                    && let Some(w) = wert_bei_mit_idx(&k.punkte, se, &mut k.last_idx)
+                {
+                    melden(&mut k.letzter, j1, w);
                 }
-                j0 = j1;
+                p0 = pe;
+                s0 = se;
             }
         }
     }
@@ -225,8 +438,8 @@ impl AutoKanal {
     /// Der Block ging nicht an das Plugin (fehlt, umgangen, zu spät): Werte beim nächsten Mal
     /// erneut senden.
     pub fn parameter_verworfen(&mut self, geraet: usize) {
-        for k in self.kurven.iter_mut() {
-            if matches!(k.ziel, RtZiel::Parameter { geraet: g, .. } if g == geraet) {
+        if let Some(&(start, end)) = self.param_bereiche.get(geraet) {
+            for k in &mut self.kurven[start..end] {
                 k.letzter = f64::NAN;
             }
         }
@@ -239,58 +452,284 @@ fn pegel_faktor(wert: f64) -> f32 {
 }
 
 /// Fader, Pan, Sends und Ausgang des Kanals `i` für diesen Block: mit Automation in Stücken
-/// von [`SCHRITT`] Samples, sonst in einem Stück (bitgleich wie ohne Automation).
+/// von [`SCHRITT`] Samples für die Rampen, Messen/Abgriff/PDC/Bus-Addition aber nur EINMAL je Block.
 pub(crate) fn kanal_mischen(g: &mut Graph, i: usize, n: usize, spur: &Zeitspur, zeit: &Zeitachse) {
-    let k = &g.kanaele[i];
-    let Some(auto) = k.auto.as_deref() else {
-        crate::kern::mischen(g, i, 0, n, None);
+    if n == 0 {
         return;
-    };
-    if !auto.mischt {
+    }
+    if g.kanaele[i].defekt || g.kanaele[i].auto.as_deref().is_none_or(|a| !a.mischt) {
         crate::kern::mischen(g, i, 0, n, None);
         return;
     }
-    let uhr = spur.block_uhr - k.auto_verz as i64;
+    let uhr = spur.block_uhr - g.kanaele[i].auto_verz as i64;
+    let stetig = spur.bereich_stetig(uhr, uhr + n as i64 - 1);
+
     // Schnellpfad für konstante Automationsabschnitte: wenn der Block keinen Zeitsprung enthält,
     // alle Mischkurven im Intervall konstant sind und keine Rampe aktiv ist, genügt ein Stück.
-    if n > SCHRITT && !k.defekt && !g.ohne_rampe {
-        let p0 = spur.bei(uhr);
-        let p1 = spur.bei(uhr + n as i64 - 1);
-        let stetig = p1 == p0 || p1 - p0 == (n - 1) as i64;
-        if stetig {
-            let b0 = zeit.schlag(p0);
-            let b1 = zeit.schlag(p1);
-            let (b_min, b_max) = if b0 <= b1 { (b0, b1) } else { (b1, b0) };
+    if n > SCHRITT
+        && !g.ohne_rampe
+        && let Some((p0, p1, laeuft)) = stetig
+    {
+        let b0 = zeit.schlag(p0);
+        let b1 = if laeuft && p1 != p0 { zeit.schlag(p1) } else { b0 };
+        let (b_min, b_max) = if b0 <= b1 { (b0, b1) } else { (b1, b0) };
+        let konstant = {
+            let k = &mut g.kanaele[i];
+            let auto = k.auto.as_deref_mut().expect("oben geprüft");
             if auto.mischkurven_konstant(b_min, b_max) {
                 let st = &k.steuer;
                 let fader = auto.fader(b1).unwrap_or_else(|| st.faktor.lesen());
                 let pan = auto.pan(b1).unwrap_or_else(|| st.pan.lesen());
                 let auto_stumm = auto.stumm(b1);
-                let (pl, pr) = crate::zeit::pan_faktoren(pan, st.mono.load(std::sync::atomic::Ordering::Relaxed));
-                let stumm = st.stumm_haupt.load(std::sync::atomic::Ordering::Relaxed) || auto_stumm;
+                let (pl, pr) = crate::zeit::pan_faktoren(pan, st.mono.load(Ordering::Relaxed));
+                let stumm = st.stumm_haupt.load(Ordering::Relaxed) || auto_stumm;
                 let ziel = if stumm { [0.0, 0.0] } else { [fader * pl, fader * pr] };
                 let sends_konstant = k.sends.iter().enumerate().all(|(si, s)| {
-                    let sz = if s.steuer.stumm.load(std::sync::atomic::Ordering::Relaxed) || auto_stumm {
+                    let sz = if s.steuer.stumm.load(Ordering::Relaxed) || auto_stumm {
                         0.0
                     } else {
                         auto.send(si, b1).unwrap_or_else(|| s.steuer.faktor.lesen()) * if s.vor_fader { 1.0 } else { fader }
                     };
                     s.glatt == sz
                 });
-                if k.glatt == ziel && sends_konstant {
-                    crate::kern::mischen(g, i, 0, n, Some(b1));
-                    return;
+                k.glatt == ziel && sends_konstant
+            } else {
+                false
+            }
+        };
+        if konstant {
+            crate::kern::mischen(g, i, 0, n, Some(b1));
+            return;
+        }
+    }
+
+    // Bewegte Automation: 16-Sample-Rampen für Sends & Fader/Pan in kompakten 32-Chunk-Batches
+    // (≤ 512 Samples, winziger Stack-Fußabdruck ohne 5-KB-Memset), Messen (5 Atomics),
+    // Sidechain-Abgriff nach Fader, Ausgangs-PDC und Bus-Summierung aber nur EINMAL je Block!
+    let ohne_rampe = g.ohne_rampe;
+    let Graph { kanaele, abgriffe, .. } = g;
+    let (vor, ab_i) = kanaele.split_at_mut(i);
+    let (k, nach) = ab_i.split_first_mut().expect("gültiger Kanalindex");
+    let Some(auto) = k.auto.as_deref_mut() else {
+        return;
+    };
+
+    const BATCH_CHUNKS: usize = 32; // deckt Blöcke bis 512 Samples in genau einem Batch ab
+    const BATCH_SAMPLES: usize = BATCH_CHUNKS * SCHRITT;
+
+    let st = &k.steuer;
+    let st_faktor = st.faktor.lesen();
+    let st_pan = st.pan.lesen();
+    let st_mono = st.mono.load(Ordering::Relaxed);
+    let st_stumm_haupt = st.stumm_haupt.load(Ordering::Relaxed);
+    let (def_pl, def_pr) = if auto.pan.is_some_and(|ki| !auto.kurven[ki].punkte.is_empty()) {
+        (0.0, 0.0)
+    } else {
+        crate::zeit::pan_faktoren(st_pan, st_mono)
+    };
+
+    let mut batch_a = 0usize;
+    while batch_a < n {
+        let batch_b = (batch_a + BATCH_SAMPLES).min(n);
+        let batch_n = batch_b - batch_a;
+        let n_chunks = batch_n.div_ceil(SCHRITT);
+        let mut schlag_arr = [0.0f64; BATCH_CHUNKS];
+        let (b_min, b_max) = if let Some((p0, _, laeuft)) = stetig {
+            if !laeuft {
+                let b0 = zeit.schlag(p0);
+                schlag_arr[..n_chunks].fill(b0);
+                (b0, b0)
+            } else {
+                let pa = p0 + batch_a as i64;
+                let ba = zeit.schlag(pa);
+                for (ci, slot) in schlag_arr[..n_chunks].iter_mut().enumerate() {
+                    let b = (batch_a + (ci + 1) * SCHRITT).min(batch_b);
+                    *slot = zeit.schlag(p0 + b as i64 - 1);
+                }
+                let bb = schlag_arr[n_chunks - 1];
+                if ba <= bb { (ba, bb) } else { (bb, ba) }
+            }
+        } else {
+            for (ci, slot) in schlag_arr[..n_chunks].iter_mut().enumerate() {
+                let b = (batch_a + (ci + 1) * SCHRITT).min(batch_b);
+                *slot = zeit.schlag(spur.bei(uhr + b as i64 - 1));
+            }
+            (f64::NAN, f64::NAN)
+        };
+        let kann_konstant = stetig.is_some();
+
+        // 1. Fader je Stück (spart powf/exp bei fehlender oder konstanter Kurve)
+        let mut fader_arr = [st_faktor; BATCH_CHUNKS];
+        let mut fader_konst = true;
+        if let Some(ki) = auto.laut {
+            let kv = &mut auto.kurven[ki];
+            if kann_konstant
+                && let Some(w) = kurve_konstant_wert(&kv.punkte, b_min, b_max, &mut kv.last_idx)
+            {
+                fader_arr[..n_chunks].fill(pegel_faktor(w));
+            } else {
+                fader_konst = false;
+                for (ci, slot) in fader_arr[..n_chunks].iter_mut().enumerate() {
+                    if let Some(w) = wert_bei_mit_idx(&kv.punkte, schlag_arr[ci], &mut kv.last_idx) {
+                        *slot = pegel_faktor(w);
+                    }
                 }
             }
         }
+
+        // 2. Auto-Stumm je Stück
+        let mut stumm_arr = [false; BATCH_CHUNKS];
+        let mut stumm_konst = true;
+        if let Some(ki) = auto.stumm {
+            let kv = &mut auto.kurven[ki];
+            if kann_konstant
+                && let Some(w) = kurve_konstant_wert(&kv.punkte, b_min, b_max, &mut kv.last_idx)
+            {
+                stumm_arr[..n_chunks].fill(w >= 0.5);
+            } else {
+                stumm_konst = false;
+                for (ci, slot) in stumm_arr[..n_chunks].iter_mut().enumerate() {
+                    if let Some(w) = wert_bei_mit_idx(&kv.punkte, schlag_arr[ci], &mut kv.last_idx) {
+                        *slot = w >= 0.5;
+                    }
+                }
+            }
+        }
+
+        // 3. Pan je Stück (spart cos/sin bei fehlender oder konstanter Kurve)
+        let mut pan_l_arr = [def_pl; BATCH_CHUNKS];
+        let mut pan_r_arr = [def_pr; BATCH_CHUNKS];
+        if let Some(ki) = auto.pan {
+            let kv = &mut auto.kurven[ki];
+            if kann_konstant
+                && let Some(w) = kurve_konstant_wert(&kv.punkte, b_min, b_max, &mut kv.last_idx)
+            {
+                let (pl, pr) = crate::zeit::pan_faktoren(Skala::Pan.natuerlich(w) as f32, st_mono);
+                pan_l_arr[..n_chunks].fill(pl);
+                pan_r_arr[..n_chunks].fill(pr);
+            } else {
+                for ci in 0..n_chunks {
+                    if let Some(w) = wert_bei_mit_idx(&kv.punkte, schlag_arr[ci], &mut kv.last_idx) {
+                        let (pl, pr) = crate::zeit::pan_faktoren(Skala::Pan.natuerlich(w) as f32, st_mono);
+                        pan_l_arr[ci] = pl;
+                        pan_r_arr[ci] = pr;
+                    }
+                }
+            }
+        }
+
+        // 4. Sends (lesen alle das unveränderte Vor-Fader-`k.buf[batch_a..batch_b]`)
+        for (si, s) in k.sends.iter_mut().enumerate() {
+            let s_stumm = s.steuer.stumm.load(Ordering::Relaxed);
+            let s_faktor = s.steuer.faktor.lesen();
+            let send_ki = auto.sends.get(si).copied().flatten();
+            let (send_konst_val, send_kurve_konst) = if let Some(ki) = send_ki {
+                let kv = &mut auto.kurven[ki];
+                if kann_konstant
+                    && let Some(w) = kurve_konstant_wert(&kv.punkte, b_min, b_max, &mut kv.last_idx)
+                {
+                    (pegel_faktor(w), true)
+                } else {
+                    (s_faktor, false)
+                }
+            } else {
+                (s_faktor, true)
+            };
+
+            let z = if s.ziel < i { &mut vor[s.ziel] } else { &mut nach[s.ziel - i - 1] };
+            let ganz_konst = s_stumm || (stumm_konst && send_kurve_konst && (s.vor_fader || fader_konst));
+            if ganz_konst {
+                let ziel = if s_stumm || stumm_arr[0] {
+                    0.0
+                } else {
+                    send_konst_val * if s.vor_fader { 1.0 } else { fader_arr[0] }
+                };
+                if ohne_rampe || s.glatt == ziel {
+                    s.glatt = ziel;
+                    if let Some(v) = s.verz.as_mut() {
+                        let [zl, zr] = &mut z.buf;
+                        v.rampe_durch_addieren(
+                            &k.buf[0][batch_a..batch_b],
+                            &k.buf[1][batch_a..batch_b],
+                            &mut zl[batch_a..batch_b],
+                            &mut zr[batch_a..batch_b],
+                            ziel,
+                            ziel,
+                        );
+                    } else {
+                        crate::zeit::rampe_addieren(&k.buf[0][batch_a..batch_b], &mut z.buf[0][batch_a..batch_b], ziel, ziel);
+                        crate::zeit::rampe_addieren(&k.buf[1][batch_a..batch_b], &mut z.buf[1][batch_a..batch_b], ziel, ziel);
+                    }
+                    continue;
+                }
+            }
+
+            // Send bewegt sich (oder Rampe schwingt ein): 16-Sample-Stücke, bei verzögertem Send verschmolzen
+            for ci in 0..n_chunks {
+                let a = batch_a + ci * SCHRITT;
+                let b = (a + SCHRITT).min(batch_b);
+                let ziel = if s_stumm || stumm_arr[ci] {
+                    0.0
+                } else {
+                    let raw = if send_kurve_konst {
+                        send_konst_val
+                    } else if let Some(ki) = send_ki {
+                        let kv = &mut auto.kurven[ki];
+                        wert_bei_mit_idx(&kv.punkte, schlag_arr[ci], &mut kv.last_idx).map(pegel_faktor).unwrap_or(s_faktor)
+                    } else {
+                        s_faktor
+                    };
+                    raw * if s.vor_fader { 1.0 } else { fader_arr[ci] }
+                };
+                if ohne_rampe {
+                    s.glatt = ziel;
+                }
+                if let Some(v) = s.verz.as_mut() {
+                    let [zl, zr] = &mut z.buf;
+                    v.rampe_durch_addieren(&k.buf[0][a..b], &k.buf[1][a..b], &mut zl[a..b], &mut zr[a..b], s.glatt, ziel);
+                } else {
+                    crate::zeit::rampe_addieren(&k.buf[0][a..b], &mut z.buf[0][a..b], s.glatt, ziel);
+                    crate::zeit::rampe_addieren(&k.buf[1][a..b], &mut z.buf[1][a..b], s.glatt, ziel);
+                }
+                s.glatt = ziel;
+            }
+        }
+
+        // 5. Fader & Pan in 16-Sample-Stücken direkt auf `k.buf[batch_a..batch_b]`
+        for ci in 0..n_chunks {
+            let a = batch_a + ci * SCHRITT;
+            let b = (a + SCHRITT).min(batch_b);
+            let stumm = st_stumm_haupt || stumm_arr[ci];
+            let ziel = if stumm { [0.0, 0.0] } else { [fader_arr[ci] * pan_l_arr[ci], fader_arr[ci] * pan_r_arr[ci]] };
+            if ohne_rampe {
+                k.glatt = ziel;
+            }
+            crate::zeit::rampe_anwenden(&mut k.buf[0][a..b], k.glatt[0], ziel[0]);
+            crate::zeit::rampe_anwenden(&mut k.buf[1][a..b], k.glatt[1], ziel[1]);
+            k.glatt = ziel;
+        }
+
+        batch_a = batch_b;
     }
-    let mut a = 0;
-    while a < n {
-        let b = (a + SCHRITT).min(n);
-        // Wert am letzten Sample des Stücks: dort endet die Rampe
-        let schlag = zeit.schlag(spur.bei(uhr + b as i64 - 1));
-        crate::kern::mischen(g, i, a, b, Some(schlag));
-        a = b;
+
+    // 6. Messen, Nach-Fader-Abgriff, Ausgangs-PDC und Bus-Addition EINMAL je Block
+    k.steuer.messen(&k.buf[0][..n], &k.buf[1][..n]);
+    if let Some(ai) = k.abgriff_nach_fader {
+        let z = &mut abgriffe[ai].buf;
+        z[0][..n].copy_from_slice(&k.buf[0][..n]);
+        z[1][..n].copy_from_slice(&k.buf[1][..n]);
+    }
+    if let Some(v) = k.aus_verz.as_mut() {
+        let [l, r] = &mut k.buf;
+        v.durch(&mut l[..n], &mut r[..n]);
+    }
+    if let Some(zi) = k.ziel {
+        let z = if zi < i { &mut vor[zi] } else { &mut nach[zi - i - 1] };
+        for c in 0..2 {
+            for (dst, &src) in z.buf[c][..n].iter_mut().zip(&k.buf[c][..n]) {
+                *dst += src;
+            }
+        }
     }
 }
 
@@ -368,6 +807,26 @@ impl Zeitspur {
         }
         0
     }
+
+    /// Prüft in einem Nachschlag, ob `[uhr_a, uhr_b]` (mit `uhr_a <= uhr_b`) vollständig in
+    /// demselben stetigen Abschnitt liegt. Liefert `Some((pos_a, pos_b, laeuft))` oder `None`.
+    #[inline]
+    pub fn bereich_stetig(&self, uhr_a: i64, uhr_b: i64) -> Option<(i64, i64, bool)> {
+        let mut i = self.kopf;
+        for k in 0..self.anzahl {
+            let a = &self.ring[i];
+            if a.uhr <= uhr_b || k + 1 == self.anzahl {
+                if a.uhr <= uhr_a || k + 1 == self.anzahl {
+                    let pa = if a.laeuft { a.pos + (uhr_a - a.uhr) } else { a.pos };
+                    let pb = if a.laeuft { a.pos + (uhr_b - a.uhr) } else { a.pos };
+                    return Some((pa, pb, a.laeuft));
+                }
+                return None;
+            }
+            i = (i + SPUR_LAENGE - 1) % SPUR_LAENGE;
+        }
+        Some((0, 0, false))
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -400,10 +859,20 @@ impl AutoSteuerung {
         true
     }
 
+    #[inline]
+    pub fn hat_neu(&self) -> bool {
+        self.neu
+    }
+
+    #[inline]
+    fn ist_gehalten(&self, id: &str, ziel: &AutomationsZiel) -> bool {
+        self.gehalten.iter().any(|(kid, z)| kid == id && z == ziel)
+    }
+
     fn wirkt(&self, id: &str, k: &Kanal, ziel: &AutomationsZiel) -> bool {
         k.automation.modus.liest()
             && k.automation.kurve(ziel).is_some_and(|c| !c.punkte.is_empty())
-            && !self.gehalten.iter().any(|(kid, z)| kid == id && z == ziel)
+            && !self.ist_gehalten(id, ziel)
     }
 
     /// Stumm-Taste des Kanals, wie sie für Solo-Regeln und Sends zählt: Mit wirksamer
@@ -413,59 +882,65 @@ impl AutoSteuerung {
     }
 
     fn uebersetzen(&self, id: &str, k: &Kanal, layout: &Layout) -> Option<Box<AutoKanal>> {
+        if !k.automation.modus.liest() {
+            return None;
+        }
         let ki = *layout.index.get(id)?;
         let send_ids = layout.sends.get(ki)?;
-        let mut a = AutoKanal {
-            kurven: Vec::new(),
-            laut: None,
-            pan: None,
-            stumm: None,
-            sends: vec![None; send_ids.len()].into_boxed_slice(),
-            mischt: false,
-            hat_param: false,
-        };
+        let mut misch_kurven: Vec<RtKurve> = Vec::new();
+        let mut param_kurven: Vec<RtKurve> = Vec::new();
+        let mut laut = None;
+        let mut pan = None;
+        let mut stumm = None;
+        let mut sends = vec![None; send_ids.len()].into_boxed_slice();
         for c in &k.automation.kurven {
-            if !self.wirkt(id, k, &c.ziel) {
+            if c.punkte.is_empty() || self.ist_gehalten(id, &c.ziel) {
                 continue;
             }
-            let n = a.kurven.len();
-            let ziel = match &c.ziel {
+            let mut punkte: Vec<Punkt> = c.punkte.iter().copied().filter(|p| p.schlag.is_finite() && p.wert.is_finite()).collect();
+            punkte.sort_by(|x, y| x.schlag.total_cmp(&y.schlag));
+            match &c.ziel {
                 AutomationsZiel::Lautstaerke => {
-                    a.laut = Some(n);
-                    RtZiel::Lautstaerke
+                    laut = Some(misch_kurven.len());
+                    misch_kurven.push(RtKurve { ziel: RtZiel::Lautstaerke, punkte: punkte.into_boxed_slice(), letzter: f64::NAN, last_idx: 0 });
                 }
                 AutomationsZiel::Pan => {
-                    a.pan = Some(n);
-                    RtZiel::Pan
+                    pan = Some(misch_kurven.len());
+                    misch_kurven.push(RtKurve { ziel: RtZiel::Pan, punkte: punkte.into_boxed_slice(), letzter: f64::NAN, last_idx: 0 });
                 }
                 AutomationsZiel::Stumm => {
-                    a.stumm = Some(n);
-                    RtZiel::Stumm
+                    stumm = Some(misch_kurven.len());
+                    misch_kurven.push(RtKurve { ziel: RtZiel::Stumm, punkte: punkte.into_boxed_slice(), letzter: f64::NAN, last_idx: 0 });
                 }
                 AutomationsZiel::Send { send } => {
                     // Sends ohne Weg im Graphen (Ziel fehlt, Schleife) haben nichts zu steuern
                     let Some(si) = send_ids.iter().position(|s| s == send) else { continue };
-                    a.sends[si] = Some(n);
-                    RtZiel::Send(si)
+                    sends[si] = Some(misch_kurven.len());
+                    misch_kurven.push(RtKurve { ziel: RtZiel::Send(si), punkte: punkte.into_boxed_slice(), letzter: f64::NAN, last_idx: 0 });
                 }
                 AutomationsZiel::Parameter { plugin, param } => {
                     let Some(&(kanal, geraet)) = layout.plugin_ort.get(plugin) else { continue };
                     if kanal != ki {
                         continue;
                     }
-                    RtZiel::Parameter { geraet, param_id: *param }
+                    param_kurven.push(RtKurve {
+                        ziel: RtZiel::Parameter { geraet, param_id: *param },
+                        punkte: punkte.into_boxed_slice(),
+                        letzter: f64::NAN,
+                        last_idx: 0,
+                    });
                 }
-            };
-            if matches!(ziel, RtZiel::Parameter { .. }) {
-                a.hat_param = true;
-            } else {
-                a.mischt = true;
             }
-            let mut punkte: Vec<Punkt> = c.punkte.iter().copied().filter(|p| p.schlag.is_finite() && p.wert.is_finite()).collect();
-            punkte.sort_by(|x, y| x.schlag.total_cmp(&y.schlag));
-            a.kurven.push(RtKurve { ziel, punkte: punkte.into_boxed_slice(), letzter: f64::NAN });
         }
-        (!a.kurven.is_empty()).then(|| Box::new(a))
+        if misch_kurven.is_empty() && param_kurven.is_empty() {
+            return None;
+        }
+        let mischt = !misch_kurven.is_empty();
+        let hat_param = !param_kurven.is_empty();
+        let misch_len = misch_kurven.len();
+        misch_kurven.extend(param_kurven);
+        let param_bereiche = AutoKanal::param_bereiche_bauen(&mut misch_kurven, misch_len);
+        Some(Box::new(AutoKanal { kurven: misch_kurven, laut, pan, stumm, sends, param_bereiche, mischt, hat_param }))
     }
 
     /// Nach dem Bau eines Graphen: die Listen aller Kanäle hineinsetzen.
@@ -477,6 +952,15 @@ impl AutoSteuerung {
             g.kanaele[ki].auto = self.uebersetzen(id, k, layout);
             self.stand.insert(id.to_string(), k.automation.clone());
         }
+    }
+
+    /// Einzelnen Kanal neu übersetzen (Schnellpfad, wenn nur dessen Automation sich änderte).
+    pub fn abgleichen_kanal(&mut self, id: &str, k: &Kanal, layout: &Layout, generation: u64) -> Option<ZuKern> {
+        let &kanal = layout.index.get(id)?;
+        let vorher = self.stand.get(id).is_some_and(|a| a.modus.liest() && a.kurven.iter().any(|c| !c.punkte.is_empty()));
+        let liste = self.uebersetzen(id, k, layout);
+        self.stand.insert(id.to_string(), k.automation.clone());
+        (vorher || liste.is_some()).then_some(ZuKern::Automation { generation, kanal, liste })
     }
 
     /// Ohne Neuaufbau: Kanäle, deren Automation sich geändert hat, neu übersetzen. Liefert die
@@ -549,7 +1033,13 @@ mod tests {
     }
 
     fn kurve(ziel: RtZiel, punkte: &[(f64, f64)]) -> RtKurve {
-        RtKurve { ziel, punkte: punkte.iter().map(|&(s, w)| Punkt::neu(s, w)).collect(), letzter: f64::NAN }
+        RtKurve { ziel, punkte: punkte.iter().map(|&(s, w)| Punkt::neu(s, w)).collect(), letzter: f64::NAN, last_idx: 0 }
+    }
+
+    fn auto_param(mut kurven: Vec<RtKurve>) -> AutoKanal {
+        let param_bereiche = AutoKanal::param_bereiche_bauen(&mut kurven, 0);
+        let hat_param = !kurven.is_empty();
+        AutoKanal { kurven, laut: None, pan: None, stumm: None, sends: Box::new([]), param_bereiche, mischt: false, hat_param }
     }
 
     #[test]
@@ -558,7 +1048,7 @@ mod tests {
         let mut spur = Zeitspur::neu();
         // Sprung 0,2 → 0,8 bei Schlag 1,01 = Sample 24240, danach Rampe bis Schlag 2 auf 0,0
         let k = kurve(RtZiel::Parameter { geraet: 1, param_id: 7 }, &[(0.0, 0.2), (1.01, 0.2), (1.01, 0.8), (2.0, 0.0)]);
-        let mut a = AutoKanal { kurven: vec![k], laut: None, pan: None, stumm: None, sends: Box::new([]), mischt: false, hat_param: true };
+        let mut a = auto_param(vec![k]);
         let mut ev: Vec<Ev> = Vec::with_capacity(256);
         let mut alle: Vec<(i64, f64)> = Vec::new();
         let mut pos = 0i64;
@@ -602,7 +1092,7 @@ mod tests {
         let zeit = Zeitachse::neu(48000.0, 120.0);
         let mut spur = Zeitspur::neu();
         let kurven = (0..8).map(|i| kurve(RtZiel::Parameter { geraet: 0, param_id: i }, &[(0.0, 0.0), (64.0, 1.0)])).collect();
-        let mut a = AutoKanal { kurven, laut: None, pan: None, stumm: None, sends: Box::new([]), mischt: false, hat_param: true };
+        let mut a = auto_param(kurven);
         let mut ev: Vec<Ev> = Vec::with_capacity(256);
         spur.block(4096, &[(0, 0, 4096)], 0);
         a.parameter(0, 0, 4096, &spur, &zeit, &mut ev);

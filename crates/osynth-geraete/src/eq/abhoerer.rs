@@ -403,6 +403,12 @@ impl Abhoerer {
         self.lauf.is_none() && self.eigen[0].is_empty() && (self.wunsch.is_none() || self.wunsch_plan().is_none())
     }
 
+    /// Kein Abhören aktiv oder angefordert (Verzug darf bei Latenz existieren, bleibt in Stille leer).
+    #[inline]
+    pub fn stille_bereit(&self) -> bool {
+        self.lauf.is_none() && (self.wunsch.is_none() || self.wunsch_plan().is_none())
+    }
+
     /// Wird gerade abgehört (auch während der Blenden)?
     pub fn aktiv(&self) -> bool {
         self.lauf.is_some()
@@ -453,6 +459,27 @@ impl Abhoerer {
             p.fill(0.0);
         }
         self.fremd_gueltig = 0;
+    }
+
+    /// Leert Filter und Verzugspuffer bei Stille, bewahrt aber `pos` und `fremd_gueltig`.
+    pub fn leise_leeren(&mut self) {
+        for s in &mut self.stufen {
+            s.ic1 = [0.0; 2];
+            s.ic2 = [0.0; 2];
+        }
+        for p in self.eigen.iter_mut().chain(&mut self.fremd) {
+            p.fill(0.0);
+        }
+    }
+
+    /// O(1)-Fortschritt über `n` stille Samples bei leeren Verzugspuffern.
+    #[inline]
+    pub fn vorruecken_stille(&mut self, n: usize, mit_sidechain: bool) {
+        let len = self.eigen[0].len();
+        if len > 0 && n > 0 {
+            self.pos = (self.pos + n) % len;
+            self.fremd_gueltig = if mit_sidechain { (self.fremd_gueltig + n).min(len) } else { 0 };
+        }
     }
 
     /// Im Takt (alle [`TAKT`] Samples): ein- und ausblenden, umbauen, Filter nachführen.

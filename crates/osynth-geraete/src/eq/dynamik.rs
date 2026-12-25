@@ -169,6 +169,14 @@ impl DetektorBp {
             }
         }
     }
+
+    #[inline]
+    fn still(&self) -> bool {
+        self.ic1[0].abs() < 1e-18
+            && self.ic1[1].abs() < 1e-18
+            && self.ic2[0].abs() < 1e-18
+            && self.ic2[1].abs() < 1e-18
+    }
 }
 
 /// Detektor und Regelung eines dynamischen Bands.
@@ -236,6 +244,41 @@ impl Dynamik {
         self.lang_takte = 0;
         self.anteil = 0.0;
         self.pegel_db = -200.0;
+    }
+
+    /// Filter- und Detektorzustand leeren, aber gelernte automatische Schwelle bewahren.
+    pub fn leise_leeren(&mut self) {
+        self.filter.zuruecksetzen();
+        self.bp[0].zuruecksetzen();
+        self.bp[1].zuruecksetzen();
+        self.summe = 0.0;
+        self.anzahl = 0;
+        self.leistung = 0.0;
+        self.leistung2 = 0.0;
+        self.anteil = 0.0;
+        self.pegel_db = -300.0;
+    }
+
+    /// Sind alle Filter-, Pegel- und Regelungszustände abgeklungen?
+    #[inline]
+    pub fn still(&self) -> bool {
+        self.summe == 0.0
+            && self.anzahl == 0
+            && self.leistung == 0.0
+            && self.leistung2 == 0.0
+            && self.anteil == 0.0
+            && !self.filter.gleitet()
+            && self.filter.still()
+            && self.bp[0].still()
+            && self.bp[1].still()
+    }
+
+    /// Passt das entworfene Detektorfilter bereits zu `(typ, frequenz, q)`?
+    #[inline]
+    pub fn entworfen_aktuell(&self, typ: EqTyp, frequenz: f64, q: f64) -> bool {
+        let art = Dynamik::detektor_art(typ);
+        let q = if art == Art::Bandpass { q.clamp(DETEKTOR_Q_MIN, DETEKTOR_Q_MAX) } else { Q0 };
+        self.entworfen == (art, frequenz, q)
     }
 
     /// Filterart des Detektors für die Art eines Bands (Glocke: Bandpass, Shelf: Tief- bzw.
@@ -719,6 +762,11 @@ impl Zeitglied {
         }
         self.schnell
     }
+
+    #[inline]
+    pub fn still(&self) -> bool {
+        self.halten == 0.0 && self.anstieg == 0.0 && self.langsam == 0.0 && self.schnell == 0.0
+    }
 }
 
 /// Bezugspegel der automatischen Schwelle im Modus „Band“.
@@ -752,6 +800,25 @@ impl AutoBezug {
             let rate = AUTO_ABFALL.0 + AUTO_ABFALL.1 * (1.0 - (-abstand / AUTO_ABFALL.2).exp());
             self.pegel_db = (self.pegel_db - rate * dt).max(pegel_db).max(AUTO_BODEN_DB - 60.0);
         }
+    }
+
+    /// O(1)-Fortschritt über `anzahl` stille Schritte bei Detektorpegel `pegel_db`.
+    #[inline]
+    pub fn vorruecken_stille(&mut self, anzahl: usize, dt: f64, pegel_db: f64) {
+        if anzahl == 0 {
+            return;
+        }
+        let boden = AUTO_BODEN_DB - 60.0;
+        let abstand = self.pegel_db - pegel_db;
+        if abstand <= 0.0 {
+            return;
+        }
+        if self.pegel_db <= boden {
+            self.pegel_db = boden.max(pegel_db);
+            return;
+        }
+        let rate = AUTO_ABFALL.0 + AUTO_ABFALL.1 * (1.0 - (-abstand / AUTO_ABFALL.2).exp());
+        self.pegel_db = (self.pegel_db - rate * (dt * anzahl as f64)).max(pegel_db).max(boden);
     }
 
     /// Schwelle in dBFS für die Dynamik `dynamik_db`.

@@ -24,7 +24,7 @@
 //! nicht, während jemand an einem Regler dreht. Eine laufende Instanz übernimmt die drei
 //! Schalter nicht (auch nicht aus der Automation); die Engine legt eine neue an.
 use crate::bausteine::denormal::Schutz;
-use crate::bausteine::ueberabtastung::{Hoch2Fir, Runter2Fir};
+use crate::bausteine::ueberabtastung::{Hoch2FirStereo, Runter2FirStereo};
 use crate::{Anzeige, AtomF32, Geraet};
 use osynth_modell::{MB_BAENDER, MbBand, MbEinstellung, MbModus};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -153,14 +153,14 @@ pub fn os_latenz(faktor: usize, abtastrate: f64) -> usize {
     }
 }
 
-/// Auf- und Abwärtstaster für Signal (zwei Kanäle) und Sidechain (zwei Kanäle), linearphasig.
+/// Auf- und Abwärtstaster für Signal und Sidechain (Stereo-gepaart, linearphasig).
 struct Taster {
     faktor: usize,
-    hoch_a: [Hoch2Fir; 4],
-    hoch_b: [Hoch2Fir; 4],
-    runter_b: [Runter2Fir; 2],
-    runter_a: [Runter2Fir; 2],
-    /// ein Sample der doppelten Rate zwischen den Abwärtsstufen (ganzzahlige Latenz bei 4×)
+    hoch_a: [Hoch2FirStereo; 2],
+    hoch_b: [Hoch2FirStereo; 2],
+    runter_b: Runter2FirStereo,
+    runter_a: Runter2FirStereo,
+    /// ein Stereo-Sample der doppelten Rate zwischen den Abwärtsstufen (ganzzahlige Latenz bei 4×)
     halb: [f64; 2],
 }
 
@@ -169,56 +169,83 @@ impl Taster {
         let (a, b) = os_uebergang(abtastrate);
         Taster {
             faktor,
-            hoch_a: std::array::from_fn(|_| Hoch2Fir::neu(OS_SPERR_DB, a)),
-            hoch_b: std::array::from_fn(|_| Hoch2Fir::neu(OS_SPERR_DB, b)),
-            runter_b: std::array::from_fn(|_| Runter2Fir::neu(OS_SPERR_DB, b)),
-            runter_a: std::array::from_fn(|_| Runter2Fir::neu(OS_SPERR_DB, a)),
+            hoch_a: [Hoch2FirStereo::neu(OS_SPERR_DB, a), Hoch2FirStereo::neu(OS_SPERR_DB, a)],
+            hoch_b: [Hoch2FirStereo::neu(OS_SPERR_DB, b), Hoch2FirStereo::neu(OS_SPERR_DB, b)],
+            runter_b: Runter2FirStereo::neu(OS_SPERR_DB, b),
+            runter_a: Runter2FirStereo::neu(OS_SPERR_DB, a),
             halb: [0.0; 2],
         }
     }
 
-    /// Ein Sample des Geräts durch den Kern bei der hohen Rate.
+    /// Ein Stereo-Sample des Geräts durch den Kern bei der hohen Rate.
     #[inline]
     fn schritt(&mut self, kern: &mut Kern, x: [f64; 2], sc: Option<[f64; 2]>) -> [f64; 2] {
-        let hoch = [self.hoch_a[0].schritt(x[0]), self.hoch_a[1].schritt(x[1])];
-        let sc_hoch = sc.map(|s| [self.hoch_a[2].schritt(s[0]), self.hoch_a[3].schritt(s[1])]);
+        let hoch = self.hoch_a[0].schritt(x);
+        let sc_hoch = sc.map(|s| self.hoch_a[1].schritt(s));
         if self.faktor == 2 {
-            let mut y = [[0.0; 2]; 2];
-            for i in 0..2 {
-                let v = kern.schritt([hoch[0][i], hoch[1][i]], sc_hoch.map(|s| [s[0][i], s[1][i]]));
-                y[0][i] = v[0];
-                y[1][i] = v[1];
-            }
-            return [self.runter_a[0].schritt(y[0]), self.runter_a[1].schritt(y[1])];
+            let y0 = kern.schritt(hoch[0], sc_hoch.map(|s| s[0]));
+            let y1 = kern.schritt(hoch[1], sc_hoch.map(|s| s[1]));
+            return self.runter_a.schritt([y0, y1]);
         }
-        let mut paar = [[0.0; 2]; 2];
-        for i in 0..2 {
-            let h4 = [self.hoch_b[0].schritt(hoch[0][i]), self.hoch_b[1].schritt(hoch[1][i])];
-            let sc4 = sc_hoch.map(|s| [self.hoch_b[2].schritt(s[0][i]), self.hoch_b[3].schritt(s[1][i])]);
-            let mut y = [[0.0; 2]; 2];
-            for j in 0..2 {
-                let v = kern.schritt([h4[0][j], h4[1][j]], sc4.map(|s| [s[0][j], s[1][j]]));
-                y[0][j] = v[0];
-                y[1][j] = v[1];
-            }
-            paar[0][i] = self.runter_b[0].schritt(y[0]);
-            paar[1][i] = self.runter_b[1].schritt(y[1]);
-        }
-        let mut aus = [0.0; 2];
-        for c in 0..2 {
-            aus[c] = self.runter_a[c].schritt([self.halb[c], paar[c][0]]);
-            self.halb[c] = paar[c][1];
-        }
+        let h4_0 = self.hoch_b[0].schritt(hoch[0]);
+        let sc4_0 = sc_hoch.map(|s| self.hoch_b[1].schritt(s[0]));
+        let y00 = kern.schritt(h4_0[0], sc4_0.map(|s| s[0]));
+        let y01 = kern.schritt(h4_0[1], sc4_0.map(|s| s[1]));
+        let p0 = self.runter_b.schritt([y00, y01]);
+
+        let h4_1 = self.hoch_b[0].schritt(hoch[1]);
+        let sc4_1 = sc_hoch.map(|s| self.hoch_b[1].schritt(s[1]));
+        let y10 = kern.schritt(h4_1[0], sc4_1.map(|s| s[0]));
+        let y11 = kern.schritt(h4_1[1], sc4_1.map(|s| s[1]));
+        let p1 = self.runter_b.schritt([y10, y11]);
+
+        let aus = self.runter_a.schritt([self.halb, p0]);
+        self.halb = p1;
         aus
+    }
+
+    /// Blockweise Verarbeitung (`ein.len() <= 32 / faktor`): ein AVX2+FMA-Eintritt je FIR-Stufe
+    /// und register-gepinnter `Kern::prozess_stueck` (bitgleich zu `Taster::schritt`).
+    #[inline]
+    fn prozess_stueck(&mut self, kern: &mut Kern, ein: &[[f64; 2]], sc: Option<&[[f64; 2]]>, aus: &mut [[f64; 2]]) {
+        let m = ein.len();
+        debug_assert!(m * self.faktor <= 32 && aus.len() >= m);
+        let mut buf2 = [[0.0f64; 2]; 17];
+        let mut sc2 = [[0.0f64; 2]; 16];
+        if self.faktor == 2 {
+            let mut buf = [[0.0f64; 2]; 32];
+            let mut sc_buf = [[0.0f64; 2]; 32];
+            self.hoch_a[0].schritt_stueck(ein, &mut buf[..2 * m]);
+            let sc_slice = sc.map(|s| {
+                self.hoch_a[1].schritt_stueck(s, &mut sc_buf[..2 * m]);
+                &sc_buf[..2 * m]
+            });
+            kern.prozess_stueck(&mut buf[..2 * m], sc_slice);
+            self.runter_a.schritt_stueck(&buf[..2 * m], &mut aus[..m]);
+            return;
+        }
+        let mut buf4 = [[0.0f64; 2]; 32];
+        let mut sc4 = [[0.0f64; 2]; 32];
+        self.hoch_a[0].schritt_stueck(ein, &mut buf2[..2 * m]);
+        self.hoch_b[0].schritt_stueck(&buf2[..2 * m], &mut buf4[..4 * m]);
+        let sc_slice = sc.map(|s| {
+            self.hoch_a[1].schritt_stueck(s, &mut sc2[..2 * m]);
+            self.hoch_b[1].schritt_stueck(&sc2[..2 * m], &mut sc4[..4 * m]);
+            &sc4[..4 * m]
+        });
+        kern.prozess_stueck(&mut buf4[..4 * m], sc_slice);
+        self.runter_b.schritt_stueck(&buf4[..4 * m], &mut buf2[1..2 * m + 1]);
+        buf2[0] = self.halb;
+        self.halb = buf2[2 * m];
+        self.runter_a.schritt_stueck(&buf2[..2 * m], &mut aus[..m]);
     }
 
     fn zuruecksetzen(&mut self) {
         for h in self.hoch_a.iter_mut().chain(&mut self.hoch_b) {
             h.zuruecksetzen();
         }
-        for r in self.runter_a.iter_mut().chain(&mut self.runter_b) {
-            r.zuruecksetzen();
-        }
+        self.runter_a.zuruecksetzen();
+        self.runter_b.zuruecksetzen();
         self.halb = [0.0; 2];
     }
 }
@@ -253,68 +280,32 @@ pub struct Multiband {
     kern: Option<Box<Kern>>,
     taster: Option<Box<Taster>>,
     latenz: usize,
+    /// Stille-Schnellpfad (blockgrößen-invariant): `false`, solange alle Zustände sauber auf 0 ruhen
+    hat_signal: bool,
+    stille_proben: usize,
+    stille_schwelle: usize,
 }
 
 impl Multiband {
     pub fn neu(abtastrate: f64, _max_block: usize) -> Multiband {
-        Multiband { sr: abtastrate.max(8000.0), werte: Werte::default(), kern: None, taster: None, latenz: 0 }
+        Multiband {
+            sr: abtastrate.max(8000.0),
+            werte: Werte::default(),
+            kern: None,
+            taster: None,
+            latenz: 0,
+            hat_signal: false,
+            stille_proben: 0,
+            stille_schwelle: 0,
+        }
     }
 
     /// Zahl der Samples, deren Ausgang keine Zahl war und verworfen wurde (Selbstheilung).
     pub fn geheilt(&self) -> u64 {
         self.kern.as_ref().map_or(0, |k| k.geheilt)
     }
-}
 
-impl Geraet for Multiband {
-    fn parameter(&mut self, id: u32, wert: f64) {
-        self.werte.setzen(id, wert);
-        if let Some(k) = self.kern.as_mut() {
-            k.parameter(id, wert);
-        }
-    }
-
-    /// Das erste Einrasten legt den Rechenkern an (reserviert, darum außerhalb des
-    /// Audio-Threads, wie `Instanz::neu` es tut) und damit die Latenz fest.
-    fn einrasten(&mut self) {
-        match self.kern.as_mut() {
-            Some(k) => {
-                k.werte_setzen(&self.werte);
-                k.einrasten();
-            }
-            None => {
-                let os = self.werte.ueberabtastung;
-                self.kern = Some(Box::new(Kern::neu(self.sr * os as f64, &self.werte, os)));
-                self.taster = (os > 1).then(|| Box::new(Taster::neu(os, self.sr)));
-                self.latenz = latenz_aus(self.werte.modus, os, self.werte.lookahead_an, self.sr);
-            }
-        }
-    }
-
-    fn latenz(&self) -> usize {
-        self.latenz
-    }
-
-    fn prozess(&mut self, l: &mut [f32], r: &mut [f32], sidechain: Option<[&[f32]; 2]>, anzeige: &Anzeige) {
-        let _schutz = Schutz::an();
-        let Some(kern) = self.kern.as_mut() else { return };
-        let n = l.len().min(r.len());
-        if n == 0 {
-            return;
-        }
-        let sidechain = sidechain.filter(|[a, b]| a.len() >= n && b.len() >= n);
-        let heil = |v: f32| if v.is_finite() { v as f64 } else { 0.0 };
-        for i in 0..n {
-            let x = [heil(l[i]), heil(r[i])];
-            let sc = sidechain.map(|[a, b]| [heil(a[i]), heil(b[i])]);
-            let y = match self.taster.as_mut() {
-                Some(t) => t.schritt(kern, x, sc),
-                None => kern.schritt(x, sc),
-            };
-            l[i] = if y[0].is_finite() { y[0] as f32 } else { 0.0 };
-            r[i] = if y[1].is_finite() { y[1] as f32 } else { 0.0 };
-        }
-        // Anzeige
+    fn anzeige_schreiben(kern: &mut Kern, anzeige: &Anzeige) {
         let (mut tiefste, mut pegel) = (0.0f64, -200.0f64);
         for (platz, a) in anzeige.multiband.band.iter().enumerate() {
             match kern.band_stand(platz) {
@@ -338,6 +329,192 @@ impl Geraet for Multiband {
         anzeige.minderung_max_db.anheben(-tiefste as f32);
         anzeige.detektor_db.setzen(pegel as f32);
     }
+}
+
+impl Geraet for Multiband {
+    fn parameter(&mut self, id: u32, wert: f64) {
+        self.werte.setzen(id, wert);
+        if let Some(k) = self.kern.as_mut() {
+            k.parameter(id, wert);
+        }
+    }
+
+    /// Das erste Einrasten legt den Rechenkern an (reserviert, darum außerhalb des
+    /// Audio-Threads, wie `Instanz::neu` es tut) und damit die Latenz fest.
+    fn einrasten(&mut self) {
+        match self.kern.as_mut() {
+            Some(k) => {
+                k.werte_setzen(&self.werte);
+                k.einrasten();
+            }
+            None => {
+                let os = self.werte.ueberabtastung;
+                let k = Kern::neu(self.sr * os as f64, &self.werte, os);
+                self.stille_schwelle = k.stille_abkling_intern().div_ceil(os) + os_latenz(os, self.sr) + 64;
+                self.kern = Some(Box::new(k));
+                self.taster = (os > 1).then(|| Box::new(Taster::neu(os, self.sr)));
+                self.latenz = latenz_aus(self.werte.modus, os, self.werte.lookahead_an, self.sr);
+            }
+        }
+        if let Some(t) = self.taster.as_mut() {
+            t.zuruecksetzen();
+        }
+        self.hat_signal = false;
+        self.stille_proben = 0;
+    }
+
+    fn latenz(&self) -> usize {
+        self.latenz
+    }
+
+    fn prozess(&mut self, l: &mut [f32], r: &mut [f32], sidechain: Option<[&[f32]; 2]>, anzeige: &Anzeige) {
+        let _schutz = Schutz::an();
+        let Some(kern) = self.kern.as_mut() else { return };
+        let n = l.len().min(r.len());
+        if n == 0 {
+            return;
+        }
+        let sidechain = sidechain.filter(|[a, b]| a.len() >= n && b.len() >= n);
+        let os = self.taster.as_ref().map_or(1, |t| t.faktor);
+        let mut start = 0usize;
+
+        // O(1)-Stille-Schnellpfad: bitgleich blockgrößen-invariant (bis zum ersten Nicht-Null-Sample)
+        if !self.hat_signal && kern.ruht_fuer_stille() {
+            let mut still_bis = n;
+            for i in 0..n {
+                let sc_still = match sidechain {
+                    Some([a, b]) => a[i] == 0.0 && b[i] == 0.0,
+                    None => true,
+                };
+                if l[i] != 0.0 || r[i] != 0.0 || !sc_still {
+                    still_bis = i;
+                    break;
+                }
+            }
+            if still_bis > 0 {
+                kern.vorruecken_stille(still_bis * os);
+                l[..still_bis].fill(0.0);
+                r[..still_bis].fill(0.0);
+                if still_bis == n {
+                    Self::anzeige_schreiben(kern, anzeige);
+                    return;
+                }
+                start = still_bis;
+            }
+            self.hat_signal = true;
+            self.stille_proben = 0;
+        }
+
+        let heil = |v: f32| if v.is_finite() { v as f64 } else { 0.0 };
+        let schwelle = self.stille_schwelle;
+        let max_stueck = (32 / os).max(1);
+        let mut ein_buf = [[0.0f64; 2]; 32];
+        let mut sc_buf = [[0.0f64; 2]; 32];
+        let mut aus_buf = [[0.0f64; 2]; 32];
+        let mut i = start;
+        while i < n {
+            // Wenn der Stille-Abklingzähler kurz vor dem Einrasten steht, sampleweise weiterlaufen,
+            // damit der Übergang exakt sample- und blockgrößen-invariant bleibt.
+            if self.stille_proben + max_stueck < schwelle && i + 1 < n {
+                let m = (n - i).min(max_stueck);
+                for k in 0..m {
+                    ein_buf[k] = [heil(l[i + k]), heil(r[i + k])];
+                }
+                let sc_slice = sidechain.map(|[a, b]| {
+                    for k in 0..m {
+                        sc_buf[k] = [heil(a[i + k]), heil(b[i + k])];
+                    }
+                    &sc_buf[..m]
+                });
+                match self.taster.as_mut() {
+                    Some(t) => t.prozess_stueck(kern, &ein_buf[..m], sc_slice, &mut aus_buf[..m]),
+                    None => {
+                        kern.prozess_stueck(&mut ein_buf[..m], sc_slice);
+                        aus_buf[..m].copy_from_slice(&ein_buf[..m]);
+                    }
+                }
+                for k in 0..m {
+                    let xl_raw = l[i + k];
+                    let xr_raw = r[i + k];
+                    let sc_zero = match sidechain {
+                        Some([a, b]) => a[i + k] == 0.0 && b[i + k] == 0.0,
+                        None => true,
+                    };
+                    let y = aus_buf[k];
+                    let yl = if y[0].is_finite() { y[0] as f32 } else { 0.0 };
+                    let yr = if y[1].is_finite() { y[1] as f32 } else { 0.0 };
+                    l[i + k] = yl;
+                    r[i + k] = yr;
+                    if xl_raw == 0.0 && xr_raw == 0.0 && sc_zero && yl == 0.0 && yr == 0.0 {
+                        self.stille_proben += 1;
+                    } else {
+                        self.stille_proben = 0;
+                    }
+                }
+                i += m;
+                continue;
+            }
+            let xl_raw = l[i];
+            let xr_raw = r[i];
+            let x = [heil(xl_raw), heil(xr_raw)];
+            let (sc, sc_zero) = match sidechain {
+                Some([a, b]) => {
+                    let al = a[i];
+                    let br = b[i];
+                    (Some([heil(al), heil(br)]), al == 0.0 && br == 0.0)
+                }
+                None => (None, true),
+            };
+            let y = match self.taster.as_mut() {
+                Some(t) => t.schritt(kern, x, sc),
+                None => kern.schritt(x, sc),
+            };
+            let yl = if y[0].is_finite() { y[0] as f32 } else { 0.0 };
+            let yr = if y[1].is_finite() { y[1] as f32 } else { 0.0 };
+            l[i] = yl;
+            r[i] = yr;
+            if xl_raw == 0.0 && xr_raw == 0.0 && sc_zero && yl == 0.0 && yr == 0.0 {
+                self.stille_proben += 1;
+                if self.stille_proben >= schwelle && kern.zustand_still() {
+                    kern.leise_zuruecksetzen();
+                    if let Some(t) = self.taster.as_mut() {
+                        t.zuruecksetzen();
+                    }
+                    self.hat_signal = false;
+                    self.stille_proben = 0;
+                    // Rest des Blocks prüfen (blockgrößen-invariant)
+                    i += 1;
+                    if i < n {
+                        let mut still_bis = n;
+                        for j in i..n {
+                            let sc_s = match sidechain {
+                                Some([a, b]) => a[j] == 0.0 && b[j] == 0.0,
+                                None => true,
+                            };
+                            if l[j] != 0.0 || r[j] != 0.0 || !sc_s {
+                                still_bis = j;
+                                break;
+                            }
+                        }
+                        if still_bis > i {
+                            kern.vorruecken_stille((still_bis - i) * os);
+                            l[i..still_bis].fill(0.0);
+                            r[i..still_bis].fill(0.0);
+                            i = still_bis;
+                        }
+                        if i < n {
+                            self.hat_signal = true;
+                        }
+                    }
+                    continue;
+                }
+            } else {
+                self.stille_proben = 0;
+            }
+            i += 1;
+        }
+        Self::anzeige_schreiben(kern, anzeige);
+    }
 
     fn zuruecksetzen(&mut self) {
         if let Some(k) = self.kern.as_mut() {
@@ -346,5 +523,7 @@ impl Geraet for Multiband {
         if let Some(t) = self.taster.as_mut() {
             t.zuruecksetzen();
         }
+        self.hat_signal = false;
+        self.stille_proben = 0;
     }
 }

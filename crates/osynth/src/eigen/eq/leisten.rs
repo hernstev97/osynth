@@ -421,7 +421,7 @@ fn bereichsknopf(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, id: Id) {
     let offen = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
     let p = ui.painter();
     p.rect_filled(r, 4.0, if resp.hovered() || offen { heller(PAL.feld, 12) } else { PAL.feld });
-    p.text(r.center(), Align2::CENTER_CENTER, format!("{} dB", theme::zahl(e.bereich_db, 0)), theme::schrift_medium(theme::FS_NEBEN), PAL.akzent);
+    p.text(r.center(), Align2::CENTER_CENTER, format!("{} dB", theme::zahl(plan.a.bereich_db, 0)), theme::schrift_medium(theme::FS_NEBEN), PAL.akzent);
     egui::Popup::menu(&resp).frame(malen::menue_rahmen()).gap(theme::abstand::XS).width(150.0).show(|ui| {
         malen::menue_buendig(ui);
         ui.set_min_width(150.0 - theme::abstand::L);

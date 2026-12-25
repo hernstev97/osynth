@@ -20,9 +20,12 @@ use eframe::egui::{self, Align2, Id, Rect, Sense, Ui, pos2, vec2};
 use osynth_modell::{EigenGeraet, Inhalt, Kanal, Makro, MbBand, Parameter, Plugin, PluginFormat, Projekt, neue_id};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::SystemTime;
 
 /// Umgebungsvariable für einen eigenen Preset-Ordner (Tests, portable Nutzung).
 pub const PFAD_VARIABLE: &str = "OSYNTH_PRESETS";
@@ -205,6 +208,7 @@ fn schreiben_atomar(ziel: &Path, inhalt: &[u8]) -> Result<(), String> {
     if let Ok(dir) = std::fs::File::open(ordner) {
         let _ = dir.sync_all();
     }
+    dir_cache_invalidieren(ordner);
     Ok(())
 }
 
@@ -294,7 +298,11 @@ pub fn geraet_sichern(pl: &Plugin, name: &str, zustand_bytes: Option<&[u8]>) -> 
 }
 
 pub fn geraet_listen(pl: &Plugin) -> Vec<String> {
-    json_namen_im_ordner(&geraete_ordner(pl))
+    (*json_namen_im_ordner_arc(&geraete_ordner(pl))).clone()
+}
+
+pub fn geraet_listen_arc(pl: &Plugin) -> Arc<Vec<String>> {
+    json_namen_im_ordner_arc(&geraete_ordner(pl))
 }
 
 pub fn geraet_laden(pl: &Plugin, name: &str) -> Result<GeraetePreset, String> {
@@ -310,9 +318,11 @@ pub fn geraet_laden(pl: &Plugin, name: &str) -> Result<GeraetePreset, String> {
 
 pub fn geraet_loeschen(pl: &Plugin, name: &str) -> Result<(), String> {
     let datei = sicherer_dateiname(name).ok_or_else(|| "ungültiger Preset-Name".to_string())?;
-    let pfad = geraete_ordner(pl).join(format!("{datei}.json"));
+    let ordner = geraete_ordner(pl);
+    let pfad = ordner.join(format!("{datei}.json"));
     if pfad.exists() {
         std::fs::remove_file(&pfad).map_err(|e| format!("Preset löschen: {e}"))?;
+        dir_cache_invalidieren(&ordner);
     }
     Ok(())
 }
@@ -370,7 +380,11 @@ pub fn kette_sichern(
 }
 
 pub fn kette_listen() -> Vec<String> {
-    json_namen_im_ordner(&ketten_ordner())
+    (*json_namen_im_ordner_arc(&ketten_ordner())).clone()
+}
+
+pub fn kette_listen_arc() -> Arc<Vec<String>> {
+    json_namen_im_ordner_arc(&ketten_ordner())
 }
 
 pub fn kette_laden(name: &str) -> Result<KettenPreset, String> {
@@ -382,24 +396,43 @@ pub fn kette_laden(name: &str) -> Result<KettenPreset, String> {
 
 pub fn kette_loeschen(name: &str) -> Result<(), String> {
     let datei = sicherer_dateiname(name).ok_or_else(|| "ungültiger Ketten-Name".to_string())?;
-    let pfad = ketten_ordner().join(format!("{datei}.json"));
+    let ordner = ketten_ordner();
+    let pfad = ordner.join(format!("{datei}.json"));
     if pfad.exists() {
         std::fs::remove_file(&pfad).map_err(|e| format!("Kette löschen: {e}"))?;
+        dir_cache_invalidieren(&ordner);
     }
     Ok(())
 }
 
 /// Lädt eine gespeicherte Geräte-Kette in `kanal` (ersetzend oder anhängend), legt neue
 /// Instanz-IDs an und speichert etwaige Plugin-Zustände im Projekt.
+/// Externe Plugin-Pfade werden über `osynth_plugin_host::plugin_pfad_pruefen` geprüft;
+/// unvertrauenswürdige Einträge werden übersprungen.
 pub fn kette_anwenden(
     kette: &KettenPreset,
     kanal: &mut Kanal,
     anhaengen: bool,
+    zustand_ablegen: impl FnMut(&str, &[u8]) -> Result<(), String>,
+) -> Result<usize, String> {
+    kette_anwenden_mit(kette, kanal, anhaengen, zustand_ablegen, osynth_plugin_host::plugin_pfad_pruefen)
+}
+
+fn kette_anwenden_mit(
+    kette: &KettenPreset,
+    kanal: &mut Kanal,
+    anhaengen: bool,
     mut zustand_ablegen: impl FnMut(&str, &[u8]) -> Result<(), String>,
+    pfad_pruefen: impl Fn(PluginFormat, &str) -> Result<String, String>,
 ) -> Result<usize, String> {
     let mut neue_plugins = Vec::with_capacity(kette.geraete.len());
     let mut zustaende: Vec<(String, Vec<u8>)> = Vec::new();
     for gp in &kette.geraete {
+        if gp.plugin_format != PluginFormat::Eigen
+            && pfad_pruefen(gp.plugin_format, &gp.pfad).is_err()
+        {
+            continue;
+        }
         let id = neue_id("pl");
         let mut pl = Plugin {
             id: id.clone(),
@@ -424,7 +457,7 @@ pub fn kette_anwenden(
         neue_plugins.push(pl);
     }
     let anzahl = neue_plugins.len();
-    if !anhaengen {
+    if !anhaengen && (!neue_plugins.is_empty() || kette.geraete.is_empty()) {
         kanal.geraete.clear();
     }
     kanal.geraete.extend(neue_plugins);
@@ -434,16 +467,60 @@ pub fn kette_anwenden(
     Ok(anzahl)
 }
 
-fn json_namen_im_ordner(ordner: &Path) -> Vec<String> {
-    let Ok(rd) = std::fs::read_dir(ordner) else { return Vec::new() };
-    let mut namen: Vec<String> = rd
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("json"))
-        .filter(|p| !p.file_name().and_then(|n| n.to_str()).unwrap_or("").starts_with('.'))
-        .filter_map(|p| p.file_stem().map(|s| s.to_string_lossy().to_string()))
-        .collect();
-    namen.sort_by_key(|n| n.to_lowercase());
+struct DirCacheEintrag {
+    mtime: Option<SystemTime>,
+    namen: Arc<Vec<String>>,
+}
+
+const MAX_DIR_CACHE: usize = 256;
+
+fn dir_cache() -> &'static Mutex<HashMap<PathBuf, DirCacheEintrag>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, DirCacheEintrag>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn dir_cache_invalidieren(ordner: &Path) {
+    if let Ok(mut c) = dir_cache().lock() {
+        c.remove(ordner);
+    }
+}
+
+static DIR_SCANS: AtomicU64 = AtomicU64::new(0);
+
+/// Anzahl echter `fs::read_dir`-Durchläufe in den Preset-Ordnern (für Benchmarks/Tests).
+pub fn dir_scans_zaehler() -> u64 {
+    DIR_SCANS.load(Ordering::Relaxed)
+}
+
+fn json_namen_im_ordner_arc(ordner: &Path) -> Arc<Vec<String>> {
+    let mtime = std::fs::metadata(ordner).ok().and_then(|m| m.modified().ok());
+    if let Ok(c) = dir_cache().lock()
+        && let Some(e) = c.get(ordner)
+        && e.mtime == mtime
+    {
+        return Arc::clone(&e.namen);
+    }
+    DIR_SCANS.fetch_add(1, Ordering::Relaxed);
+    let namen = Arc::new(match std::fs::read_dir(ordner) {
+        Ok(rd) => {
+            let mut namen: Vec<String> = rd
+                .filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("json"))
+                .filter(|p| !p.file_name().and_then(|n| n.to_str()).unwrap_or("").starts_with('.'))
+                .filter_map(|p| p.file_stem().map(|s| s.to_string_lossy().to_string()))
+                .collect();
+            namen.sort_by_key(|n| n.to_lowercase());
+            namen
+        }
+        Err(_) => Vec::new(),
+    });
+    if let Ok(mut c) = dir_cache().lock() {
+        if c.len() >= MAX_DIR_CACHE && !c.contains_key(ordner) {
+            c.clear();
+        }
+        c.insert(ordner.to_path_buf(), DirCacheEintrag { mtime, namen: Arc::clone(&namen) });
+    }
     namen
 }
 
@@ -477,7 +554,11 @@ pub fn band_sichern(name: &str, band: &MbBand) -> Result<PathBuf, String> {
 }
 
 pub fn band_listen() -> Vec<String> {
-    json_namen_im_ordner(&band_ordner())
+    (*json_namen_im_ordner_arc(&band_ordner())).clone()
+}
+
+pub fn band_listen_arc() -> Arc<Vec<String>> {
+    json_namen_im_ordner_arc(&band_ordner())
 }
 
 pub fn band_laden(name: &str) -> Result<MbBand, String> {
@@ -489,9 +570,11 @@ pub fn band_laden(name: &str) -> Result<MbBand, String> {
 
 pub fn band_loeschen(name: &str) -> Result<(), String> {
     let datei = sicherer_dateiname(name).ok_or_else(|| "ungültiger Name".to_string())?;
-    let pfad = band_ordner().join(format!("{datei}.json"));
+    let ordner = band_ordner();
+    let pfad = ordner.join(format!("{datei}.json"));
     if pfad.exists() {
         std::fs::remove_file(&pfad).map_err(|e| format!("Vorlage löschen: {e}"))?;
+        dir_cache_invalidieren(&ordner);
     }
     Ok(())
 }
@@ -502,10 +585,10 @@ pub fn band_loeschen(name: &str) -> Result<(), String> {
 pub fn band_vorlagen_popup(ui: &mut Ui, aktuell: &MbBand, eingabe_id: Id) -> Option<MbBand> {
     malen::menue_buendig(ui);
     let mut geladen = None;
-    let liste = band_listen();
+    let liste = band_listen_arc();
     if !liste.is_empty() {
         malen::menue_titel(ui, "Vorlagen");
-        for name in &liste {
+        for name in liste.iter() {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = theme::abstand::XS;
                 let w = (ui.available_width() - theme::H_M - theme::abstand::XS).max(120.0);
@@ -630,11 +713,11 @@ pub fn geraet_preset_popup(ui: &mut Ui, pl: &mut Plugin, eingabe_id: Id) {
             ui.close();
         }
     }
-    let liste = geraet_listen(pl);
+    let liste = geraet_listen_arc(pl);
     let aktiv = aktives_preset(ui.ctx(), &pl.id);
     if !liste.is_empty() {
         malen::menue_trenner(ui);
-        for name in &liste {
+        for name in liste.iter() {
             let ist_aktiv = aktiv.as_deref() == Some(name.as_str());
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = theme::abstand::XS;
@@ -737,7 +820,7 @@ pub fn ketten_knopf(ui: &mut Ui, projekt: &Projekt, auswahl: &Auswahl) {
         .show(|ui| {
             malen::menue_buendig(ui);
             malen::menue_titel(ui, "Geräte-Ketten");
-            let liste = kette_listen();
+            let liste = kette_listen_arc();
             if liste.is_empty() {
                 ui.add_space(theme::abstand::XS);
                 ui.horizontal(|ui| {
@@ -746,7 +829,7 @@ pub fn ketten_knopf(ui: &mut Ui, projekt: &Projekt, auswahl: &Auswahl) {
                 });
                 ui.add_space(theme::abstand::XS);
             } else {
-                for name in &liste {
+                for name in liste.iter() {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = theme::abstand::XS;
                         let w = (ui.available_width() - 2.0 * theme::H_M - 2.0 * theme::abstand::XS).max(110.0);
@@ -835,6 +918,8 @@ mod tests {
     use super::*;
     use osynth_modell::{EigenArt, EqEinstellung, KompEinstellung, SpurArt};
 
+    static TEST_SPERRE: Mutex<()> = Mutex::new(());
+
     fn temp_ordner(tag: &str) -> PathBuf {
         let p = std::env::temp_dir().join(format!("osynth-presets-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
@@ -844,6 +929,7 @@ mod tests {
 
     #[test]
     fn band_vorlagen_sichern_laden_loeschen() {
+        let _sperre = TEST_SPERRE.lock().unwrap_or_else(|e| e.into_inner());
         ordner_vorgeben(Some(temp_ordner("band")));
         assert!(band_listen().is_empty());
         assert!(band_laden(BAND_STANDARD).is_err(), "ohne Vorlage gilt die Werkseinstellung");
@@ -879,6 +965,7 @@ mod tests {
 
     #[test]
     fn geraete_preset_und_kette_rundlauf() {
+        let _sperre = TEST_SPERRE.lock().unwrap_or_else(|e| e.into_inner());
         let dir = temp_ordner("rundlauf");
         ordner_vorgeben(Some(dir.clone()));
 
@@ -905,7 +992,10 @@ mod tests {
         if let Some(EigenGeraet::Kompressor(k)) = &mut komp.eigen {
             k.schwelle_db = -18.0;
         }
-        let fremd = s.kanal.plugin_hinzufuegen(PluginFormat::Clap, "/fake.clap", "id.fake", "FakeFX");
+        let clap_root = dir.join("clap");
+        std::fs::create_dir_all(&clap_root).unwrap();
+        let fake_pfad = clap_root.join("fake.clap").to_string_lossy().to_string();
+        let fremd = s.kanal.plugin_hinzufuegen(PluginFormat::Clap, &fake_pfad, "id.fake", "FakeFX");
         let fremd_id = fremd.id.clone();
 
         kette_sichern("Vocal Strip", &s.kanal, |pl| {
@@ -917,10 +1007,16 @@ mod tests {
         let mut ziel_kanal = Kanal::default();
         let kp = kette_laden("Vocal Strip").unwrap();
         let mut abgelegt: Vec<(String, Vec<u8>)> = Vec::new();
-        let n = kette_anwenden(&kp, &mut ziel_kanal, false, |id, bytes| {
-            abgelegt.push((id.to_string(), bytes.to_vec()));
-            Ok(())
-        })
+        let n = kette_anwenden_mit(
+            &kp,
+            &mut ziel_kanal,
+            false,
+            |id, bytes| {
+                abgelegt.push((id.to_string(), bytes.to_vec()));
+                Ok(())
+            },
+            |fmt, pfad| osynth_plugin_host::plugin_pfad_pruefen_mit_wurzeln(fmt, pfad, std::slice::from_ref(&clap_root)),
+        )
         .unwrap();
         assert_eq!(n, 3);
         assert_eq!(ziel_kanal.geraete.len(), 3);
@@ -932,7 +1028,14 @@ mod tests {
         assert_eq!(abgelegt[0].1, vec![1u8, 2, 3, 250, 0, 42]);
 
         // Anhängen lässt bestehende Geräte stehen
-        let n2 = kette_anwenden(&kp, &mut ziel_kanal, true, |_, _| Ok(())).unwrap();
+        let n2 = kette_anwenden_mit(
+            &kp,
+            &mut ziel_kanal,
+            true,
+            |_, _| Ok(()),
+            |fmt, pfad| osynth_plugin_host::plugin_pfad_pruefen_mit_wurzeln(fmt, pfad, std::slice::from_ref(&clap_root)),
+        )
+        .unwrap();
         assert_eq!(n2, 3);
         assert_eq!(ziel_kanal.geraete.len(), 6);
 
@@ -941,6 +1044,123 @@ mod tests {
         assert!(geraet_listen(&eq_clone).is_empty());
         kette_loeschen("Vocal Strip").unwrap();
         assert!(kette_listen().is_empty());
+
+        ordner_vorgeben(None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn kette_anwenden_blockiert_unsicheren_plugin_pfad() {
+        let mut p = Projekt::neu("Test", 120.0);
+        let s = p.spur_hinzufuegen("Spur", SpurArt::Audio);
+        let eq = s.kanal.eigenes_geraet_hinzufuegen(EigenArt::KanalEq).clone();
+        let kette = KettenPreset {
+            format: PRESET_FORMAT,
+            name: "Hostile".into(),
+            geraete: vec![
+                geraete_preset_bauen(&eq, "EQ", None),
+                GeraetePreset {
+                    format: PRESET_FORMAT,
+                    name: "EvilSo".into(),
+                    plugin_format: PluginFormat::Clap,
+                    plugin_id: "evil.so".into(),
+                    plugin_name: "EvilSo".into(),
+                    hersteller: String::new(),
+                    pfad: "/tmp/evil.so".into(),
+                    instrument: false,
+                    eigen: None,
+                    zustand_b64: Some(base64_kodieren(b"payload")),
+                    makros: Vec::new(),
+                    parameter: Vec::new(),
+                },
+                GeraetePreset {
+                    format: PRESET_FORMAT,
+                    name: "EvilTraversal".into(),
+                    plugin_format: PluginFormat::Clap,
+                    plugin_id: "evil.trav".into(),
+                    plugin_name: "EvilTraversal".into(),
+                    hersteller: String::new(),
+                    pfad: "~/.clap/../../tmp/evil.so".into(),
+                    instrument: false,
+                    eigen: None,
+                    zustand_b64: None,
+                    makros: Vec::new(),
+                    parameter: Vec::new(),
+                },
+                GeraetePreset {
+                    format: PRESET_FORMAT,
+                    name: "EvilClapTmp".into(),
+                    plugin_format: PluginFormat::Clap,
+                    plugin_id: "evil.clap".into(),
+                    plugin_name: "EvilClapTmp".into(),
+                    hersteller: String::new(),
+                    pfad: "/tmp/evil.clap".into(),
+                    instrument: false,
+                    eigen: None,
+                    zustand_b64: None,
+                    makros: Vec::new(),
+                    parameter: Vec::new(),
+                },
+                GeraetePreset {
+                    format: PRESET_FORMAT,
+                    name: "EvilRel".into(),
+                    plugin_format: PluginFormat::Vst3,
+                    plugin_id: "evil.rel".into(),
+                    plugin_name: "EvilRel".into(),
+                    hersteller: String::new(),
+                    pfad: "relative/evil.vst3".into(),
+                    instrument: false,
+                    eigen: None,
+                    zustand_b64: None,
+                    makros: Vec::new(),
+                    parameter: Vec::new(),
+                },
+            ],
+        };
+        let mut ziel = Kanal::default();
+        let mut abgelegt = Vec::new();
+        let n = kette_anwenden(&kette, &mut ziel, false, |id, b| {
+            abgelegt.push((id.to_string(), b.to_vec()));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(n, 1, "nur das eigene Gerät darf übernommen werden, unsichere externe Pfade nicht");
+        assert_eq!(ziel.geraete.len(), 1);
+        assert_eq!(ziel.geraete[0].format, PluginFormat::Eigen);
+        assert!(abgelegt.is_empty(), "Zustand eines abgewiesenen Plugins darf nicht abgelegt werden");
+
+        // Eine Kette, die ausschließlich unsichere Plugins enthält, löscht bestehende Geräte nicht
+        let nur_boese = KettenPreset {
+            format: PRESET_FORMAT,
+            name: "NurBoese".into(),
+            geraete: vec![kette.geraete[1].clone()],
+        };
+        let n2 = kette_anwenden(&nur_boese, &mut ziel, false, |_, _| Ok(())).unwrap();
+        assert_eq!(n2, 0);
+        assert_eq!(ziel.geraete.len(), 1, "bestehender EQ bleibt erhalten");
+    }
+
+    #[test]
+    fn dir_cache_spart_read_dir_und_invalidiert_bei_aenderung() {
+        let _sperre = TEST_SPERRE.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp_ordner("dircache");
+        ordner_vorgeben(Some(dir.clone()));
+
+        let mut p = Projekt::neu("Test", 120.0);
+        let s = p.spur_hinzufuegen("Bass", SpurArt::Audio);
+        let eq = s.kanal.eigenes_geraet_hinzufuegen(EigenArt::KanalEq).clone();
+
+        geraet_sichern(&eq, "Alpha", None).unwrap();
+        let vorher = dir_scans_zaehler();
+        for _ in 0..20 {
+            assert_eq!(geraet_listen(&eq), vec!["Alpha"]);
+        }
+        assert_eq!(dir_scans_zaehler() - vorher, 1, "20 Aufrufe dürfen nur 1× read_dir ausführen");
+
+        geraet_sichern(&eq, "Beta", None).unwrap();
+        assert_eq!(geraet_listen(&eq), vec!["Alpha", "Beta"]);
+        geraet_loeschen(&eq, "Alpha").unwrap();
+        assert_eq!(geraet_listen(&eq), vec!["Beta"]);
 
         ordner_vorgeben(None);
         let _ = std::fs::remove_dir_all(&dir);

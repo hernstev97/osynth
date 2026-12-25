@@ -97,7 +97,7 @@ pub fn neben_ein_kanal(h: &Header, bus: usize, c: usize) -> Option<*mut f32> {
         return None;
     }
     let idx = (d.erster as usize).checked_add(c)?;
-    shm()?.neben_kanal(idx).map(|k| k.as_mut_ptr())
+    shm()?.neben_kanal_ptr(idx)
 }
 
 /// Zeiger auf Kanal `c` des Neben-Ausgangs `bus` im Vorrat (Multi-Out, OSY-34); sonst `None`.
@@ -107,7 +107,7 @@ pub fn neben_aus_kanal(h: &Header, bus: usize, c: usize) -> Option<*mut f32> {
         return None;
     }
     let idx = (d.erster as usize).checked_add(c)?;
-    shm()?.neben_kanal(idx).map(|k| k.as_mut_ptr())
+    shm()?.neben_kanal_ptr(idx)
 }
 
 /// Rückmeldung aus dem Hauptthread (oder einem anderen Nicht-Audio-Thread) an den Host.
@@ -325,7 +325,7 @@ fn main() {
         libc::fcntl(3, libc::F_SETFD, libc::FD_CLOEXEC);
         libc::fcntl(4, libc::F_SETFD, libc::FD_CLOEXEC);
     }
-    let shm = match Shm::from_fd(3) {
+    let shm = match unsafe { Shm::from_fd(3) } {
         Ok(s) => s,
         Err(e) => {
             eprintln!("[worker {}] {e}", std::process::id());
@@ -514,7 +514,7 @@ pub fn clear_output(h: &Header, n: usize) {
             let Some(d) = h.neben_aus_bus(b) else { break };
             for c in 0..d.im_vorrat as usize {
                 if let Some(idx) = (d.erster as usize).checked_add(c)
-                    && let Some(k) = s.neben_kanal(idx)
+                    && let Some(k) = (unsafe { s.neben_kanal(idx) })
                 {
                     k[..n].fill(0.0);
                 }

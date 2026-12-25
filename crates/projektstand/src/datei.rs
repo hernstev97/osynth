@@ -27,6 +27,12 @@ fn tmp_name() -> String {
 
 /// Legt eine neue, leere Zwischendatei in `tmp_ordner` an.
 pub(crate) fn tmp_datei(tmp_ordner: &Path) -> io::Result<(PathBuf, File)> {
+    if fs::symlink_metadata(tmp_ordner).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Temp-Ordner darf kein Symlink sein",
+        ));
+    }
     fs::create_dir_all(tmp_ordner)?;
     loop {
         let pfad = tmp_ordner.join(tmp_name());
@@ -85,6 +91,12 @@ pub(crate) fn abschliessen(
     if nur_lesen {
         fs::set_permissions(tmp, fs::Permissions::from_mode(0o444))?;
     }
+    if fs::symlink_metadata(ziel).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Zieldatei darf kein Symlink sein",
+        ));
+    }
     let ordner = ziel.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Zielpfad hat keinen Elternordner"))?;
     ordner_anlegen(ordner)?;
     fs::rename(tmp, ziel)?;
@@ -109,8 +121,19 @@ pub(crate) fn schreiben_falls_anders(
     ziel: &Path,
     inhalt: &[u8],
 ) -> io::Result<bool> {
-    match fs::read(ziel) {
-        Ok(alt) if alt == inhalt => Ok(false),
-        _ => atomar_schreiben(tmp_ordner, ziel, inhalt).map(|_| true),
+    if let Ok(meta) = fs::symlink_metadata(ziel) {
+        if meta.file_type().is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Zieldatei darf kein Symlink sein",
+            ));
+        }
+        if meta.len() == inhalt.len() as u64
+            && let Ok(alt) = fs::read(ziel)
+            && alt == inhalt
+        {
+            return Ok(false);
+        }
     }
+    atomar_schreiben(tmp_ordner, ziel, inhalt).map(|_| true)
 }

@@ -11,11 +11,13 @@
 //! Vollständig: Unterscheiden sich zwei Stände, ist die Liste nie leer. Was keinen eigenen
 //! Text hat (z. B. der Hersteller eines Plugins), erscheint als „Einstellungen geändert“.
 
+use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::hash::Hash;
 
 use osynth_modell::{
-    AudioClip, Ausgang, Clip, ClipInhalt, Eingang, Kanal, Marker, MidiClip, Note, Plugin, PluginFormat,
-    Projekt, Send, Spur, SpurArt,
+    AudioClip, Ausgang, Bus, Clip, ClipInhalt, Eingang, Kanal, Marker, MidiClip, Note, Parameter,
+    Plugin, PluginFormat, Projekt, Send, Spur, SpurArt, Zeitkarte,
 };
 
 use crate::text::{db, halbtoene, laengen, pan, takt, takte, vorzeichen, zahl, zahl_kurz};
@@ -67,9 +69,153 @@ pub fn als_text(aenderungen: &[Aenderung]) -> String {
     aenderungen.iter().map(|a| format!("• {a}")).collect::<Vec<_>>().join("\n")
 }
 
+/// Kanonische Bit-Darstellung für `f64` gemäß `PartialEq` (`-0.0 == +0.0`, `NaN != NaN`).
+#[inline]
+pub(crate) fn f64_schluessel(x: f64) -> Option<u64> {
+    if x.is_nan() {
+        None
+    } else if x == 0.0 {
+        Some(0.0f64.to_bits())
+    } else {
+        Some(x.to_bits())
+    }
+}
+
+/// Vergleicht zwei ungeordnete Multisets in O(|alt| + |neu|) mit exakter `PartialEq`-Semantik
+/// (inkl. `-0.0 == +0.0` und `NaN != NaN`). Liefert `(dazu, geaendert, weg)`.
+pub(crate) fn mengen_unterschied<T: PartialEq, K: Eq + Hash>(
+    alt: &[T],
+    neu: &[T],
+    schluessel: impl Fn(&T) -> Option<K>,
+) -> (usize, usize, usize) {
+    let min_len = alt.len().min(neu.len());
+    let mut p = 0usize;
+    while p < min_len && alt[p] == neu[p] {
+        p += 1;
+    }
+    let mut s = 0usize;
+    let max_s = min_len - p;
+    while s < max_s && alt[alt.len() - 1 - s] == neu[neu.len() - 1 - s] {
+        s += 1;
+    }
+    let a_rest = &alt[p..alt.len() - s];
+    let n_rest = &neu[p..neu.len() - s];
+
+    let (dazu, weg) = if a_rest.is_empty() || n_rest.is_empty() {
+        (n_rest.len(), a_rest.len())
+    } else if a_rest.len() == n_rest.len() {
+        // Gleiche Länge: identische Paare am selben Index (garantiert kein NaN) heben sich 1:1
+        // auf – bei lokalen Bearbeitungen in großen Clips bleibt die HashMap winzig.
+        let mut uebrig: HashMap<K, usize> = HashMap::new();
+        let mut weg = 0usize;
+        for (a, n) in a_rest.iter().zip(n_rest.iter()) {
+            if a == n {
+                continue;
+            }
+            weg += 1;
+            if let Some(k) = schluessel(a) {
+                *uebrig.entry(k).or_insert(0) += 1;
+            }
+        }
+        let mut dazu = 0usize;
+        if weg > 0 {
+            for (a, n) in a_rest.iter().zip(n_rest.iter()) {
+                if a == n {
+                    continue;
+                }
+                match schluessel(n).and_then(|k| uebrig.get_mut(&k)) {
+                    Some(c) if *c > 0 => {
+                        *c -= 1;
+                        weg -= 1;
+                    }
+                    _ => dazu += 1,
+                }
+            }
+        }
+        (dazu, weg)
+    } else {
+        let mut uebrig: HashMap<K, usize> = HashMap::with_capacity(a_rest.len());
+        for x in a_rest {
+            if let Some(k) = schluessel(x) {
+                *uebrig.entry(k).or_insert(0) += 1;
+            }
+        }
+        let mut weg = a_rest.len();
+        let mut dazu = 0usize;
+        for x in n_rest {
+            match schluessel(x).and_then(|k| uebrig.get_mut(&k)) {
+                Some(c) if *c > 0 => {
+                    *c -= 1;
+                    weg -= 1;
+                }
+                _ => dazu += 1,
+            }
+        }
+        (dazu, weg)
+    };
+
+    let geaendert = dazu.min(weg);
+    (dazu - geaendert, geaendert, weg - geaendert)
+}
+
+#[derive(Hash, PartialEq, Eq)]
+struct NoteSchluessel {
+    tonhoehe: u8,
+    start: u64,
+    laenge: u64,
+    anschlag: u8,
+    kanal: u8,
+    stumm: bool,
+}
+
+impl NoteSchluessel {
+    #[inline]
+    fn von(n: &Note) -> Option<Self> {
+        Some(NoteSchluessel {
+            tonhoehe: n.tonhoehe,
+            start: f64_schluessel(n.start)?,
+            laenge: f64_schluessel(n.laenge)?,
+            anschlag: n.anschlag,
+            kanal: n.kanal,
+            stumm: n.stumm,
+        })
+    }
+}
+
 /// Vergleicht zwei Projektstände. Leere Liste = keine Unterschiede.
 pub fn vergleiche(alt: &Projekt, neu: &Projekt) -> Vec<Aenderung> {
-    let mut s = Sammler { alt_p: alt, neu_p: neu, liste: Vec::new(), bereich: Bereich::Projekt };
+    if alt == neu {
+        return Vec::new();
+    }
+    let mut alt_spuren = HashMap::with_capacity(alt.spuren.len());
+    for s in &alt.spuren {
+        alt_spuren.entry(s.id.as_str()).or_insert(s);
+    }
+    let mut neu_spuren = HashMap::with_capacity(neu.spuren.len());
+    for s in &neu.spuren {
+        neu_spuren.entry(s.id.as_str()).or_insert(s);
+    }
+    let mut alt_busse = HashMap::with_capacity(alt.busse.len());
+    for b in &alt.busse {
+        alt_busse.entry(b.id.as_str()).or_insert(b);
+    }
+    let mut neu_busse = HashMap::with_capacity(neu.busse.len());
+    for b in &neu.busse {
+        neu_busse.entry(b.id.as_str()).or_insert(b);
+    }
+    let mut s = Sammler {
+        alt_p: alt,
+        neu_p: neu,
+        karte: neu.zeitkarte(),
+        alt_spuren,
+        neu_spuren,
+        alt_busse,
+        neu_busse,
+        alt_alle_clips: None,
+        neu_alle_clips: None,
+        liste: Vec::new(),
+        bereich: Bereich::Projekt,
+    };
     s.projekt();
     s.liste
 }
@@ -99,17 +245,35 @@ impl Ort {
 struct Sammler<'a> {
     alt_p: &'a Projekt,
     neu_p: &'a Projekt,
+    karte: Zeitkarte,
+    alt_spuren: HashMap<&'a str, &'a Spur>,
+    neu_spuren: HashMap<&'a str, &'a Spur>,
+    alt_busse: HashMap<&'a str, &'a Bus>,
+    neu_busse: HashMap<&'a str, &'a Bus>,
+    alt_alle_clips: Option<HashMap<&'a str, (&'a str, &'a Clip)>>,
+    neu_alle_clips: Option<HashSet<&'a str>>,
     liste: Vec<Aenderung>,
     bereich: Bereich,
 }
 
-/// Hat sich die Reihenfolge der gemeinsamen Einträge geändert?
+/// Hat sich die Reihenfolge der gemeinsamen Einträge geändert? (O(n))
 fn reihenfolge_anders<'a>(alt: impl Iterator<Item = &'a String>, neu: impl Iterator<Item = &'a String>) -> bool {
-    let alt: Vec<_> = alt.collect();
-    let neu: Vec<_> = neu.collect();
-    let alt_gemeinsam: Vec<_> = alt.iter().filter(|x| neu.contains(x)).collect();
-    let neu_gemeinsam: Vec<_> = neu.iter().filter(|x| alt.contains(x)).collect();
-    alt_gemeinsam != neu_gemeinsam
+    let alt: Vec<&str> = alt.map(String::as_str).collect();
+    let neu: Vec<&str> = neu.map(String::as_str).collect();
+    if alt.len() <= 1 || neu.len() <= 1 {
+        return false;
+    }
+    let neu_set: HashSet<&str> = neu.iter().copied().collect();
+    let alt_set: HashSet<&str> = alt.iter().copied().collect();
+    let mut alt_gemeinsam = alt.into_iter().filter(|x| neu_set.contains(x));
+    let mut neu_gemeinsam = neu.into_iter().filter(|x| alt_set.contains(x));
+    loop {
+        match (alt_gemeinsam.next(), neu_gemeinsam.next()) {
+            (Some(a), Some(b)) if a == b => continue,
+            (None, None) => return false,
+            _ => return true,
+        }
+    }
 }
 
 /// Indizes einer längsten streng steigenden Teilfolge (O(n²), n = Spuren).
@@ -176,7 +340,7 @@ fn einzaehler(n: u8) -> String {
     }
 }
 
-impl Sammler<'_> {
+impl<'a> Sammler<'a> {
     fn push(&mut self, art: Art, text: String) {
         self.liste.push(Aenderung { bereich: self.bereich.clone(), art, text });
     }
@@ -189,28 +353,23 @@ impl Sammler<'_> {
     fn geloescht(&mut self, text: String) {
         self.push(Art::Geloescht, text);
     }
-    /// Takte des neuen Stands: Positionen stimmen auch nach Taktartwechseln (OSY-23)
-    fn karte(&self) -> osynth_modell::Zeitkarte {
-        self.neu_p.zeitkarte()
-    }
-
     /// Name eines Busses (für Ausgänge und Sends); gelöschte Busse aus dem alten Stand.
-    fn busname(&self, id: &str) -> String {
-        self.neu_p
-            .bus(id)
-            .or_else(|| self.alt_p.bus(id))
+    pub(super) fn busname(&self, id: &str) -> String {
+        self.neu_busse
+            .get(id)
+            .or_else(|| self.alt_busse.get(id))
             .map(|b| format!("‚{}‘", b.name))
             .unwrap_or_else(|| "einen unbekannten Bus".into())
     }
 
     /// Name einer Spur oder eines Busses (Sidechain-Quellen); Gelöschtes aus dem alten Stand.
     fn kanalname(&self, id: &str) -> String {
-        let spur = |p: &Projekt| p.spur(id).map(|s| s.name.clone());
-        let bus = |p: &Projekt| p.bus(id).map(|b| b.name.clone());
-        spur(self.neu_p)
-            .or_else(|| bus(self.neu_p))
-            .or_else(|| spur(self.alt_p))
-            .or_else(|| bus(self.alt_p))
+        self.neu_spuren
+            .get(id)
+            .map(|s| s.name.as_str())
+            .or_else(|| self.neu_busse.get(id).map(|b| b.name.as_str()))
+            .or_else(|| self.alt_spuren.get(id).map(|s| s.name.as_str()))
+            .or_else(|| self.alt_busse.get(id).map(|b| b.name.as_str()))
             .map(|n| format!("‚{n}‘"))
             .unwrap_or_else(|| "eine unbekannte Quelle".into())
     }
@@ -223,7 +382,37 @@ impl Sammler<'_> {
     }
 
     fn loop_text(&self, start: f64, ende: f64) -> String {
-        takte(start, ende, &self.karte(), " bis ")
+        takte(start, ende, &self.karte, " bis ")
+    }
+
+    fn alt_clip_woanders(&mut self, clip_id: &str) -> Option<(&'a str, &'a Clip)> {
+        let alt_p = self.alt_p;
+        let karte = self.alt_alle_clips.get_or_insert_with(|| {
+            let cap: usize = alt_p.spuren.iter().map(|s| s.clips.len()).sum();
+            let mut m = HashMap::with_capacity(cap);
+            for s in &alt_p.spuren {
+                for c in &s.clips {
+                    m.entry(c.id.as_str()).or_insert((s.name.as_str(), c));
+                }
+            }
+            m
+        });
+        karte.get(clip_id).copied()
+    }
+
+    fn neu_clip_vorhanden(&mut self, clip_id: &str) -> bool {
+        let neu_p = self.neu_p;
+        let menge = self.neu_alle_clips.get_or_insert_with(|| {
+            let cap: usize = neu_p.spuren.iter().map(|s| s.clips.len()).sum();
+            let mut m = HashSet::with_capacity(cap);
+            for s in &neu_p.spuren {
+                for c in &s.clips {
+                    m.insert(c.id.as_str());
+                }
+            }
+            m
+        });
+        menge.contains(clip_id)
     }
 
     // ---------------------------------------------------------------- Projekt
@@ -293,13 +482,13 @@ impl Sammler<'_> {
 
         for spur in &neu.spuren {
             self.bereich = Bereich::Spur { id: spur.id.clone(), name: spur.name.clone() };
-            match alt.spuren.iter().find(|s| s.id == spur.id) {
+            match self.alt_spuren.get(spur.id.as_str()).copied() {
                 None => self.neu(format!("Spur ‚{}‘ neu", spur.name)),
                 Some(vorher) => self.spur(vorher, spur),
             }
         }
         for spur in &alt.spuren {
-            if !neu.spuren.iter().any(|s| s.id == spur.id) {
+            if !self.neu_spuren.contains_key(spur.id.as_str()) {
                 self.bereich = Bereich::Spur { id: spur.id.clone(), name: spur.name.clone() };
                 self.geloescht(format!("Spur ‚{}‘ gelöscht", spur.name));
             }
@@ -308,9 +497,12 @@ impl Sammler<'_> {
 
         for bus in &neu.busse {
             self.bereich = Bereich::Bus { id: bus.id.clone(), name: bus.name.clone() };
-            match alt.busse.iter().find(|b| b.id == bus.id) {
+            match self.alt_busse.get(bus.id.as_str()).copied() {
                 None => self.neu(format!("Bus ‚{}‘ neu", bus.name)),
                 Some(vorher) => {
+                    if vorher == bus {
+                        continue;
+                    }
                     let anfang = self.liste.len();
                     if vorher.name != bus.name {
                         self.geaendert(format!("Bus ‚{}‘ umbenannt in ‚{}‘", vorher.name, bus.name));
@@ -326,7 +518,7 @@ impl Sammler<'_> {
             }
         }
         for bus in &alt.busse {
-            if !neu.busse.iter().any(|b| b.id == bus.id) {
+            if !self.neu_busse.contains_key(bus.id.as_str()) {
                 self.bereich = Bereich::Bus { id: bus.id.clone(), name: bus.name.clone() };
                 self.geloescht(format!("Bus ‚{}‘ gelöscht", bus.name));
             }
@@ -355,14 +547,37 @@ impl Sammler<'_> {
     /// Spuren werden einzeln genannt („Spur ‚Pad‘ nach oben verschoben“).
     fn spur_reihenfolge(&mut self) {
         let (alt, neu) = (self.alt_p, self.neu_p);
-        let gemeinsam: Vec<&Spur> = neu.spuren.iter().filter(|s| alt.spuren.iter().any(|a| a.id == s.id)).collect();
-        let alt_gemeinsam: Vec<&String> =
-            alt.spuren.iter().filter(|a| neu.spuren.iter().any(|s| s.id == a.id)).map(|a| &a.id).collect();
+        let gemeinsam: Vec<&Spur> = neu
+            .spuren
+            .iter()
+            .filter(|s| self.alt_spuren.contains_key(s.id.as_str()))
+            .collect();
+        if gemeinsam.len() <= 1 {
+            return;
+        }
+        let mut alt_rang: HashMap<&str, usize> = HashMap::with_capacity(gemeinsam.len());
+        let mut idx = 0usize;
+        for a in &alt.spuren {
+            if self.neu_spuren.contains_key(a.id.as_str()) {
+                alt_rang.entry(a.id.as_str()).or_insert(idx);
+                idx += 1;
+            }
+        }
         // Rang im alten Stand, in neuer Reihenfolge
-        let rang: Vec<usize> =
-            gemeinsam.iter().map(|s| alt_gemeinsam.iter().position(|id| **id == s.id).unwrap_or(0)).collect();
+        let rang: Vec<usize> = gemeinsam
+            .iter()
+            .map(|s| alt_rang.get(s.id.as_str()).copied().unwrap_or(0))
+            .collect();
+        // Schnellpfad: unveränderte Reihenfolge
+        if rang.windows(2).all(|w| w[0] < w[1]) {
+            return;
+        }
         let bleibt = laengste_steigende_folge(&rang);
-        let verschoben: Vec<usize> = (0..rang.len()).filter(|i| !bleibt.contains(i)).collect();
+        let mut bleibt_maske = vec![false; rang.len()];
+        for i in bleibt {
+            bleibt_maske[i] = true;
+        }
+        let verschoben: Vec<usize> = (0..rang.len()).filter(|&i| !bleibt_maske[i]).collect();
         if verschoben.is_empty() {
             return;
         }
@@ -381,9 +596,17 @@ impl Sammler<'_> {
     }
 
     fn marker(&mut self, alt: &[Marker], neu: &[Marker]) {
+        if alt == neu {
+            return;
+        }
+        let mut alt_map: HashMap<&str, &Marker> = HashMap::with_capacity(alt.len());
+        for m in alt {
+            alt_map.entry(m.id.as_str()).or_insert(m);
+        }
+        let neu_ids: HashSet<&str> = neu.iter().map(|m| m.id.as_str()).collect();
         for m in neu {
-            match alt.iter().find(|x| x.id == m.id) {
-                None => self.neu(format!("Marker ‚{}‘ neu ({})", m.name, takt(m.position, &self.karte()))),
+            match alt_map.get(m.id.as_str()).copied() {
+                None => self.neu(format!("Marker ‚{}‘ neu ({})", m.name, takt(m.position, &self.karte))),
                 Some(v) => {
                     if v.name != m.name {
                         self.geaendert(format!("Marker ‚{}‘ umbenannt in ‚{}‘", v.name, m.name));
@@ -392,14 +615,14 @@ impl Sammler<'_> {
                         self.geaendert(format!(
                             "Marker ‚{}‘ verschoben: {}",
                             m.name,
-                            takte(v.position, m.position, &self.karte(), " → ")
+                            takte(v.position, m.position, &self.karte, " → ")
                         ));
                     }
                 }
             }
         }
         for m in alt {
-            if !neu.iter().any(|x| x.id == m.id) {
+            if !neu_ids.contains(m.id.as_str()) {
                 self.geloescht(format!("Marker ‚{}‘ gelöscht", m.name));
             }
         }
@@ -408,6 +631,9 @@ impl Sammler<'_> {
     // ---------------------------------------------------------------- Spur
 
     fn spur(&mut self, alt: &Spur, neu: &Spur) {
+        if alt == neu {
+            return;
+        }
         let anfang = self.liste.len();
         let name = neu.name.as_str();
         if alt.name != neu.name {
@@ -443,35 +669,39 @@ impl Sammler<'_> {
             self.push(art, text);
         }
 
-        // Clips
-        for c in &neu.clips {
-            if let Some(v) = alt.clips.iter().find(|x| x.id == c.id) {
-                self.clip(name, v, c);
-                continue;
-            }
-            // von einer anderen Spur herübergezogen?
-            let herkunft = self
-                .alt_p
-                .spuren
-                .iter()
-                .find_map(|s| s.clips.iter().find(|x| x.id == c.id).map(|x| (s.name.as_str(), x)));
-            match herkunft {
-                Some((von, v)) => {
-                    self.geaendert(format!("Clip ‚{}‘ von ‚{von}‘ nach ‚{name}‘ verschoben", v.name));
-                    self.clip(name, v, c);
-                }
-                None => self.neu(format!("Clip ‚{}‘ auf ‚{name}‘ neu", c.name)),
-            }
-        }
+        // Clips (O(C) über HashMap statt O(C²))
         let mut weggezogen = false;
-        for c in &alt.clips {
-            let noch_hier = neu.clips.iter().any(|x| x.id == c.id);
-            let woanders = self.neu_p.spuren.iter().any(|s| s.clips.iter().any(|x| x.id == c.id));
-            if !noch_hier && !woanders {
-                self.geloescht(format!("Clip ‚{}‘ auf ‚{name}‘ gelöscht", c.name));
+        if alt.clips != neu.clips {
+            let mut alt_clips: HashMap<&str, &Clip> = HashMap::with_capacity(alt.clips.len());
+            for c in &alt.clips {
+                alt_clips.entry(c.id.as_str()).or_insert(c);
             }
-            // steht bei der Zielspur
-            weggezogen |= !noch_hier && woanders;
+            let neu_clips: HashSet<&str> = neu.clips.iter().map(|c| c.id.as_str()).collect();
+            for c in &neu.clips {
+                if let Some(v) = alt_clips.get(c.id.as_str()).copied() {
+                    self.clip(name, v, c);
+                    continue;
+                }
+                // von einer anderen Spur herübergezogen?
+                match self.alt_clip_woanders(c.id.as_str()) {
+                    Some((von, v)) => {
+                        self.geaendert(format!("Clip ‚{}‘ von ‚{von}‘ nach ‚{name}‘ verschoben", v.name));
+                        self.clip(name, v, c);
+                    }
+                    None => self.neu(format!("Clip ‚{}‘ auf ‚{name}‘ neu", c.name)),
+                }
+            }
+            for c in &alt.clips {
+                if neu_clips.contains(c.id.as_str()) {
+                    continue;
+                }
+                if self.neu_clip_vorhanden(c.id.as_str()) {
+                    // steht bei der Zielspur
+                    weggezogen = true;
+                } else {
+                    self.geloescht(format!("Clip ‚{}‘ auf ‚{name}‘ gelöscht", c.name));
+                }
+            }
         }
         if alt != neu && self.liste.len() == anfang && !weggezogen && !crate::vergleich_muster::spur_gleich_ohne_muster_loop(alt, neu) {
             self.geaendert(format!("Spur ‚{name}‘: Einstellungen geändert"));
@@ -481,6 +711,9 @@ impl Sammler<'_> {
     // ---------------------------------------------------------------- Kanal
 
     fn kanal(&mut self, ort: &Ort, alt: &Kanal, neu: &Kanal, mit_ausgang: bool) {
+        if mit_ausgang && alt == neu {
+            return;
+        }
         let anfang = self.liste.len();
         if alt.lautstaerke_db != neu.lautstaerke_db {
             self.geaendert(format!("Lautstärke {} {} → {}", ort.kurz, db(alt.lautstaerke_db), db(neu.lautstaerke_db)));
@@ -517,9 +750,17 @@ impl Sammler<'_> {
     }
 
     fn sends(&mut self, ort: &Ort, alt: &[Send], neu: &[Send]) {
+        if alt == neu {
+            return;
+        }
+        let mut alt_map: HashMap<&str, &Send> = HashMap::with_capacity(alt.len());
+        for s in alt {
+            alt_map.entry(s.id.as_str()).or_insert(s);
+        }
+        let neu_ids: HashSet<&str> = neu.iter().map(|s| s.id.as_str()).collect();
         for s in neu {
             let ziel = self.busname(&s.ziel);
-            match alt.iter().find(|x| x.id == s.id) {
+            match alt_map.get(s.id.as_str()).copied() {
                 None => {
                     let vor = if s.vor_fader { ", vor dem Fader" } else { "" };
                     let aus = if s.aus { ", aus" } else { "" };
@@ -544,7 +785,7 @@ impl Sammler<'_> {
             }
         }
         for s in alt {
-            if !neu.iter().any(|x| x.id == s.id) {
+            if !neu_ids.contains(s.id.as_str()) {
                 self.geloescht(format!("Send {} → {} entfernt", ort.kurz, self.busname(&s.ziel)));
             }
         }
@@ -553,14 +794,22 @@ impl Sammler<'_> {
     // ---------------------------------------------------------------- Plugins
 
     fn geraete(&mut self, ort: &Ort, alt: &[Plugin], neu: &[Plugin]) {
+        if alt == neu {
+            return;
+        }
+        let mut alt_map: HashMap<&str, &Plugin> = HashMap::with_capacity(alt.len());
+        for p in alt {
+            alt_map.entry(p.id.as_str()).or_insert(p);
+        }
+        let neu_ids: HashSet<&str> = neu.iter().map(|p| p.id.as_str()).collect();
         for p in neu {
-            match alt.iter().find(|x| x.id == p.id) {
+            match alt_map.get(p.id.as_str()).copied() {
                 None => self.neu(format!("Plugin ‚{}‘ {} hinzugefügt", p.name, ort.auf)),
                 Some(v) => self.plugin(ort, v, p),
             }
         }
         for p in alt {
-            if !neu.iter().any(|x| x.id == p.id) {
+            if !neu_ids.contains(p.id.as_str()) {
                 self.geloescht(format!("Plugin ‚{}‘ {} entfernt", p.name, ort.auf));
             }
         }
@@ -570,6 +819,9 @@ impl Sammler<'_> {
     }
 
     fn plugin(&mut self, ort: &Ort, alt: &Plugin, neu: &Plugin) {
+        if alt == neu {
+            return;
+        }
         let anfang = self.liste.len();
         let auf = &ort.auf;
         let plugin = neu.name.as_str();
@@ -612,21 +864,28 @@ impl Sammler<'_> {
                 self.geloescht(format!("Plugin ‚{plugin}‘ {auf}: Sidechain von {name} entfernt"));
             }
         }
-        for p in &neu.parameter {
-            match alt.parameter.iter().find(|x| x.id == p.id) {
-                None => self.neu(format!("{plugin} {auf}: Parameter ‚{}‘ neu ({})", p.name, zahl(p.wert, 2))),
-                Some(v) if v.wert != p.wert => self.geaendert(format!(
-                    "{plugin} {auf}: Parameter ‚{}‘ {} → {}",
-                    p.name,
-                    zahl(v.wert, 2),
-                    zahl(p.wert, 2)
-                )),
-                Some(_) => {}
+        if alt.parameter != neu.parameter {
+            let mut alt_param: HashMap<u32, &Parameter> = HashMap::with_capacity(alt.parameter.len());
+            for p in &alt.parameter {
+                alt_param.entry(p.id).or_insert(p);
             }
-        }
-        for p in &alt.parameter {
-            if !neu.parameter.iter().any(|x| x.id == p.id) {
-                self.geloescht(format!("{plugin} {auf}: Parameter ‚{}‘ entfällt", p.name));
+            let neu_param: HashSet<u32> = neu.parameter.iter().map(|p| p.id).collect();
+            for p in &neu.parameter {
+                match alt_param.get(&p.id).copied() {
+                    None => self.neu(format!("{plugin} {auf}: Parameter ‚{}‘ neu ({})", p.name, zahl(p.wert, 2))),
+                    Some(v) if v.wert != p.wert => self.geaendert(format!(
+                        "{plugin} {auf}: Parameter ‚{}‘ {} → {}",
+                        p.name,
+                        zahl(v.wert, 2),
+                        zahl(p.wert, 2)
+                    )),
+                    Some(_) => {}
+                }
+            }
+            for p in &alt.parameter {
+                if !neu_param.contains(&p.id) {
+                    self.geloescht(format!("{plugin} {auf}: Parameter ‚{}‘ entfällt", p.name));
+                }
             }
         }
         self.makros(&format!("{plugin} {auf}"), alt, neu);
@@ -692,10 +951,12 @@ impl Sammler<'_> {
     // ---------------------------------------------------------------- Clips
 
     fn clip(&mut self, spur: &str, alt: &Clip, neu: &Clip) {
+        if alt == neu {
+            return;
+        }
         let anfang = self.liste.len();
-        let karte = self.karte();
         // Längen in der Taktart an der Stelle des Clips
-        let tk = karte.taktart_bei(neu.position.max(0.0));
+        let tk = self.karte.taktart_bei(neu.position.max(0.0));
         let name = neu.name.as_str();
         if alt.name != neu.name {
             self.geaendert(format!("Clip ‚{}‘ auf ‚{spur}‘ umbenannt in ‚{name}‘", alt.name));
@@ -703,7 +964,7 @@ impl Sammler<'_> {
         if alt.position != neu.position {
             self.geaendert(format!(
                 "Clip ‚{name}‘ auf ‚{spur}‘ verschoben: {}",
-                takte(alt.position, neu.position, &karte, " → ")
+                takte(alt.position, neu.position, &self.karte, " → ")
             ));
         }
         if alt.laenge != neu.laenge {
@@ -845,22 +1106,10 @@ impl Sammler<'_> {
         }
     }
 
-    /// Noten haben keine IDs: Vergleich als Menge. Eine verschobene oder umgestimmte Note
+    /// Noten haben keine IDs: Vergleich als Menge in O(M). Eine verschobene oder umgestimmte Note
     /// zählt als „geändert“ (je eine weggefallene und eine neue Note ergeben ein Paar).
     fn noten(&mut self, spur: &str, clip: &str, alt: &MidiClip, neu: &MidiClip) {
-        let mut uebrig: Vec<&Note> = alt.noten.iter().collect();
-        let mut dazu = 0usize;
-        for n in &neu.noten {
-            match uebrig.iter().position(|x| *x == n) {
-                Some(i) => {
-                    uebrig.swap_remove(i);
-                }
-                None => dazu += 1,
-            }
-        }
-        let weg = uebrig.len();
-        let geaendert = dazu.min(weg);
-        let (dazu, weg) = (dazu - geaendert, weg - geaendert);
+        let (dazu, geaendert, weg) = mengen_unterschied(&alt.noten, &neu.noten, NoteSchluessel::von);
         if dazu + weg + geaendert == 0 {
             return;
         }

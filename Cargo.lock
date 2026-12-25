@@ -3868,6 +3868,7 @@ dependencies = [
  "rtrb",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -4262,6 +4263,7 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "chrono",
+ "libc",
  "osynth-modell",
  "serde",
  "serde_json",

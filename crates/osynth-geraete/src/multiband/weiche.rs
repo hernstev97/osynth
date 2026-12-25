@@ -17,7 +17,7 @@
 //! ```
 //!
 //! Die Gains greifen vor den Allpässen; für feste Gains ist das dasselbe wie dahinter.
-use super::filter::{Kante, Koeff, MAX_JE_KANTE, Svf};
+use super::filter::{Kante, Koeff, MAX_JE_KANTE, SvfStereo};
 
 /// Höchstzahl Kanten (sechs Bänder mit Lücken dazwischen)
 pub const MAX_KANTEN: usize = 12;
@@ -34,24 +34,24 @@ struct Lauf {
     kante: Kante,
     n_pass: usize,
     n_ap: usize,
-    tp: [[Svf; 2]; MAX_JE_KANTE],
-    hp: [[Svf; 2]; MAX_JE_KANTE],
-    ap: [[Svf; 2]; MAX_JE_KANTE],
+    tp: [SvfStereo; MAX_JE_KANTE],
+    hp: [SvfStereo; MAX_JE_KANTE],
+    ap: [SvfStereo; MAX_JE_KANTE],
     vz: f64,
 }
 
 impl Lauf {
     fn neu() -> Lauf {
-        let s = [[Svf::neu(); 2]; MAX_JE_KANTE];
+        let s = [SvfStereo::neu(); MAX_JE_KANTE];
         Lauf { kante: Kante { m: 4.0 }, n_pass: 0, n_ap: 0, tp: s, hp: s, ap: s, vz: 1.0 }
     }
 }
 
-#[inline]
-fn kette(svf: &mut [[Svf; 2]], x: [f64; 2]) -> [f64; 2] {
+#[inline(always)]
+fn kette(svf: &mut [SvfStereo], x: [f64; 2]) -> [f64; 2] {
     let mut v = x;
     for s in svf {
-        v = [s[0].schritt(v[0]), s[1].schritt(v[1])];
+        v = s.schritt(v);
     }
     v
 }
@@ -99,18 +99,15 @@ impl Weiche {
             l.vz = p.kante.hochpass_vorzeichen();
             l.n_pass = p.kante.pass(false, p.hz, abtastrate, &mut k);
             for (s, c) in l.tp.iter_mut().zip(&k[..l.n_pass]) {
-                s[0].ziel(c, schritte);
-                s[1].ziel(c, schritte);
+                s.ziel(c, schritte);
             }
             p.kante.pass(true, p.hz, abtastrate, &mut k);
             for (s, c) in l.hp.iter_mut().zip(&k[..l.n_pass]) {
-                s[0].ziel(c, schritte);
-                s[1].ziel(c, schritte);
+                s.ziel(c, schritte);
             }
             l.n_ap = p.kante.allpass(p.hz, abtastrate, &mut k);
             for (s, c) in l.ap.iter_mut().zip(&k[..l.n_ap]) {
-                s[0].ziel(c, schritte);
-                s[1].ziel(c, schritte);
+                s.ziel(c, schritte);
             }
         }
     }
@@ -141,14 +138,21 @@ impl Weiche {
     pub fn zuruecksetzen(&mut self) {
         for l in self.kanten.iter_mut() {
             for s in l.tp.iter_mut().chain(&mut l.hp).chain(&mut l.ap) {
-                s[0].zuruecksetzen();
-                s[1].zuruecksetzen();
+                s.zuruecksetzen();
             }
         }
     }
 
+    pub fn still(&self) -> bool {
+        self.kanten[..self.n].iter().all(|l| l.tp[..l.n_pass].iter().chain(&l.hp[..l.n_pass]).chain(&l.ap[..l.n_ap]).all(SvfStereo::still))
+    }
+
+    pub fn gleitet(&self) -> bool {
+        self.kanten[..self.n].iter().any(|l| l.tp[..l.n_pass].iter().chain(&l.hp[..l.n_pass]).chain(&l.ap[..l.n_ap]).any(SvfStereo::gleitet))
+    }
+
     pub fn kaputt(&self) -> bool {
-        self.kanten[..self.n].iter().any(|l| l.tp.iter().chain(&l.hp).chain(&l.ap).any(|s| s[0].kaputt() || s[1].kaputt()))
+        self.kanten[..self.n].iter().any(|l| l.tp.iter().chain(&l.hp).chain(&l.ap).any(SvfStereo::kaputt))
     }
 }
 

@@ -369,11 +369,21 @@ impl Zeitkarte {
             let t = self.tempo_anfang();
             aus.push(TempoStueck { von, bis: e, bpm_von: t, bpm_bis: t, sek_von: 0.0 });
         }
-        for s in &self.stuecke {
-            let a = s.von.max(von);
-            let e = s.bis.min(bis);
-            if e > a {
-                aus.push(TempoStueck { von: a, bis: e, bpm_von: s.tempo_bei(a), bpm_bis: if s.ist_rampe() { s.tempo_bei(e) } else { s.bpm_von }, sek_von: 0.0 });
+        if bis > 0.0 {
+            let start = if von <= 0.0 {
+                0
+            } else {
+                self.stuecke.partition_point(|s| s.bis <= von)
+            };
+            for s in &self.stuecke[start..] {
+                if s.von >= bis {
+                    break;
+                }
+                let a = s.von.max(von);
+                let e = s.bis.min(bis);
+                if e > a {
+                    aus.push(TempoStueck { von: a, bis: e, bpm_von: s.tempo_bei(a), bpm_bis: if s.ist_rampe() { s.tempo_bei(e) } else { s.bpm_von }, sek_von: 0.0 });
+                }
             }
         }
         if aus.is_empty() {
@@ -496,10 +506,11 @@ impl Takte for Zeitkarte {
 }
 
 impl AudioClip {
-    /// Originaltempo, wenn der Clip dem Projekttempo folgt (sonst `None`).
+    /// Originaltempo, wenn der Clip dem Projekttempo folgt (sonst `None`),
+    /// gekappt auf `TEMPO_MIN..=TEMPO_MAX`.
     pub fn folgt(&self) -> Option<f64> {
         match (self.folgt_tempo, self.quell_tempo) {
-            (true, Some(q)) if q.is_finite() && q > 0.0 => Some(q),
+            (true, Some(q)) if q.is_finite() && q > 0.0 => Some(q.clamp(TEMPO_MIN, TEMPO_MAX)),
             _ => None,
         }
     }
@@ -754,5 +765,38 @@ mod tests {
         assert!((z.inhalt_schlag(&a, 4.0, 3.6) - 10.0).abs() < 1e-12);
         a.folgt_tempo = false;
         assert_eq!(a.folgt(), None);
+        // Extremwerte werden auf TEMPO_MIN..=TEMPO_MAX gekappt, ungültige abgelehnt
+        a.folgt_tempo = true;
+        a.quell_tempo = Some(1e9);
+        assert_eq!(a.folgt(), Some(TEMPO_MAX));
+        assert!((a.zeitfaktor(120.0) - TEMPO_MAX / 120.0).abs() < 1e-12);
+        a.quell_tempo = Some(1e-12);
+        assert_eq!(a.folgt(), Some(TEMPO_MIN));
+        assert!((a.zeitfaktor(120.0) - TEMPO_MIN / 120.0).abs() < 1e-12);
+        for ung in [0.0, -60.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            a.quell_tempo = Some(ung);
+            assert_eq!(a.folgt(), None, "ungültiges quell_tempo={ung}");
+            assert_eq!(a.zeitfaktor(120.0), 1.0);
+        }
+        a.quell_tempo = Some(120.0);
+        assert_eq!(a.zeitfaktor(f64::NAN), 1.0);
+        assert_eq!(a.zeitfaktor(f64::INFINITY), 1.0);
+    }
+
+    #[test]
+    fn ausschnitt_binaere_suche_viele_stuecke() {
+        let punkte: Vec<TempoPunkt> = (1..=200)
+            .map(|i| tp(i as f64 * 4.0, 90.0 + (i % 50) as f64, i % 2 == 0))
+            .collect();
+        let z = Zeitkarte::neu(120.0, VIER, &punkte, &[]);
+        for (von, bis) in [(-4.0, 10.0), (0.0, 0.0), (4.0, 4.0), (100.0, 100.0), (123.5, 147.25), (796.0, 900.0), (950.0, 1000.0)] {
+            let a = z.ausschnitt(von, bis);
+            assert!(!a.is_empty(), "({von}, {bis})");
+            assert!((a[0].von - von).abs() < 1e-12);
+            assert!((a.last().unwrap().bis - bis.max(von)).abs() < 1e-12);
+            let dauer_a = a.last().unwrap().sek_von + a.last().unwrap().sekunden_bis(a.last().unwrap().bis);
+            let dauer_z = z.dauer(von, bis.max(von));
+            assert!((dauer_a - dauer_z).abs() < 1e-9, "({von}, {bis}): {dauer_a} vs {dauer_z}");
+        }
     }
 }

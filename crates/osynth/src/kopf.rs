@@ -50,6 +50,8 @@ pub struct KopfDaten<'a> {
     pub schutz_zaehler: u32,
     /// zwischengespeichertes `sitzung.ungespeichert()` (spart doppelten `Projekt == Projekt`-Vergleich)
     pub ungespeichert: bool,
+    /// Generation des Modellstands (`Verlauf::stand_gen`), um `aenderungen()` im Versions-Popup zu cachen
+    pub stand_gen: Option<u64>,
 }
 
 /// Tonarten für das Menü (Anzeige, keine Wirkung auf den Klang).
@@ -266,7 +268,7 @@ impl Kopf {
         if rs[1].clicked() {
             d.aktionen.push(Aktion::Sichern(None));
         }
-        self.versionsmenue(&rs[0], d.sitzung, d.aktionen);
+        self.versionsmenue(&rs[0], d.sitzung, ungesichert, d.stand_gen, d.aktionen);
         let links_ende = grect.max.x + theme::abstand::L;
 
         // ---------- Mitte: Transport, LCD, Cycle/Metronom ----------
@@ -549,7 +551,14 @@ impl Kopf {
             });
     }
 
-    fn versionsmenue(&mut self, resp: &egui::Response, s: &mut Sitzung, aktionen: &mut Vec<Aktion>) {
+    fn versionsmenue(
+        &mut self,
+        resp: &egui::Response,
+        s: &mut Sitzung,
+        ungesichert: bool,
+        stand_gen: Option<u64>,
+        aktionen: &mut Vec<Aktion>,
+    ) {
         if self.oeffnen == Some("versionen") {
             self.oeffnen = None;
             egui::Popup::open_id(&resp.ctx, egui::Popup::default_response_id(resp));
@@ -561,8 +570,7 @@ impl Kopf {
             .show(|ui| {
                 ui.set_width(380.0);
                 ui.spacing_mut().item_spacing.y = 0.0;
-                let ungesichert = s.ungespeichert();
-                let aenderungen = if ungesichert { s.aenderungen() } else { Vec::new() };
+                let aenderungen = if ungesichert { s.aenderungen_gecacht(stand_gen) } else { Vec::new() };
                 if ungesichert {
                     malen::menue_titel(ui, "Ungesichert");
                     let liste = if aenderungen.is_empty() { vec!["Änderungen seit der letzten Version".to_string()] } else { aenderungen };
@@ -598,7 +606,7 @@ impl Kopf {
                     });
                     ui.add_space(theme::abstand::S);
                 }
-                let aktuell = s.aktuelle_version().map(|v| v.nummer);
+                let aktuell = versionen.first().map(|v| v.nummer);
                 egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
                     for v in versionen {
                         let ist_aktuell = Some(v.nummer) == aktuell;
@@ -1163,7 +1171,7 @@ mod tests_ruhig {
                     crate::theme::einrichten(ui.ctx());
                     let mut aktionen = Vec::new();
                     let r = ui.max_rect();
-                    kopf.zeichnen(ui, r, KopfDaten { ungespeichert: s.ungespeichert(), sitzung: &mut s, status: &st, engine_fehler: None, zuletzt: &[], aktionen: &mut aktionen, schutz_zaehler: 0 });
+                    kopf.zeichnen(ui, r, KopfDaten { ungespeichert: s.ungespeichert(), stand_gen: None, sitzung: &mut s, status: &st, engine_fehler: None, zuletzt: &[], aktionen: &mut aktionen, schutz_zaehler: 0 });
                 });
                 h.run_steps(3);
                 let mut l: Vec<(String, egui::Rect)> = h
@@ -1202,7 +1210,7 @@ mod tests_ruhig {
                 crate::theme::einrichten(ui.ctx());
                 let mut aktionen = Vec::new();
                 let r = ui.max_rect();
-                kopf.zeichnen(ui, r, KopfDaten { ungespeichert: s.ungespeichert(), sitzung: &mut s, status: &st, engine_fehler: None, zuletzt: &[], aktionen: &mut aktionen, schutz_zaehler: 0 });
+                kopf.zeichnen(ui, r, KopfDaten { ungespeichert: s.ungespeichert(), stand_gen: None, sitzung: &mut s, status: &st, engine_fehler: None, zuletzt: &[], aktionen: &mut aktionen, schutz_zaehler: 0 });
             });
             h.run_steps(2);
             let metro = h.query_all_by_label_contains("Metronom").next().expect("Metronom fehlt").rect();
@@ -1231,7 +1239,7 @@ mod tests_ruhig {
                 crate::theme::einrichten(ui.ctx());
                 let mut aktionen = Vec::new();
                 let r = ui.max_rect();
-                kopf.zeichnen(ui, r, KopfDaten { ungespeichert: s.ungespeichert(), sitzung: &mut s, status: &st, engine_fehler: None, zuletzt: &[], aktionen: &mut aktionen, schutz_zaehler: 0 });
+                kopf.zeichnen(ui, r, KopfDaten { ungespeichert: s.ungespeichert(), stand_gen: None, sitzung: &mut s, status: &st, engine_fehler: None, zuletzt: &[], aktionen: &mut aktionen, schutz_zaehler: 0 });
             });
             h.run_steps(2);
             let metro = h.query_all_by_label_contains("Metronom").next().unwrap().rect();

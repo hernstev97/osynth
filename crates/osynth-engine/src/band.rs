@@ -14,6 +14,10 @@ use crate::gemeinsam::{MAX_BLOCK, MAX_EINGAENGE, MAX_MIDI_EIN, MidiEin};
 /// Nullstellen des Sinc je Seite und Stützstellen je Nullstelle in der Tabelle.
 const Z: usize = 12;
 const O: usize = 256;
+/// Polyphasen-Auflösung der vorberechneten FIR-Tabelle (Null-Allokation im Audio-Thread).
+const PHASES: usize = 256;
+/// Größte Tap-Anzahl je Phase (bei `FAKTOR_MAX = 2.0`: `half = 25`, `2*25 + 2 = 52`, auf 8 aufgerundet = 56).
+const TAPS_MAX: usize = 56;
 /// Größte halbe Filterbreite in Frames (bei doppelter Geschwindigkeit).
 const W_MAX: usize = 32;
 /// Grenzen der Geschwindigkeit (wie `osynth_modell::varispeed`: −50 % … +100 %).
@@ -24,6 +28,12 @@ pub(crate) struct Bandlauf {
     /// Geschwindigkeit, 1 = aus
     faktor: f64,
     tab: Box<[f32]>,
+    /// Zusammenhängende Polyphasen-Tabelle `(PHASES + 1) * TAPS_MAX`, vorallokiert in `neu()`.
+    poly: Box<[f32]>,
+    poly_fc: f64,
+    poly_half: usize,
+    poly_taps: usize,
+    avx2_fma: bool,
     /// interner Ausgang des Kerns: Rest vom letzten Block (linker Rand des Filters) und Neues
     l: Vec<f32>,
     r: Vec<f32>,
@@ -51,6 +61,126 @@ fn bessel_i0(x: f64) -> f64 {
     s
 }
 
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn hsum4_256_ps(
+    a: std::arch::x86_64::__m256,
+    b: std::arch::x86_64::__m256,
+    c: std::arch::x86_64::__m256,
+    d: std::arch::x86_64::__m256,
+) -> [f32; 4] {
+    use std::arch::x86_64::*;
+    let ab = _mm256_hadd_ps(a, b);
+    let cd = _mm256_hadd_ps(c, d);
+    let abcd = _mm256_hadd_ps(ab, cd);
+    let sum4 = _mm_add_ps(_mm256_castps256_ps128(abcd), _mm256_extractf128_ps(abcd, 1));
+    let mut out = [0.0f32; 4];
+    unsafe {
+        _mm_storeu_ps(out.as_mut_ptr(), sum4);
+    }
+    out
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn band_ausgeben_avx2(
+    src_l: &[f32],
+    src_r: &[f32],
+    poly: &[f32],
+    aus_l: &mut [f32],
+    aus_r: &mut [f32],
+    n: usize,
+    pos0: f64,
+    faktor: f64,
+    half: usize,
+    taps: usize,
+) {
+    use std::arch::x86_64::*;
+    let lp = src_l.as_ptr();
+    let rp = src_r.as_ptr();
+    let cp = poly.as_ptr();
+    let phases_f = PHASES as f64;
+    let max_phase = PHASES - 1;
+    for i in 0..n {
+        let t = pos0 + i as f64 * faktor;
+        let base = t as usize;
+        let pf = (t - base as f64) * phases_f;
+        let phase = (pf as usize).min(max_phase);
+        let alpha = (pf - phase as f64) as f32;
+        let start = base - half;
+        let l_ptr = unsafe { lp.add(start) };
+        let r_ptr = unsafe { rp.add(start) };
+        let h0_ptr = unsafe { cp.add(phase * taps) };
+        let h1_ptr = unsafe { h0_ptr.add(taps) };
+        let mut l0 = _mm256_setzero_ps();
+        let mut l1 = _mm256_setzero_ps();
+        let mut r0 = _mm256_setzero_ps();
+        let mut r1 = _mm256_setzero_ps();
+        let mut k = 0usize;
+        while k + 8 <= taps {
+            unsafe {
+                let vh0 = _mm256_loadu_ps(h0_ptr.add(k));
+                let vh1 = _mm256_loadu_ps(h1_ptr.add(k));
+                let vl = _mm256_loadu_ps(l_ptr.add(k));
+                let vr = _mm256_loadu_ps(r_ptr.add(k));
+                l0 = _mm256_fmadd_ps(vl, vh0, l0);
+                l1 = _mm256_fmadd_ps(vl, vh1, l1);
+                r0 = _mm256_fmadd_ps(vr, vh0, r0);
+                r1 = _mm256_fmadd_ps(vr, vh1, r1);
+            }
+            k += 8;
+        }
+        let [sl0, sl1, sr0, sr1] = unsafe { hsum4_256_ps(l0, l1, r0, r1) };
+        aus_l[i] = sl0 + (sl1 - sl0) * alpha;
+        aus_r[i] = sr0 + (sr1 - sr0) * alpha;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn band_ausgeben_scalar(
+    src_l: &[f32],
+    src_r: &[f32],
+    poly: &[f32],
+    aus_l: &mut [f32],
+    aus_r: &mut [f32],
+    n: usize,
+    pos0: f64,
+    faktor: f64,
+    half: usize,
+    taps: usize,
+) {
+    let phases_f = PHASES as f64;
+    let max_phase = PHASES - 1;
+    for i in 0..n {
+        let t = pos0 + i as f64 * faktor;
+        let base = t as usize;
+        let pf = (t - base as f64) * phases_f;
+        let phase = (pf as usize).min(max_phase);
+        let alpha = (pf - phase as f64) as f32;
+        let start = base - half;
+        let sl = &src_l[start..start + taps];
+        let sr = &src_r[start..start + taps];
+        let h0 = &poly[phase * taps..(phase + 1) * taps];
+        let h1 = &poly[(phase + 1) * taps..(phase + 2) * taps];
+        let (mut l0, mut l1, mut r0, mut r1) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        for (((cl, cr), c0), c1) in sl
+            .chunks_exact(4)
+            .zip(sr.chunks_exact(4))
+            .zip(h0.chunks_exact(4))
+            .zip(h1.chunks_exact(4))
+        {
+            l0 += cl[0] * c0[0] + cl[1] * c0[1] + cl[2] * c0[2] + cl[3] * c0[3];
+            l1 += cl[0] * c1[0] + cl[1] * c1[1] + cl[2] * c1[2] + cl[3] * c1[3];
+            r0 += cr[0] * c0[0] + cr[1] * c0[1] + cr[2] * c0[2] + cr[3] * c0[3];
+            r1 += cr[0] * c1[0] + cr[1] * c1[1] + cr[2] * c1[2] + cr[3] * c1[3];
+        }
+        aus_l[i] = l0 + (l1 - l0) * alpha;
+        aus_r[i] = r0 + (r1 - r0) * alpha;
+    }
+}
+
 /// Vorlauf des phasenstetigen Eingangs-Puffers in Geräte-Samples (deckt `bedarf` für alle
 /// Faktoren `FAKTOR_MIN..=FAKTOR_MAX` einschließlich dynamischer Wechsel ab).
 const EIN_VORLAUF: usize = 72;
@@ -70,9 +200,18 @@ impl Bandlauf {
             })
             .collect();
         let n = Bandlauf::platz();
-        Bandlauf {
+        #[cfg(target_arch = "x86_64")]
+        let avx2_fma = std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma");
+        #[cfg(not(target_arch = "x86_64"))]
+        let avx2_fma = false;
+        let mut b = Bandlauf {
             faktor: 1.0,
             tab: tab.into_boxed_slice(),
+            poly: vec![0.0f32; (PHASES + 1) * TAPS_MAX].into_boxed_slice(),
+            poly_fc: 0.0,
+            poly_half: 0,
+            poly_taps: 0,
+            avx2_fma,
             l: vec![0.0; n],
             r: vec![0.0; n],
             gefuellt: 0,
@@ -83,7 +222,41 @@ impl Bandlauf {
             ein_gefuellt: 0,
             ein_pos: 0.0,
             midi: Vec::with_capacity(MAX_MIDI_EIN),
+        };
+        b.poly_aktualisieren(0.97);
+        b
+    }
+
+    /// Füllt die vorallokierte Polyphasen-Tabelle für Grenzfrequenz `fc` an Ort und Stelle
+    /// (streng Zero-Alloc, darf auch bei Faktorwechsel im Audio-Thread laufen).
+    fn poly_aktualisieren(&mut self, fc: f64) {
+        if (fc - self.poly_fc).abs() <= 1e-12 && self.poly_taps > 0 {
+            return;
         }
+        let w = Z as f64 / fc;
+        let half = w.ceil() as usize;
+        let taps = ((2 * half + 2 + 7) & !7).min(TAPS_MAX);
+        let skala = fc as f32;
+        let inv_p = 1.0 / PHASES as f64;
+        let max_j = Z * O;
+        for phase in 0..=PHASES {
+            let frac = phase as f64 * inv_p;
+            let row = &mut self.poly[phase * taps..(phase + 1) * taps];
+            for (tap, slot) in row.iter_mut().enumerate() {
+                let k_rel = tap as isize - half as isize;
+                let p = (frac - k_rel as f64).abs() * fc * O as f64;
+                let j = p as usize;
+                if j < max_j {
+                    let f = (p - j as f64) as f32;
+                    *slot = (self.tab[j] + (self.tab[j + 1] - self.tab[j]) * f) * skala;
+                } else {
+                    *slot = 0.0;
+                }
+            }
+        }
+        self.poly_fc = fc;
+        self.poly_half = half;
+        self.poly_taps = taps;
     }
 
     /// Verlauf leeren (z. B. nach Auslösung des Ausgangsschutzes, damit nichts Altes nachläuft).
@@ -101,6 +274,8 @@ impl Bandlauf {
 
     pub fn faktor_setzen(&mut self, v: f64) {
         self.faktor = if v.is_finite() { v.clamp(FAKTOR_MIN, FAKTOR_MAX) } else { 1.0 };
+        let (fc, _) = self.filter();
+        self.poly_aktualisieren(fc);
     }
 
     /// Bandmaschine aus: Der Kern rechnet direkt in den Ausgang.
@@ -124,11 +299,12 @@ impl Bandlauf {
     /// Vor einem Block: Wie viele interne Frames muss der Kern noch rechnen, damit `n`
     /// Ausgangs-Samples entstehen können?
     pub fn bedarf(&mut self, n: usize) -> usize {
-        let (_, w) = self.filter();
+        let (fc, w) = self.filter();
+        self.poly_aktualisieren(fc);
         if !self.laeuft {
             // Verlauf beginnt mit Stille in halber Filterbreite: das erste Ausgangs-Sample ist
             // das erste Sample des Kerns
-            let vor = w.ceil() as usize;
+            let vor = self.poly_half;
             self.l[..vor].fill(0.0);
             self.r[..vor].fill(0.0);
             self.gefuellt = vor;
@@ -165,30 +341,66 @@ impl Bandlauf {
     /// `aus_l`/`aus_r` aus dem Verlauf rechnen und den verbrauchten Teil wegschieben.
     pub fn ausgeben(&mut self, aus_l: &mut [f32], aus_r: &mut [f32]) {
         let n = aus_l.len().min(aus_r.len());
-        let (fc, w) = self.filter();
-        let skala = fc as f32;
-        for i in 0..n {
-            let t = self.pos + i as f64 * self.faktor;
-            let k0 = ((t - w).ceil().max(0.0)) as usize;
-            let k1 = ((t + w).floor() as usize).min(self.gefuellt.saturating_sub(1));
-            let (mut sl, mut sr) = (0f32, 0f32);
-            for k in k0..=k1 {
-                let p = (t - k as f64).abs() * fc * O as f64;
-                let j = p as usize;
-                if j >= Z * O {
-                    continue;
+        if n == 0 {
+            return;
+        }
+        let (fc, _) = self.filter();
+        self.poly_aktualisieren(fc);
+        let half = self.poly_half;
+        let taps = self.poly_taps;
+        let guard = 8usize.min(self.l.len().saturating_sub(self.gefuellt));
+        if guard > 0 {
+            self.l[self.gefuellt..self.gefuellt + guard].fill(0.0);
+            self.r[self.gefuellt..self.gefuellt + guard].fill(0.0);
+        }
+        let gefuellt_pad = self.gefuellt + guard;
+        let t_ende = self.pos + (n - 1) as f64 * self.faktor;
+        let base_start = self.pos as usize;
+        let base_ende = t_ende as usize;
+        let innen_ok = self.pos >= half as f64 && base_start >= half && (base_ende - half) + taps <= gefuellt_pad;
+
+        if innen_ok {
+            if self.avx2_fma {
+                #[cfg(target_arch = "x86_64")]
+                unsafe {
+                    band_ausgeben_avx2(&self.l, &self.r, &self.poly, aus_l, aus_r, n, self.pos, self.faktor, half, taps);
                 }
-                let f = (p - j as f64) as f32;
-                let h = self.tab[j] + (self.tab[j + 1] - self.tab[j]) * f;
-                sl += self.l[k] * h;
-                sr += self.r[k] * h;
+            } else {
+                band_ausgeben_scalar(&self.l, &self.r, &self.poly, aus_l, aus_r, n, self.pos, self.faktor, half, taps);
             }
-            aus_l[i] = sl * skala;
-            aus_r[i] = sr * skala;
+        } else {
+            // Randfall (z. B. erster Block direkt nach Faktor-Sprung aufwärts): grenzengeprüfte Polyphase
+            let phases_f = PHASES as f64;
+            let max_phase = PHASES - 1;
+            let lim = self.gefuellt as isize;
+            for i in 0..n {
+                let t = self.pos + i as f64 * self.faktor;
+                let base = t.floor() as isize;
+                let pf = (t - base as f64) * phases_f;
+                let phase = (pf as usize).min(max_phase);
+                let alpha = (pf - phase as f64) as f32;
+                let h0 = &self.poly[phase * taps..(phase + 1) * taps];
+                let h1 = &self.poly[(phase + 1) * taps..(phase + 2) * taps];
+                let k_start = base - half as isize;
+                let t0 = (-k_start).max(0) as usize;
+                let t1 = ((lim - k_start).clamp(0, taps as isize)) as usize;
+                let (mut l0, mut l1, mut r0, mut r1) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+                for tap in t0..t1 {
+                    let idx = (k_start + tap as isize) as usize;
+                    let vl = self.l[idx];
+                    let vr = self.r[idx];
+                    l0 += vl * h0[tap];
+                    l1 += vl * h1[tap];
+                    r0 += vr * h0[tap];
+                    r1 += vr * h1[tap];
+                }
+                aus_l[i] = l0 + (l1 - l0) * alpha;
+                aus_r[i] = r0 + (r1 - r0) * alpha;
+            }
         }
         self.pos += n as f64 * self.faktor;
-        // linken Rand des Filters behalten, den Rest nach vorn schieben
-        let weg = ((self.pos - w).floor().max(0.0) as usize).min(self.gefuellt);
+        // linken Rand (`half` Frames) des Filters behalten, den Rest nach vorn schieben
+        let weg = ((self.pos.floor().max(0.0) as usize).saturating_sub(half)).min(self.gefuellt);
         self.l.copy_within(weg..self.gefuellt, 0);
         self.r.copy_within(weg..self.gefuellt, 0);
         self.gefuellt -= weg;

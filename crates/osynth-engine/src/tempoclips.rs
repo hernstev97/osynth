@@ -14,9 +14,10 @@
 //!   Tempo, gedehnt wird nichts.
 //!
 //! Der Audio-Thread spielt weiter nur fertige Puffer ab.
-use crate::clips::{Gerendert, KANTENBLENDE_S, RtAudioClip, ueber_wunsch, ueberblendung};
+use crate::clips::{Gerendert, KANTENBLENDE_S, RtAudioClip, UeberIndex, ueberblendung_mit};
 use crate::samples::RenderSchluessel;
 use osynth_modell::{AudioClip, Clip, Inhalt, Projekt, Spur, TempoStueck, Zeitkarte};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// Holt die fertige Fassung zu einem Render-Schlüssel (oder stößt das Rendern an).
@@ -187,12 +188,16 @@ pub(crate) struct Plan {
 /// Einen Audioclip mit „folgt Tempo“, in dem sich das Tempo ändert, in Stücke teilen.
 /// `vor`/`nach` = gewünschte Überblendung, `dauer` = Länge des Samples in Sekunden (Original).
 fn plan(c: &Clip, a: &AudioClip, qt: f64, bz: &Bezug, rate: u32, wunsch: (f64, f64), dauer: Option<f64>) -> Plan {
+    let qt = if qt.is_finite() && qt > 0.0 { qt } else { 120.0 };
     let schleife = c.loop_werte();
     let anker = c.position - schleife.map(|s| s.versatz).unwrap_or(0.0);
-    let versatz_s = a.versatz_s.max(0.0);
+    let versatz_s = if a.versatz_s.is_finite() { a.versatz_s.max(0.0) } else { 0.0 };
     let je_schlag = 60.0 / qt;
     // Länge des Inhalts (Sekunden wie `versatz_s`), sobald das Sample bekannt ist
-    let inhalt_dauer = dauer.filter(|d| d.is_finite() && *d > 0.0).map(|d| a.flex_ziel(d));
+    let inhalt_dauer = dauer
+        .filter(|d| d.is_finite() && *d > 0.0)
+        .map(|d| a.flex_ziel(d))
+        .filter(|d| d.is_finite() && *d > 0.0);
     let (mut vor, mut nach) = wunsch;
     if schleife.is_none() {
         vor = vor.min(versatz_s / je_schlag).min(c.position.max(0.0));
@@ -204,6 +209,7 @@ fn plan(c: &Clip, a: &AudioClip, qt: f64, bz: &Bezug, rate: u32, wunsch: (f64, f
     }
     let (vor, nach) = (vor.max(0.0), nach.max(0.0));
     let mut stuecke: Vec<Stueck> = Vec::new();
+    let max_stuecke = osynth_modell::MAX_LOOP_ABSCHNITTE as usize;
     let fest = |von: f64, bis: f64, inhalt_s: f64, ank: f64, schl: f64, tempo: f64| Stueck {
         start: von,
         ende: bis,
@@ -216,9 +222,15 @@ fn plan(c: &Clip, a: &AudioClip, qt: f64, bz: &Bezug, rate: u32, wunsch: (f64, f
     let abschnitte: Vec<_> = c.abschnitte().collect();
     let letzter = abschnitte.len().saturating_sub(1);
     for (i, ab) in abschnitte.iter().enumerate() {
+        if stuecke.len() >= max_stuecke {
+            break;
+        }
         // Stück in Schlägen, vorne und hinten um die Überblendung verlängert
         let sa = c.position + ab.anfang - if i == 0 && schleife.is_none() { vor } else { 0.0 };
         let se = c.position + ab.ende + if i == letzter { nach } else { 0.0 };
+        if !sa.is_finite() || !se.is_finite() || !(se > sa) {
+            continue;
+        }
         // Schlag, an dem dieser Durchgang den Inhalt `versatz_s` hat
         let ps = c.position + ab.anfang - ab.inhalt;
         if let Some(tempo) = bz.karte.tempo_im_bereich(sa, se) {
@@ -242,7 +254,7 @@ fn plan(c: &Clip, a: &AudioClip, qt: f64, bz: &Bezug, rate: u32, wunsch: (f64, f
         // Tempo ändert sich im Durchgang. Mit „Wiederholen“ zusätzlich dort teilen, wo das
         // Sample von vorn beginnt (jede Wiederholung liegt an einer anderen Stelle der Karte).
         let mut von = sa;
-        while von < se - MIN_STUECK {
+        while von < se - MIN_STUECK && stuecke.len() < max_stuecke {
             let inhalt = versatz_s + (von - ps) * je_schlag;
             let (inhalt, bis) = match inhalt_dauer {
                 Some(d) if a.wiederholen && d > 0.001 => {
@@ -252,6 +264,9 @@ fn plan(c: &Clip, a: &AudioClip, qt: f64, bz: &Bezug, rate: u32, wunsch: (f64, f
                 }
                 _ => (inhalt, se),
             };
+            if !(bis > von) || !bis.is_finite() {
+                break;
+            }
             if let Some(tempo) = bz.karte.tempo_im_bereich(von, bis) {
                 let mut s = fest(von, bis, inhalt, von, 0.0, tempo);
                 s.wiederholen = false;
@@ -286,20 +301,45 @@ fn festes_tempo(c: &Clip, a: &AudioClip, bz: &Bezug) -> Option<f64> {
     bz.karte.tempo_im_bereich(von, c.position + c.laenge + a.ueber_ende.max(0.0))
 }
 
-/// Alle Render-Schlüssel, die ein Clip braucht (zum Aufräumen und um fertige Fassungen
-/// ihrer Spur zuzuordnen). Dieselbe Rechnung wie in [`audio`].
+/// Alle Render-Schlüssel, die ein Clip braucht, direkt in `aus` eintragen (ohne Zwischen-`Vec`,
+/// mit vorberechnetem/träge gebautem O(log C)-`UeberIndex` je Spur).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn schluessel_eintragen<'a>(
+    spur: &'a Spur,
+    c: &Clip,
+    a: &AudioClip,
+    bz: &Bezug,
+    rate: u32,
+    dauer: Option<f64>,
+    ueber: &mut Option<UeberIndex<'a>>,
+    aus: &mut HashSet<RenderSchluessel>,
+) {
+    if let Some(tempo) = festes_tempo(c, a, bz) {
+        aus.insert(RenderSchluessel::fest(a, bz.zeitfaktor(a, tempo), bz.band(), rate));
+        return;
+    }
+    let qt = a.folgt().unwrap_or(120.0);
+    let idx = ueber.get_or_insert_with(|| UeberIndex::neu(spur));
+    for s in plan(c, a, qt, bz, rate, idx.wunsch(c, a), dauer).stuecke {
+        aus.insert(s.schluessel);
+    }
+}
+
+/// Alle Render-Schlüssel, die ein Clip braucht (Tests). Dieselbe Rechnung wie in [`audio`].
+#[cfg(test)]
 pub(crate) fn schluessel(spur: &Spur, c: &Clip, a: &AudioClip, bz: &Bezug, rate: u32, dauer: Option<f64>) -> Vec<RenderSchluessel> {
     if let Some(tempo) = festes_tempo(c, a, bz) {
         return vec![RenderSchluessel::fest(a, bz.zeitfaktor(a, tempo), bz.band(), rate)];
     }
     let qt = a.folgt().unwrap_or(120.0);
-    plan(c, a, qt, bz, rate, ueber_wunsch(spur, c, a), dauer).stuecke.into_iter().map(|s| s.schluessel).collect()
+    let ueber = UeberIndex::neu(spur);
+    plan(c, a, qt, bz, rate, ueber.wunsch(c, a), dauer).stuecke.into_iter().map(|s| s.schluessel).collect()
 }
 
 /// Einen Audioclip für den Audio-Thread übersetzen und an `aus` hängen.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn audio(
-    spur: &Spur,
+    ueber: &UeberIndex<'_>,
     c: &Clip,
     a: &AudioClip,
     bz: &Bezug,
@@ -326,7 +366,7 @@ pub(crate) fn audio(
         // Überblendung (OSY-54): über die Clipgrenze hinaus lesen, nur an einem direkt
         // angrenzenden Audioclip; vorne nur so weit, wie das Sample Ton hat
         let spb = 60.0 / tempo.max(1.0) * abtastrate as f64;
-        let (vor, nach) = ueberblendung(spur, c, a, versatz, spb, daten.as_deref());
+        let (vor, nach) = ueberblendung_mit(ueber, c, a, versatz, spb, daten.as_deref());
         if c.schleife.is_none() {
             versatz -= (vor * spb).round() as usize;
         }
@@ -350,7 +390,7 @@ pub(crate) fn audio(
         return;
     }
     let Some(qt) = a.folgt() else { return };
-    let p = plan(c, a, qt, bz, abtastrate, ueber_wunsch(spur, c, a), dauer(&a.sample.inhalt));
+    let p = plan(c, a, qt, bz, abtastrate, ueber.wunsch(c, a), dauer(&a.sample.inhalt));
     for s in p.stuecke {
         let daten = holen(a, &s.schluessel);
         let versatz = match daten.as_deref() {
@@ -513,5 +553,56 @@ mod tests {
         assert_eq!(band.tonhoehe(127), 127);
         let aus = Bezug::aus(&p, Tempolauf::Normal);
         assert_eq!(aus.zeitfaktor(a, 96.0), 1.25);
+    }
+
+    #[test]
+    fn plan_endet_schnell_bei_ulp_kollaps_und_extremem_quell_tempo() {
+        // Fall 1: ULP-Kollaps bei position = 1e9, quell_tempo = 1e-6 (vorher Endlosschleife!)
+        let mut p1 = projekt(1e9, 100.0, None);
+        if let ClipInhalt::Audio(a) = &mut p1.spuren[0].clips[0].inhalt {
+            a.folgt_tempo = true;
+            a.quell_tempo = Some(1e-6);
+            a.wiederholen = true;
+        }
+        p1.tempo_punkte = vec![tp(1e9 + 50.0, 60.0, false)];
+        let bz1 = Bezug::aus(&p1, Tempolauf::Normal);
+        let c1 = &p1.spuren[0].clips[0];
+        let ClipInhalt::Audio(a1) = &c1.inhalt else { unreachable!() };
+        let t0 = std::time::Instant::now();
+        let pl1 = plan(c1, a1, 1e-6, &bz1, 48_000, (0.0, 0.0), Some(1.0));
+        assert!(t0.elapsed() < std::time::Duration::from_millis(50), "ULP-Kollaps dauerte {:?}", t0.elapsed());
+        assert!(pl1.stuecke.len() <= osynth_modell::MAX_LOOP_ABSCHNITTE as usize);
+
+        // Fall 2: 4 Milliarden Iterationen bei position = 0.0, laenge = 4.0, quell_tempo = 1e-12
+        let mut p2 = projekt(0.0, 4.0, None);
+        if let ClipInhalt::Audio(a) = &mut p2.spuren[0].clips[0].inhalt {
+            a.folgt_tempo = true;
+            a.quell_tempo = Some(1e-12);
+            a.wiederholen = true;
+        }
+        p2.tempo_punkte = vec![tp(2.0, 60.0, false)];
+        let bz2 = Bezug::aus(&p2, Tempolauf::Normal);
+        let c2 = &p2.spuren[0].clips[0];
+        let ClipInhalt::Audio(a2) = &c2.inhalt else { unreachable!() };
+        let t1 = std::time::Instant::now();
+        let pl2 = plan(c2, a2, 1e-12, &bz2, 48_000, (0.0, 0.0), Some(1.0));
+        assert!(t1.elapsed() < std::time::Duration::from_millis(50), "Extrem-Loop dauerte {:?}", t1.elapsed());
+        assert!(pl2.stuecke.len() <= osynth_modell::MAX_LOOP_ABSCHNITTE as usize);
+
+        // Fall 3: ULP-Kollaps selbst bei gültig gekapptem TEMPO_MIN (5.0) an position = 1e15
+        let mut p3 = projekt(1e15, 100.0, None);
+        if let ClipInhalt::Audio(a) = &mut p3.spuren[0].clips[0].inhalt {
+            a.folgt_tempo = true;
+            a.quell_tempo = Some(osynth_modell::tempo::TEMPO_MIN);
+            a.wiederholen = true;
+        }
+        p3.tempo_punkte = vec![tp(1e15 + 50.0, 60.0, false)];
+        let bz3 = Bezug::aus(&p3, Tempolauf::Normal);
+        let c3 = &p3.spuren[0].clips[0];
+        let ClipInhalt::Audio(a3) = &c3.inhalt else { unreachable!() };
+        let t2 = std::time::Instant::now();
+        let pl3 = plan(c3, a3, osynth_modell::tempo::TEMPO_MIN, &bz3, 48_000, (0.0, 0.0), Some(0.002));
+        assert!(t2.elapsed() < std::time::Duration::from_millis(50), "1e15-ULP dauerte {:?}", t2.elapsed());
+        assert!(pl3.stuecke.len() <= osynth_modell::MAX_LOOP_ABSCHNITTE as usize);
     }
 }

@@ -122,6 +122,14 @@ impl Svf {
             }
         }
     }
+
+    #[inline]
+    fn still(&self) -> bool {
+        self.ic1[0].abs() < 1e-18
+            && self.ic1[1].abs() < 1e-18
+            && self.ic2[0].abs() < 1e-18
+            && self.ic2[1].abs() < 1e-18
+    }
 }
 
 /// Welches Filter der Detektor benutzt.
@@ -247,6 +255,19 @@ impl Detektor {
                 *v = 0.0;
             }
         }
+    }
+
+    #[inline]
+    pub fn still(&self) -> bool {
+        self.haupt.still()
+            && self.vor.still()
+            && self.mitte.still()
+            && self.e_tief[0] < 1e-36
+            && self.e_tief[1] < 1e-36
+            && self.e_hoch[0] < 1e-36
+            && self.e_hoch[1] < 1e-36
+            && self.e_kreuz[0].abs() < 1e-36
+            && self.e_kreuz[1].abs() < 1e-36
     }
 
     /// Ein Sample auf Kanal `c`: Quadrat der Spitze des Detektorsignals.
@@ -621,6 +642,100 @@ impl Bandregler {
         self.m_schritt = 0.0;
         self.spitze2 = 0.0;
         self.betrag_db = 0.0;
+    }
+
+    /// Darf der Stille-Schnellpfad diesen Bandregler überspringen?
+    #[inline]
+    pub fn stille_bereit(&self, skalierung: f64) -> bool {
+        if self.ruht() {
+            return true;
+        }
+        let Some(a) = self.lauf else {
+            return false;
+        };
+        if !self.soll()
+            || a != self.aufbau()
+            || self.blende.wert() != 1.0
+            || self.blende.laeuft()
+            || self.frequenz.laeuft()
+            || self.gain.laeuft()
+            || self.q.laeuft()
+            || self.dynamik_db.laeuft()
+            || self.h0.gleitet()
+            || self.h1.gleitet()
+            || self.m != 0.0
+            || self.m_schritt != 0.0
+            || self.betrag_db != 0.0
+            || self.spitze2 != 0.0
+            || !self.zeit.still()
+            || self.skalierung != skalierung
+        {
+            return false;
+        }
+        let (f, q_mod) = (self.frequenz.wert(), self.q.wert());
+        let gain = if self.linear { 0.0 } else { self.gain.wert() };
+        let dyn_db = self.dynamik_db.wert();
+        let g0 = (gain * skalierung).clamp(-90.0, 90.0);
+        let g1 = ((gain + dyn_db) * skalierung).clamp(-90.0, 90.0);
+        if (f, g0, g1, q_mod) != self.entworfen {
+            return false;
+        }
+        let q_v = guete_vorbild(a.typ, self.stand, q_mod);
+        let schluessel = (a.typ, self.stand, f, q_v, self.attack, self.release, dyn_db, self.ausloeser, self.tief, self.hoch);
+        if schluessel != self.regelung_cache {
+            return false;
+        }
+        let schwelle = if self.schwelle_auto { self.auto.schwelle_db(dyn_db) } else { self.schwelle_db };
+        kennlinie2_betrag(-300.0 - schwelle, dyn_db, self.knie_db) == 0.0
+    }
+
+    #[inline]
+    pub fn zustand_still(&self) -> bool {
+        self.ruht()
+            || (self.h0.still()
+                && self.h1.still()
+                && self.detektor.still()
+                && self.zeit.still()
+                && self.m == 0.0
+                && self.m_schritt == 0.0
+                && self.betrag_db == 0.0
+                && self.spitze2 == 0.0)
+    }
+
+    /// Leert Filter- und Detektorreste in der Stille (bewahrt `auto` und `unter_rest`).
+    pub fn leise_leeren(&mut self) {
+        self.h0.zuruecksetzen();
+        self.h1.zuruecksetzen();
+        self.detektor.zuruecksetzen();
+        self.zeit = Zeitglied::default();
+        self.m = 0.0;
+        self.m_schritt = 0.0;
+        self.spitze2 = 0.0;
+        self.betrag_db = 0.0;
+        self.pegel_db = -300.0;
+    }
+
+    /// O(1)-Fortschritt über `n` stille Samples (hält `unter_rest` und `auto` exakt synchron).
+    #[inline]
+    pub fn vorruecken_stille(&mut self, n: usize) {
+        if self.lauf.is_none() || n == 0 {
+            return;
+        }
+        if n <= self.unter_rest {
+            self.unter_rest -= n;
+        } else {
+            let nach = n - self.unter_rest;
+            let schritte = 1 + (nach - 1) / UNTERTAKT;
+            let rest_nach = (nach - 1) % UNTERTAKT;
+            self.unter_rest = UNTERTAKT - 1 - rest_nach;
+            self.pegel_db = -300.0;
+            if self.pegel_db > self.pegel_max_db {
+                self.pegel_max_db = self.pegel_db;
+            }
+            if self.schwelle_auto {
+                self.auto.vorruecken_stille(schritte, UNTERTAKT as f64 / self.abtastrate, -300.0);
+            }
+        }
     }
 
     /// Im Takt (alle [`TAKT`] Samples): Ein- und Ausschalten, Umbau, Glättung, Koeffizienten.

@@ -115,12 +115,50 @@ impl TapeStufe {
         (ms_l, ms_r)
     }
 
-    pub fn zuruecksetzen(&mut self) {
+    /// O(1)-Phasenfortschritt über `n` stille Samples (bewahrt Wow/Flutter-Phasen).
+    #[inline]
+    pub fn vorruecken_stille(&mut self, n: usize) {
+        if n > 0 {
+            self.wow_lfo.weiter_n(0.47, self.abtastrate, n);
+            self.flutter_lfo.weiter_n(5.85, self.abtastrate, n);
+        }
+    }
+
+    /// Aktueller Wow-&-Flutter-Versatz ohne LFO-Fortschritt (für Stille-Anzeige).
+    #[inline]
+    pub fn wow_flutter_ms_lesen(&self, intensitaet: f64) -> (f64, f64) {
+        use std::f64::consts::TAU;
+        const WOW_OFF: [(f64, f64); 3] = [
+            (0.904_827_052_466_019_6, 0.425_779_291_565_072_7),
+            (0.999_867_295_212_531_1, 0.016_290_855_237_796_25),
+            (0.617_484_605_421_120_6, -0.786_582_965_788_174_6),
+        ];
+        const FLUT_OFF: (f64, f64) = (0.929_776_485_888_251_5, -0.368_124_552_684_677_9);
+        let k = intensitaet.clamp(0.0, 1.0);
+        let wb = self.wow_lfo.drift_basis();
+        let wl = 0.55 * wb[0].0 + 0.30 * wb[1].0 + 0.15 * wb[2].0;
+        let wr = MehrphasenLfo::drift_aus_basis(&wb, &WOW_OFF);
+        let (fl, fc) = (TAU * self.flutter_lfo.phase()).sin_cos();
+        let fr = fl * FLUT_OFF.1 + fc * FLUT_OFF.0;
+        (k * (wl * 1.15 + fl * 0.16), k * (wr * 1.15 + fr * 0.16))
+    }
+
+    #[inline]
+    pub fn still(&self) -> bool {
+        (0..2).all(|i| self.dc[i].still() && self.kopf_lp[i].still() && self.kopf_bump[i].still())
+    }
+
+    /// Leert nur die Filterzustände (bewahrt Wow/Flutter-Phasen).
+    pub fn filter_leeren(&mut self) {
         for i in 0..2 {
             self.dc[i].zuruecksetzen();
             self.kopf_lp[i].zuruecksetzen();
             self.kopf_bump[i].zuruecksetzen();
         }
+    }
+
+    pub fn zuruecksetzen(&mut self) {
+        self.filter_leeren();
         self.wow_lfo.zuruecksetzen(0.13);
         self.flutter_lfo.zuruecksetzen(0.47);
     }
@@ -166,6 +204,11 @@ impl BbdStufe {
             out[ch] = self.dc[ch].schritt(fil);
         }
         (out[0], out[1])
+    }
+
+    #[inline]
+    pub fn still(&self) -> bool {
+        (0..2).all(|i| self.lp[i].still() && self.dc[i].still() && self.env[i].abs() < 1e-18)
     }
 
     pub fn zuruecksetzen(&mut self) {
@@ -355,8 +398,20 @@ impl VintageDigitalStufe {
         (out[0], out[1])
     }
 
-    pub fn zuruecksetzen(&mut self) {
-        self.sh_phase = 0.0;
+    #[inline]
+    pub fn still(&self) -> bool {
+        (0..2).all(|i| {
+            self.lp_vor[i].still()
+                && self.lp[i].still()
+                && self.ton[i].still()
+                && self.hp[i].still()
+                && self.dc[i].still()
+                && self.sh_halt[i].abs() < 1e-18
+        })
+    }
+
+    /// Leert Filter- und S&H-Zustände, bewahrt aber `sh_phase`.
+    pub fn filter_leeren(&mut self) {
         self.sh_halt = [0.0; 2];
         for i in 0..2 {
             self.lp_vor[i].zuruecksetzen();
@@ -365,6 +420,11 @@ impl VintageDigitalStufe {
             self.hp[i].zuruecksetzen();
             self.dc[i].zuruecksetzen();
         }
+    }
+
+    pub fn zuruecksetzen(&mut self) {
+        self.sh_phase = 0.0;
+        self.filter_leeren();
     }
 }
 
@@ -425,6 +485,11 @@ impl FeedbackLimiter {
         )
     }
 
+    #[inline]
+    pub fn still(&self) -> bool {
+        self.dc[0].still() && self.dc[1].still() && self.rms < 1e-36
+    }
+
     pub fn zuruecksetzen(&mut self) {
         self.dc[0].zuruecksetzen();
         self.dc[1].zuruecksetzen();
@@ -473,6 +538,11 @@ impl FetStufe {
         (out[0], out[1])
     }
 
+    #[inline]
+    pub fn still(&self) -> bool {
+        (0..2).all(|i| self.praesenz[i].still() && self.hp[i].still() && self.lp[i].still() && self.dc[i].still())
+    }
+
     pub fn zuruecksetzen(&mut self) {
         for i in 0..2 {
             self.praesenz[i].zuruecksetzen();
@@ -518,6 +588,11 @@ impl OptoStufe {
             out[ch] = self.lp[ch].tiefpass(warm);
         }
         (out[0], out[1])
+    }
+
+    #[inline]
+    pub fn still(&self) -> bool {
+        (0..2).all(|i| self.koerper[i].still() && self.lp[i].still() && self.dc[i].still())
     }
 
     pub fn zuruecksetzen(&mut self) {

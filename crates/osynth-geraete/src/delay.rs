@@ -90,6 +90,8 @@ pub struct Delay {
     // Blockgrößen-invarianter Samplezähler
     sample_zaehler: u64,
     koeff_schmutzig: bool,
+    hat_signal: bool,
+    stille_proben: u32,
 }
 
 impl Delay {
@@ -131,6 +133,8 @@ impl Delay {
             ducking: DuckingFolger::neu(sr),
             sample_zaehler: 0,
             koeff_schmutzig: true,
+            hat_signal: false,
+            stille_proben: 0,
         };
         d.ziele_aktualisieren();
         d.einrasten();
@@ -224,6 +228,40 @@ impl Delay {
         }
         self.koeff_schmutzig = false;
     }
+
+    #[inline]
+    fn rampe_ruht(&self) -> bool {
+        !self.g_dry.laeuft()
+            && !self.g_wet.laeuft()
+            && !self.g_feedback.laeuft()
+            && !self.g_mod_tiefe.laeuft()
+            && !self.g_diffusion.laeuft()
+            && !self.g_freq_shift.laeuft()
+            && !self.g_ducking.laeuft()
+            && !self.g_ausgang.laeuft()
+            && !self.g_freeze_in.laeuft()
+            && self.verz[0].ruht()
+            && self.verz[1].ruht()
+    }
+
+    #[inline]
+    fn stille_vorruecken(&mut self, anzahl: usize) {
+        if anzahl == 0 {
+            return;
+        }
+        self.sample_zaehler = self.sample_zaehler.wrapping_add(anzahl as u64);
+        self.lfo.weiter_n(self.einstellung.mod_rate_hz, self.sr, anzahl);
+        match self.einstellung.charakter {
+            DelayCharakter::Tape => self.tape.vorruecken_stille(anzahl),
+            DelayCharakter::VintageLoFi => self.lofi.vorruecken_stille(anzahl),
+            DelayCharakter::FreqShift => self.freq_shifter.vorruecken_stille(anzahl, self.g_freq_shift.wert()),
+            DelayCharakter::Digital | DelayCharakter::Analog => {}
+        }
+        self.verz[0].stille_vorruecken(anzahl);
+        self.verz[1].stille_vorruecken(anzahl);
+        self.smear[0].stille_vorruecken(anzahl);
+        self.smear[1].stille_vorruecken(anzahl);
+    }
 }
 
 impl Geraet for Delay {
@@ -271,17 +309,56 @@ impl Geraet for Delay {
         let mut wet_max_r = 0.0f32;
         let mut duck_max = 0.0f64;
 
-        for i in 0..n {
+        let mut start = 0usize;
+        if !self.hat_signal && !self.einstellung.freeze && self.rampe_ruht() {
+            if self.koeff_schmutzig {
+                self.koeffizienten_anwenden();
+            }
+            match sidechain {
+                Some([sl, sr_b]) => {
+                    while start < n && l[start] == 0.0 && r[start] == 0.0 && sl[start] == 0.0 && sr_b[start] == 0.0 {
+                        start += 1;
+                    }
+                }
+                None => {
+                    while start < n && l[start] == 0.0 && r[start] == 0.0 {
+                        start += 1;
+                    }
+                }
+            }
+            if start > 0 {
+                self.stille_vorruecken(start);
+            }
+            if start == n {
+                let az = &anzeige.delay;
+                az.zeit_ms[0].setzen((self.verz[0].aktuelle_verzoegerung() * 1000.0 / self.sr) as f32);
+                az.zeit_ms[1].setzen((self.verz[1].aktuelle_verzoegerung() * 1000.0 / self.sr) as f32);
+                az.ducking_db.setzen(0.0);
+                az.aktiv.store(false, Ordering::Relaxed);
+                return;
+            }
+            self.hat_signal = true;
+            self.stille_proben = 0;
+        }
+        self.verz[0].markieren_unrein();
+        self.verz[1].markieren_unrein();
+        self.smear[0].markieren_unrein();
+        self.smear[1].markieren_unrein();
+
+        let mut i = start;
+        while i < n {
             if self.koeff_schmutzig {
                 self.koeffizienten_anwenden();
             }
             self.sample_zaehler = self.sample_zaehler.wrapping_add(1);
 
-            let in_l = bereinigen(l[i] as f64);
-            let in_r = bereinigen(r[i] as f64);
-            let (det_l, det_r) = match sidechain {
-                Some([sl, sr_b]) => (bereinigen(sl[i] as f64), bereinigen(sr_b[i] as f64)),
-                None => (in_l, in_r),
+            let roh_l = l[i];
+            let roh_r = r[i];
+            let in_l = bereinigen(roh_l as f64);
+            let in_r = bereinigen(roh_r as f64);
+            let (sc_null, det_l, det_r) = match sidechain {
+                Some([sl, sr_b]) => (sl[i] == 0.0 && sr_b[i] == 0.0, bereinigen(sl[i] as f64), bereinigen(sr_b[i] as f64)),
+                None => (true, in_l, in_r),
             };
 
             let dry_g = self.g_dry.weiter();
@@ -405,8 +482,87 @@ impl Geraet for Delay {
 
             let yl = bereinigen((in_l * dry_g + wl * wet_g) * out_g);
             let yr = bereinigen((in_r * dry_g + wr * wet_g) * out_g);
-            l[i] = yl as f32;
-            r[i] = yr as f32;
+            let out_l = yl as f32;
+            let out_r = yr as f32;
+            l[i] = out_l;
+            r[i] = out_r;
+
+            if roh_l == 0.0
+                && roh_r == 0.0
+                && !self.einstellung.freeze
+                && fb_g < 0.995
+                && sc_null
+                && out_l == 0.0
+                && out_r == 0.0
+                && write_l.abs() < 1e-18
+                && write_r.abs() < 1e-18
+                && tap_l.abs() < 1e-18
+                && tap_r.abs() < 1e-18
+                && lim_l.abs() < 1e-18
+                && lim_r.abs() < 1e-18
+            {
+                self.stille_proben = self.stille_proben.saturating_add(1);
+                let cur_d = self.verz[0].aktuelle_verzoegerung().max(self.verz[1].aktuelle_verzoegerung());
+                let smear_s = if diff > 1e-4 { 0.065 * self.sr } else { 0.0 };
+                let schwelle = (cur_d + 0.008 * self.sr + smear_s).ceil() as u32 + 64;
+                if self.stille_proben >= schwelle
+                    && self.rampe_ruht()
+                    && self.fb_hp[0].still()
+                    && self.fb_hp[1].still()
+                    && self.fb_lp[0].still()
+                    && self.fb_lp[1].still()
+                    && self.tape.still()
+                    && self.bbd.still()
+                    && self.lofi.still()
+                    && self.freq_shifter.still()
+                    && self.fb_lim.still()
+                    && self.ducking.still()
+                {
+                    self.fb_zustand = [0.0; 2];
+                    for ch in 0..2 {
+                        self.fb_hp[ch].zuruecksetzen();
+                        self.fb_lp[ch].zuruecksetzen();
+                    }
+                    self.tape.filter_leeren();
+                    self.bbd.zuruecksetzen();
+                    self.lofi.filter_leeren();
+                    self.freq_shifter.filter_leeren();
+                    self.fb_lim.zuruecksetzen();
+                    self.ducking.zuruecksetzen();
+                    self.hat_signal = false;
+                    self.stille_proben = 0;
+                    let mut j = i + 1;
+                    match sidechain {
+                        Some([sl, sr_b]) => {
+                            while j < n && l[j] == 0.0 && r[j] == 0.0 && sl[j] == 0.0 && sr_b[j] == 0.0 {
+                                j += 1;
+                            }
+                        }
+                        None => {
+                            while j < n && l[j] == 0.0 && r[j] == 0.0 {
+                                j += 1;
+                            }
+                        }
+                    }
+                    let uebersprungen = j - (i + 1);
+                    if uebersprungen > 0 {
+                        self.stille_vorruecken(uebersprungen);
+                    }
+                    if j == n {
+                        break;
+                    }
+                    self.hat_signal = true;
+                    self.verz[0].markieren_unrein();
+                    self.verz[1].markieren_unrein();
+                    self.smear[0].markieren_unrein();
+                    self.smear[1].markieren_unrein();
+                    i = j;
+                    continue;
+                }
+            } else {
+                self.stille_proben = 0;
+            }
+            i += 1;
         }
 
         let az = &anzeige.delay;
@@ -436,5 +592,7 @@ impl Geraet for Delay {
         self.ducking.zuruecksetzen();
         self.sample_zaehler = 0;
         self.koeff_schmutzig = true;
+        self.hat_signal = false;
+        self.stille_proben = 0;
     }
 }

@@ -191,6 +191,13 @@ fn pegel_id() -> Id {
     Id::unique("osynth-c2-pegel")
 }
 
+/// Projektwechsel: Pegel-Zwischenspeicher aller Kanäle freigeben.
+pub fn pegel_zuruecksetzen(ctx: &egui::Context) {
+    ctx.data_mut(|d| {
+        d.remove_temp::<PegelSpeicher>(pegel_id());
+    });
+}
+
 /// Pegel eines Kanals (`kanal_id` wie in `Status.pegel`, Master = "master") für dieses Bild.
 /// Rücklauf und Spitzenhaltung laufen je Bild genau einmal, auch wenn derselbe Kanal an
 /// mehreren Stellen angezeigt wird (Spurkopf und Mixer).

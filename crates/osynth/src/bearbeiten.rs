@@ -1,6 +1,7 @@
 //! Clip- und Notenoperationen ohne Bild (Teilen, Kopieren, Löschen, Ränder, Quantisieren).
 //! Arrangement und Pianoroll rufen nur diese Funktionen auf, damit alles testbar bleibt.
 use osynth_modell::{AudioClip, Clip, ClipInhalt, MidiClip, Note, Projekt, Schleife, Spur, SpurArt, neue_id};
+use std::collections::{HashMap, HashSet};
 
 /// Kürzeste Cliplänge in Schlägen (Standard mit Raster).
 pub const MIN_CLIP: f64 = 1.0 / 16.0;
@@ -33,10 +34,14 @@ pub fn passt(art: SpurArt, inhalt: &ClipInhalt) -> bool {
 }
 
 pub fn clips_loeschen(p: &mut Projekt, ids: &[String]) -> usize {
+    if ids.is_empty() {
+        return 0;
+    }
+    let id_set: HashSet<&str> = ids.iter().map(String::as_str).collect();
     let mut n = 0;
     for s in &mut p.spuren {
         let vorher = s.clips.len();
-        s.clips.retain(|c| !ids.contains(&c.id));
+        s.clips.retain(|c| !id_set.contains(c.id.as_str()));
         n += vorher - s.clips.len();
     }
     n
@@ -44,9 +49,30 @@ pub fn clips_loeschen(p: &mut Projekt, ids: &[String]) -> usize {
 
 /// Kopien der Clips an gleicher Stelle anlegen; liefert die neuen IDs in gleicher Reihenfolge.
 pub fn clips_kopieren(p: &mut Projekt, ids: &[String]) -> Vec<String> {
-    let mut neu = Vec::new();
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    if ids.len() <= 8 {
+        let mut neu = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some((si, ci)) = clip_finden(p, id) {
+                let mut c = p.spuren[si].clips[ci].clone();
+                c.id = neue_id("clip");
+                neu.push(c.id.clone());
+                p.spuren[si].clips.push(c);
+            }
+        }
+        return neu;
+    }
+    let mut index: HashMap<String, (usize, usize)> = HashMap::new();
+    for (si, s) in p.spuren.iter().enumerate() {
+        for (ci, c) in s.clips.iter().enumerate() {
+            index.entry(c.id.clone()).or_insert((si, ci));
+        }
+    }
+    let mut neu = Vec::with_capacity(ids.len());
     for id in ids {
-        if let Some((si, ci)) = clip_finden(p, id) {
+        if let Some(&(si, ci)) = index.get(id) {
             let mut c = p.spuren[si].clips[ci].clone();
             c.id = neue_id("clip");
             neu.push(c.id.clone());
@@ -316,11 +342,12 @@ pub fn schleife_umschalten(p: &mut Projekt, ids: &[String]) -> bool {
     if ids.is_empty() {
         return false;
     }
+    let id_set: HashSet<&str> = ids.iter().map(String::as_str).collect();
     let mut gefunden = false;
     let mut alle_an = true;
     for s in &p.spuren {
         for c in &s.clips {
-            if ids.contains(&c.id) {
+            if id_set.contains(c.id.as_str()) {
                 gefunden = true;
                 alle_an &= clip_geloopt(c);
             }
@@ -331,15 +358,16 @@ pub fn schleife_umschalten(p: &mut Projekt, ids: &[String]) -> bool {
     }
     let ziel_an = !alle_an;
     let projekt_ende = p.ende();
+    let karte = p.zeitkarte();
     for si in 0..p.spuren.len() {
         let pos_liste: Vec<(String, f64)> = p.spuren[si].clips.iter().map(|c| (c.id.clone(), c.position)).collect();
         for ci in 0..p.spuren[si].clips.len() {
             let cid = p.spuren[si].clips[ci].id.clone();
-            if !ids.contains(&cid) {
+            if !id_set.contains(cid.as_str()) {
                 continue;
             }
             let pos = p.spuren[si].clips[ci].position;
-            let tempo = tempo_bei(p, pos);
+            let tempo = karte.tempo_bei(pos.max(0.0));
             let c = &mut p.spuren[si].clips[ci];
             if ziel_an {
                 if clip_geloopt(c) {
@@ -374,11 +402,15 @@ pub fn schleife_umschalten(p: &mut Projekt, ids: &[String]) -> bool {
 /// sind alle gewählten Audioclips bereits rückwärts, werden alle zurückgestellt, sonst alle aktiviert.
 /// Gibt den neuen Zustand zurück.
 pub fn clips_rueckwaerts_umschalten(p: &mut Projekt, ids: &[String]) -> bool {
+    if ids.is_empty() {
+        return false;
+    }
+    let id_set: HashSet<&str> = ids.iter().map(String::as_str).collect();
     let mut gefunden = false;
     let mut alle_an = true;
     for s in &p.spuren {
         for c in &s.clips {
-            if ids.contains(&c.id)
+            if id_set.contains(c.id.as_str())
                 && let ClipInhalt::Audio(a) = &c.inhalt
             {
                 gefunden = true;
@@ -392,7 +424,7 @@ pub fn clips_rueckwaerts_umschalten(p: &mut Projekt, ids: &[String]) -> bool {
     let ziel = !alle_an;
     for s in &mut p.spuren {
         for c in &mut s.clips {
-            if ids.contains(&c.id)
+            if id_set.contains(c.id.as_str())
                 && let ClipInhalt::Audio(a) = &mut c.inhalt
             {
                 a.rueckwaerts = ziel;
@@ -409,10 +441,11 @@ pub fn clips_transponieren(p: &mut Projekt, ids: &[String], halbtoene: i32) -> u
     if halbtoene == 0 || ids.is_empty() {
         return 0;
     }
+    let id_set: HashSet<&str> = ids.iter().map(String::as_str).collect();
     let mut n = 0;
     for s in &mut p.spuren {
         for c in &mut s.clips {
-            if !ids.contains(&c.id) {
+            if !id_set.contains(c.id.as_str()) {
                 continue;
             }
             match &mut c.inhalt {
@@ -488,13 +521,19 @@ pub fn pegel_ausgang(p: &Projekt, ids: &[String]) -> Vec<(String, f64)> {
 /// Stummschaltung für alle angegebenen Clips umschalten (OSY-169): Ist mindestens ein Clip
 /// aktiv, werden alle stummgeschaltet; sind alle schon stumm, werden sie wieder aktiviert.
 pub fn clips_stumm_umschalten(p: &mut Projekt, ids: &[String]) -> bool {
+    if ids.is_empty() {
+        return false;
+    }
+    let id_set: HashSet<&str> = ids.iter().map(String::as_str).collect();
     let mut gueltig = false;
     let mut hat_aktiv = false;
-    for id in ids {
-        if let Some(c) = clip(p, id) {
-            gueltig = true;
-            if !c.stumm {
-                hat_aktiv = true;
+    for s in &p.spuren {
+        for c in &s.clips {
+            if id_set.contains(c.id.as_str()) {
+                gueltig = true;
+                if !c.stumm {
+                    hat_aktiv = true;
+                }
             }
         }
     }
@@ -503,12 +542,12 @@ pub fn clips_stumm_umschalten(p: &mut Projekt, ids: &[String]) -> bool {
     }
     let ziel = hat_aktiv;
     let mut geaendert = false;
-    for id in ids {
-        if let Some(c) = clip_mut(p, id)
-            && c.stumm != ziel
-        {
-            c.stumm = ziel;
-            geaendert = true;
+    for s in &mut p.spuren {
+        for c in &mut s.clips {
+            if id_set.contains(c.id.as_str()) && c.stumm != ziel {
+                c.stumm = ziel;
+                geaendert = true;
+            }
         }
     }
     geaendert
@@ -726,11 +765,20 @@ fn noten_anfang_ziehen_grenze(noten: &mut [Note], urspruenge: &[(usize, Note)], 
 
 /// Noten löschen; liefert die übrigen in alter Reihenfolge.
 pub fn noten_loeschen(noten: &mut Vec<Note>, auswahl: &[usize]) {
+    if auswahl.is_empty() {
+        return;
+    }
+    let mut weg = vec![false; noten.len()];
+    for &idx in auswahl {
+        if let Some(b) = weg.get_mut(idx) {
+            *b = true;
+        }
+    }
     let mut i = 0;
     noten.retain(|_| {
-        let weg = auswahl.contains(&i);
+        let loeschen = weg[i];
         i += 1;
-        !weg
+        !loeschen
     });
 }
 
@@ -754,14 +802,15 @@ pub fn noten_teilen(noten: &mut Vec<Note>, ziele: &[usize], schlag: f64) -> Vec<
     if !schlag.is_finite() {
         return Vec::new();
     }
-    let mut gesehene = Vec::with_capacity(ziele.len());
+    let orig_len = noten.len();
+    let mut gesehen = vec![false; orig_len];
     let mut neu = Vec::new();
     for &i in ziele {
-        if gesehene.contains(&i) {
+        if i >= orig_len || gesehen[i] {
             continue;
         }
-        gesehene.push(i);
-        let Some(orig) = noten.get(i).copied() else { continue };
+        gesehen[i] = true;
+        let orig = noten[i];
         let ende = orig.start + orig.laenge;
         if schlag >= orig.start + MIN_NOTE_FEIN && schlag <= ende - MIN_NOTE_FEIN {
             noten[i].laenge = schlag - orig.start;
@@ -809,14 +858,18 @@ pub fn noten_stumm_umschalten(noten: &mut [Note], auswahl: &[usize]) -> bool {
 /// der Auswahl nach dem Kleben.
 pub fn noten_kleben(noten: &mut Vec<Note>, auswahl: &[usize]) -> Vec<usize> {
     let mut gruppen: std::collections::BTreeMap<u8, Vec<usize>> = std::collections::BTreeMap::new();
-    let mut auswahl_eindeutig = Vec::with_capacity(auswahl.len());
+    let mut gesehen = vec![false; noten.len()];
+    let mut hat_eintrag = false;
     for &i in auswahl {
-        if i < noten.len() && !auswahl_eindeutig.contains(&i) {
-            auswahl_eindeutig.push(i);
+        if let Some(g) = gesehen.get_mut(i)
+            && !*g
+        {
+            *g = true;
+            hat_eintrag = true;
             gruppen.entry(noten[i].tonhoehe).or_default().push(i);
         }
     }
-    if auswahl_eindeutig.is_empty() {
+    if !hat_eintrag {
         return Vec::new();
     }
     let mut entfernen = vec![false; noten.len()];

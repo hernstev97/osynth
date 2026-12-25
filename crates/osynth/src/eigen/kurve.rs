@@ -36,7 +36,8 @@ pub struct Achsen {
 impl Achsen {
     /// `rand_oben`/`rand_unten`: Abstand der Linien ±Bereich zum Rand der Fläche.
     pub fn neu(rect: Rect, f_min: f64, f_max: f64, bereich_db: f64, rand_oben: f32, rand_unten: f32) -> Achsen {
-        Achsen { rect, f_min, f_max, bereich_db: bereich_db.max(0.1), oben: rect.top() + rand_oben, unten: (rect.bottom() - rand_unten).max(rect.top() + rand_oben + 1.0) }
+        let bereich_db = if bereich_db.is_finite() { bereich_db.clamp(0.5, 60.0) } else { 12.0 };
+        Achsen { rect, f_min, f_max, bereich_db, oben: rect.top() + rand_oben, unten: (rect.bottom() - rand_unten).max(rect.top() + rand_oben + 1.0) }
     }
 
     pub fn x_von(&self, f: f64) -> f32 {
@@ -160,7 +161,11 @@ pub fn raster(p: &Painter, a: &Achsen, art: RasterArt) {
     }
     // dB
     let schritt = db_schritt(a.bereich_db);
-    let n = (a.bereich_db / schritt).floor() as i32;
+    let n = if a.bereich_db.is_finite() && schritt.is_finite() && schritt > 0.0 {
+        (a.bereich_db / schritt).floor().clamp(0.0, 64.0) as i32
+    } else {
+        0
+    };
     for i in -n..=n {
         let db = i as f64 * schritt;
         raster_hlinie(&mut mesh, ppp, r.left(), r.right(), a.y_von(db), if i == 0 { f_null } else { f_norm });

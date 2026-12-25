@@ -27,12 +27,13 @@
 //! Die Sitzung hält die Sperre des Projekts (`verlauf/sperre`) vom Öffnen bis zum Ende.
 //! Ein zweites OSYNTH oder `projektstand speichern` bekommt solange eine klare Meldung.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Local, NaiveDate};
 use osynth_modell::{AudioClip, Inhalt, Projekt, SampleVerweis, StretchModus};
 use projektstand::text::zeit_relativ;
 use projektstand::{Projektspeicher, Speicherergebnis, Version, vergleiche};
@@ -52,13 +53,19 @@ pub struct Sitzung {
     /// Stand der letzten Version der aktiven Variante (bzw. der Anfangsstand, solange es
     /// keine Version gibt). Vergleichsbasis für `ungespeichert` und `aenderungen`.
     basis: Projekt,
+    /// Versionsnummer und BLAKE3-Prüfsumme von `basis`, sofern `basis` aus einer gespeicherten
+    /// Version stammt (ermöglicht Einmal-Laden beim Öffnen und In-RAM-Diffs beim Speichern).
+    basis_version: Option<u32>,
+    basis_inhalt: Option<Inhalt>,
     /// Was gerade in `projekt.json` steht (spart Schreiben ohne Änderung).
     auf_platte: Projekt,
     letzte_autosicherung: Instant,
     /// Unterschied zwischen `projekt.json` und der letzten Version beim Öffnen
     ausstehend: Option<Ausstehend>,
-    /// Zeitleiste der aktiven Variante (ohne Datei-Zugriff bei jedem Bild)
-    verlauf: Mutex<Option<Vec<VersionInfoRoh>>>,
+    /// Träge und inkrementell gefüllter Verlaufscache der aktiven Variante.
+    verlauf: Mutex<VerlaufCache>,
+    /// Gecachte Klartext-Änderungen je `(basis_gen, stand_gen)` (spart 60-FPS-Diffs im Popup).
+    aenderungen_cache: Mutex<Option<(u64, u64, Vec<String>)>>,
     /// Projektzeit (OSY-107): geöffnet und gearbeitet, zählt über Versionen fort
     zeit: crate::projektzeit::Projektzeit,
     /// Hinweise beim Öffnen (z. B. unbekannte Geräte im Bypass-Platzhalter oder W13c-Wiederherstellung)
@@ -66,6 +73,17 @@ pub struct Sitzung {
     /// Zähler für Änderungen an `basis` bzw. `auf_platte` (spart doppelte `Projekt == Projekt`-Vergleiche je Bild)
     basis_gen: u64,
     platte_gen: u64,
+}
+
+#[derive(Default)]
+struct VerlaufCache {
+    /// Wurde `aktuell` bereits für die aktuelle Spitze bestimmt?
+    spitze_geladen: bool,
+    aktuell: Option<VersionInfoRoh>,
+    /// Vollständige Zeitleiste (neueste zuerst), erst bei `versionen()` geladen.
+    vollstaendig: Option<Vec<VersionInfoRoh>>,
+    /// Inkrementeller Cache unveränderlicher Zusammenfassungen je Versionsnummer.
+    zusammenfassungen: HashMap<u32, String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -87,11 +105,11 @@ struct VersionInfoRoh {
 }
 
 impl VersionInfoRoh {
-    fn info(&self) -> VersionInfo {
+    fn info(&self, heute: NaiveDate) -> VersionInfo {
         VersionInfo {
             nummer: self.version.nummer,
             name: self.version.name.clone(),
-            zeit: zeit_relativ(&self.version.zeit, Local::now().date_naive()),
+            zeit: zeit_relativ(&self.version.zeit, heute),
             zusammenfassung: self.zusammenfassung.clone(),
             variante: self.version.variante.clone(),
         }
@@ -175,13 +193,23 @@ impl Sitzung {
         speicher.sperren(PROGRAMM).map_err(fehler)?;
         let letzte = speicher.letzte_version().map_err(fehler)?;
         let mut hinweise = Vec::new();
-        let (arbeitsstand, basis, ausstehend) = match speicher.arbeitsstand() {
-            Ok(arbeitsstand) => {
-                let basis = match &letzte {
-                    Some(v) => speicher.version_laden(v.nummer).map_err(fehler)?,
-                    None => arbeitsstand.clone(),
+        let (arbeitsstand, basis, basis_version, basis_inhalt, ausstehend) = match speicher.arbeitsstand_mit_inhalt() {
+            Ok((arbeitsstand, arbeits_inhalt)) => {
+                let (basis, basis_version, basis_inhalt, gleich_bytes) = match &letzte {
+                    Some(v) if v.projekt == arbeits_inhalt && speicher.lager().hat(&v.projekt) => {
+                        // Schnellpfad (sauberes Öffnen): `projekt.json` stimmt bytegleich mit der
+                        // letzten Version überein -> nur einmal parsen und wiederverwenden.
+                        (arbeitsstand.clone(), Some(v.nummer), Some(v.projekt.clone()), true)
+                    }
+                    Some(v) => (
+                        speicher.version_laden(v.nummer).map_err(fehler)?,
+                        Some(v.nummer),
+                        Some(v.projekt.clone()),
+                        false,
+                    ),
+                    None => (arbeitsstand.clone(), None, None, true),
                 };
-                let ausstehend = (letzte.is_some() && arbeitsstand != basis).then(|| {
+                let ausstehend = (!gleich_bytes && letzte.is_some() && arbeitsstand != basis).then(|| {
                     let zeit = std::fs::metadata(speicher.projektdatei())
                         .and_then(|m| m.modified())
                         .map(|t| zeit_relativ(&DateTime::<Local>::from(t).fixed_offset(), Local::now().date_naive()))
@@ -189,7 +217,7 @@ impl Sitzung {
                     let aenderungen = vergleiche(&basis, &arbeitsstand).iter().map(|a| a.to_string()).collect();
                     Ausstehend { projekt: arbeitsstand.clone(), info: Wiederherstellbar { zeit, aenderungen } }
                 });
-                (arbeitsstand, basis, ausstehend)
+                (arbeitsstand, basis, basis_version, basis_inhalt, ausstehend)
             }
             Err(e @ projektstand::Fehler::FormatZuNeu(_)) => {
                 // Niemals still auf eine ältere Version zurückfallen, wenn projekt.json aus
@@ -200,20 +228,20 @@ impl Sitzung {
                 // W13c: Ist `projekt.json` beschädigt, die neueste lesbare gesicherte Version
                 // suchen, die kaputte Arbeitsdatei verlustfrei wegsichern und klar melden.
                 let kandidaten = speicher.aktive_variante().ok().and_then(|v| speicher.zeitleiste(&v.name).ok());
-                let mut gefunden: Option<(u32, Projekt)> = None;
+                let mut gefunden: Option<(u32, Inhalt, Projekt)> = None;
                 if let Some(zeitleiste) = kandidaten {
                     for v in zeitleiste {
                         if let Ok(p) = speicher.version_laden(v.nummer) {
-                            gefunden = Some((v.nummer, p));
+                            gefunden = Some((v.nummer, v.projekt, p));
                             break;
                         }
                     }
                 } else if let Some(v) = &letzte
                     && let Ok(p) = speicher.version_laden(v.nummer)
                 {
-                    gefunden = Some((v.nummer, p));
+                    gefunden = Some((v.nummer, v.projekt.clone(), p));
                 }
-                let Some((nr, basis)) = gefunden else { return Err(fehler(e)) };
+                let Some((nr, inhalt, basis)) = gefunden else { return Err(fehler(e)) };
                 let kaputt = freier_kaputt_pfad(&speicher.projektdatei());
                 let _ = std::fs::rename(speicher.projektdatei(), &kaputt);
                 let _ = speicher.arbeitsstand_schreiben(&basis);
@@ -221,7 +249,7 @@ impl Sitzung {
                     "projekt.json war beschädigt und wurde als „{}“ gesichert – letzte intakte Version v{nr} geöffnet.",
                     kaputt.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()
                 ));
-                (basis.clone(), basis, None)
+                (basis.clone(), basis, Some(nr), Some(inhalt), None)
             }
         };
         let mut unbekannte = basis.unbekannte_eigene_geraete();
@@ -244,6 +272,8 @@ impl Sitzung {
             ));
         }
         let mut s = Sitzung::mit(speicher, basis.clone(), basis, ausstehend);
+        s.basis_version = basis_version;
+        s.basis_inhalt = basis_inhalt;
         s.auf_platte = arbeitsstand;
         s.hinweise = hinweise;
         Ok(s)
@@ -257,9 +287,12 @@ impl Sitzung {
             projekt,
             speicher,
             basis,
+            basis_version: None,
+            basis_inhalt: None,
             letzte_autosicherung: Instant::now(),
             ausstehend,
-            verlauf: Mutex::new(None),
+            verlauf: Mutex::new(VerlaufCache::default()),
+            aenderungen_cache: Mutex::new(None),
             hinweise: Vec::new(),
             basis_gen: 1,
             platte_gen: 1,
@@ -290,13 +323,60 @@ impl Sitzung {
     /// Version anlegen. `Ok(None)` = nichts geändert, keine Version. Mit `name` und ohne
     /// Änderung bekommt die letzte Version den Namen (`Ok(Some(n))` mit ihrer Nummer).
     pub fn speichern(&mut self, name: Option<&str>) -> Result<Option<u32>, String> {
+        let hat_ausstehend = self.ausstehend.is_some();
         self.ausstehendes_sichern()?;
         let name = name.map(str::trim).filter(|n| !n.is_empty());
         if name.is_none() && !self.ungespeichert() {
             return Ok(None);
         }
-        let ergebnis = self.speicher.speichern(&self.projekt, name).map_err(fehler)?;
-        self.nach_schreiben();
+        let basis_arg = if hat_ausstehend {
+            None
+        } else {
+            self.basis_inhalt.as_ref().map(|i| (i, &self.basis))
+        };
+        let (ergebnis, version) = self
+            .speicher
+            .speichern_mit_basis(&self.projekt, basis_arg, name, None)
+            .map_err(fehler)?;
+        match (&ergebnis, version) {
+            (Speicherergebnis::NeueVersion(_), Some(v)) => {
+                let zusammenfassung = match (&v.notiz, v.vorgaenger) {
+                    (Some(n), _) => Some(n.clone()),
+                    (None, None) => Some("Erste Version".into()),
+                    (None, Some(_))
+                        if !hat_ausstehend
+                            && v.vorgaenger == self.basis_version
+                            && self.basis_inhalt.is_some() =>
+                    {
+                        // Vorgänger ist exakt `self.basis`: Zusammenfassung ohne Platten-I/O im RAM.
+                        Some(zusammenfassen(&self.basis, &self.projekt))
+                    }
+                    _ => None,
+                };
+                self.basis_version = Some(v.nummer);
+                self.basis_inhalt = Some(v.projekt.clone());
+                self.basis_aktualisieren();
+                self.verlauf_nach_neuer_version(v, zusammenfassung);
+            }
+            (Speicherergebnis::Benannt(_), Some(v)) => {
+                self.basis_version = Some(v.nummer);
+                self.basis_inhalt = Some(v.projekt.clone());
+                self.basis_aktualisieren();
+                self.verlauf_nach_umbenennung(v);
+            }
+            (_, Some(v)) => {
+                self.basis_version = Some(v.nummer);
+                self.basis_inhalt = Some(v.projekt.clone());
+                self.basis_aktualisieren();
+            }
+            (_, None) => {
+                let letzte = self.speicher.letzte_version().ok().flatten();
+                self.basis_version = letzte.as_ref().map(|v| v.nummer);
+                self.basis_inhalt = letzte.map(|v| v.projekt);
+                self.basis_aktualisieren();
+                self.verlauf_spitze_ungueltig();
+            }
+        }
         Ok(match ergebnis {
             Speicherergebnis::NeueVersion(n) | Speicherergebnis::Benannt(n) => Some(n),
             Speicherergebnis::Unveraendert(_) => None,
@@ -323,18 +403,62 @@ impl Sitzung {
         AUTOSICHERUNG_ABSTAND.saturating_sub(self.letzte_autosicherung.elapsed())
     }
 
+    /// Neueste Version der aktiven Variante (lädt träge höchstens den Vorgänger der Spitze,
+    /// niemals alle V historischen Versionen).
     pub fn aktuelle_version(&self) -> Option<VersionInfo> {
-        self.mit_verlauf(|v| v.first().map(VersionInfoRoh::info))
+        let mut cache = self.verlauf.lock().unwrap_or_else(|e| e.into_inner());
+        if !cache.spitze_geladen {
+            cache.aktuell = self.spitze_laden(&mut cache.zusammenfassungen);
+            cache.spitze_geladen = true;
+        }
+        let heute = Local::now().date_naive();
+        cache.aktuell.as_ref().map(|v| v.info(heute))
     }
 
-    /// Zeitleiste der aktiven Variante, neueste zuerst.
+    /// Zeitleiste der aktiven Variante, neueste zuerst (erst bei Bedarf gestreamt mit höchstens
+    /// zwei `Projekt`-Ständen gleichzeitig im Speicher).
     pub fn versionen(&self) -> Vec<VersionInfo> {
-        self.mit_verlauf(|v| v.iter().map(VersionInfoRoh::info).collect())
+        let mut cache = self.verlauf.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.vollstaendig.is_none() {
+            let liste = self.verlauf_laden(&mut cache.zusammenfassungen);
+            cache.aktuell = liste.first().cloned();
+            cache.spitze_geladen = true;
+            cache.vollstaendig = Some(liste);
+        }
+        let heute = Local::now().date_naive();
+        cache
+            .vollstaendig
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .map(|v| v.info(heute))
+            .collect()
     }
 
     /// Klartext seit der letzten Version („Tempo 120 → 128“ …).
     pub fn aenderungen(&self) -> Vec<String> {
+        if self.projekt == self.basis {
+            return Vec::new();
+        }
         vergleiche(&self.basis, &self.projekt).iter().map(|a| a.to_string()).collect()
+    }
+
+    /// Wie [`aenderungen`](Self::aenderungen), aber für `(basis_gen, stand_gen)` zwischengespeichert,
+    /// damit das Versions-Popup bei 60 FPS nicht jedes Bild neu vergleicht.
+    pub fn aenderungen_gecacht(&self, stand_gen: Option<u64>) -> Vec<String> {
+        let Some(sgen) = stand_gen else {
+            return self.aenderungen();
+        };
+        let mut cache = self.aenderungen_cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((bg, sg, ref liste)) = *cache
+            && bg == self.basis_gen
+            && sg == sgen
+        {
+            return liste.clone();
+        }
+        let liste = self.aenderungen();
+        *cache = Some((self.basis_gen, sgen, liste.clone()));
+        liste
     }
 
     /// Stand von Version `nummer` wird zur neuesten Version. Ungespeicherte Änderungen
@@ -346,7 +470,11 @@ impl Sitzung {
         self.speicher.arbeitsstand_schreiben(&self.projekt).map_err(fehler)?;
         self.speicher.wiederherstellen(nummer).map_err(fehler)?;
         self.projekt = self.speicher.arbeitsstand().map_err(fehler)?;
-        self.nach_schreiben();
+        let letzte = self.speicher.letzte_version().ok().flatten();
+        self.basis_version = letzte.as_ref().map(|v| v.nummer);
+        self.basis_inhalt = letzte.map(|v| v.projekt);
+        self.basis_aktualisieren();
+        self.verlauf_spitze_ungueltig();
         Ok(())
     }
 
@@ -361,52 +489,153 @@ impl Sitzung {
         Ok(())
     }
 
-    fn nach_schreiben(&mut self) {
+    fn basis_aktualisieren(&mut self) {
         self.zeit_sichern();
         self.basis = self.projekt.clone();
         self.auf_platte = self.projekt.clone();
         self.basis_gen = self.basis_gen.wrapping_add(1);
         self.platte_gen = self.platte_gen.wrapping_add(1);
         self.letzte_autosicherung = Instant::now();
-        self.verlauf_auffrischen();
     }
 
-    fn mit_verlauf<T>(&self, f: impl FnOnce(&[VersionInfoRoh]) -> T) -> T {
+    fn verlauf_spitze_ungueltig(&self) {
         let mut cache = self.verlauf.lock().unwrap_or_else(|e| e.into_inner());
-        if cache.is_none() {
-            *cache = Some(self.verlauf_laden());
-        }
-        f(cache.as_deref().unwrap_or(&[]))
+        cache.spitze_geladen = false;
+        cache.aktuell = None;
+        cache.vollstaendig = None;
     }
 
-    fn verlauf_laden(&self) -> Vec<VersionInfoRoh> {
+    fn verlauf_nach_neuer_version(&self, version: Version, zusammenfassung: Option<String>) {
+        let mut cache = self.verlauf.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(z) = zusammenfassung {
+            cache.zusammenfassungen.insert(version.nummer, z.clone());
+            let eintrag = VersionInfoRoh { version, zusammenfassung: z };
+            if let Some(ref mut liste) = cache.vollstaendig {
+                if liste.first().map(|x| x.version.nummer) == eintrag.version.vorgaenger {
+                    liste.insert(0, eintrag.clone());
+                } else {
+                    cache.vollstaendig = None;
+                }
+            }
+            cache.aktuell = Some(eintrag);
+            cache.spitze_geladen = true;
+        } else {
+            cache.spitze_geladen = false;
+            cache.aktuell = None;
+            cache.vollstaendig = None;
+        }
+    }
+
+    fn verlauf_nach_umbenennung(&self, version: Version) {
+        let mut cache = self.verlauf.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ref mut akt) = cache.aktuell
+            && akt.version.nummer == version.nummer
+        {
+            akt.version.name = version.name.clone();
+        }
+        if let Some(ref mut liste) = cache.vollstaendig
+            && let Some(erstes) = liste.first_mut()
+            && erstes.version.nummer == version.nummer
+        {
+            erstes.version.name = version.name;
+        }
+    }
+
+    fn spitze_laden(&self, zusammenfassungen: &mut HashMap<u32, String>) -> Option<VersionInfoRoh> {
+        let version = self.speicher.letzte_version().ok()??;
+        let zusammenfassung = if let Some(z) = zusammenfassungen.get(&version.nummer) {
+            z.clone()
+        } else {
+            let z = match (&version.notiz, version.vorgaenger) {
+                (Some(n), _) => n.clone(),
+                (None, None) => "Erste Version".into(),
+                (None, Some(v)) => {
+                    let vorher = self.speicher.version_laden(v).ok();
+                    let text = if self.basis_inhalt.as_ref() == Some(&version.projekt) {
+                        vorher.as_ref().map(|a| zusammenfassen(a, &self.basis))
+                    } else {
+                        let jetzt = self.speicher.version_laden(version.nummer).ok();
+                        match (vorher.as_ref(), jetzt.as_ref()) {
+                            (Some(a), Some(b)) => Some(zusammenfassen(a, b)),
+                            _ => None,
+                        }
+                    };
+                    text.unwrap_or_else(|| "nicht lesbar".into())
+                }
+            };
+            zusammenfassungen.insert(version.nummer, z.clone());
+            z
+        };
+        Some(VersionInfoRoh { version, zusammenfassung })
+    }
+
+    fn verlauf_laden(&self, zusammenfassungen: &mut HashMap<u32, String>) -> Vec<VersionInfoRoh> {
         let Ok(variante) = self.speicher.aktive_variante() else { return Vec::new() };
         let Ok(zeitleiste) = self.speicher.zeitleiste(&variante.name) else { return Vec::new() };
-        // Jeden Projektstand nur einmal laden (Version n und ihr Vorgänger teilen sich einen).
-        let mut geladen: std::collections::HashMap<u32, Option<Projekt>> = Default::default();
-        let mut laden = |n: u32| -> Option<Projekt> {
-            geladen.entry(n).or_insert_with(|| self.speicher.version_laden(n).ok()).clone()
-        };
-        zeitleiste
-            .into_iter()
-            .map(|version| {
-                let zusammenfassung = match (&version.notiz, version.vorgaenger) {
-                    (Some(n), _) => n.clone(),
-                    (None, None) => "Erste Version".into(),
-                    (None, Some(v)) => match (laden(v), laden(version.nummer)) {
-                        (Some(vorher), Some(jetzt)) => zusammenfassen(&vorher, &jetzt),
-                        _ => "nicht lesbar".into(),
-                    },
+        // Strömt über aufeinanderfolgende Paare (vorher, jetzt): es liegen höchstens 2 `Projekt`-
+        // Stände gleichzeitig im Speicher statt aller V Versionen.
+        let mut zwischen: Option<(u32, Option<Projekt>)> = None;
+        let mut ergebnis = Vec::with_capacity(zeitleiste.len());
+        for idx in 0..zeitleiste.len() {
+            let version = &zeitleiste[idx];
+            let zusammenfassung = if let Some(z) = zusammenfassungen.get(&version.nummer) {
+                if zwischen.as_ref().is_some_and(|(nr, _)| Some(*nr) != version.vorgaenger) {
+                    zwischen = None;
+                }
+                z.clone()
+            } else {
+                let z = match (&version.notiz, version.vorgaenger) {
+                    (Some(n), _) => {
+                        if zwischen.as_ref().is_some_and(|(nr, _)| Some(*nr) != version.vorgaenger) {
+                            zwischen = None;
+                        }
+                        n.clone()
+                    }
+                    (None, None) => {
+                        zwischen = None;
+                        "Erste Version".into()
+                    }
+                    (None, Some(v)) => {
+                        let jetzt_eigen: Option<Option<Projekt>> =
+                            if zwischen.as_ref().is_some_and(|(nr, _)| *nr == version.nummer) {
+                                Some(zwischen.take().unwrap().1)
+                            } else if self.basis_inhalt.as_ref() == Some(&version.projekt) {
+                                None
+                            } else {
+                                Some(self.speicher.projekt_laden(&version.projekt).ok())
+                            };
+                        let jetzt_ref: Option<&Projekt> = match &jetzt_eigen {
+                            None => Some(&self.basis),
+                            Some(opt) => opt.as_ref(),
+                        };
+                        let vorher = if let Some(v_eintrag) = zeitleiste.get(idx + 1)
+                            && v_eintrag.nummer == v
+                        {
+                            self.speicher.projekt_laden(&v_eintrag.projekt).ok()
+                        } else {
+                            self.speicher.version_laden(v).ok()
+                        };
+                        let text = match (vorher.as_ref(), jetzt_ref) {
+                            (Some(a), Some(b)) => zusammenfassen(a, b),
+                            _ => "nicht lesbar".into(),
+                        };
+                        drop(jetzt_eigen);
+                        zwischen = Some((v, vorher));
+                        text
+                    }
                 };
-                VersionInfoRoh { version, zusammenfassung }
-            })
-            .collect()
+                zusammenfassungen.insert(version.nummer, z.clone());
+                z
+            };
+            ergebnis.push(VersionInfoRoh { version: version.clone(), zusammenfassung });
+        }
+        ergebnis
     }
 
     /// Verlauf neu einlesen, z. B. nachdem ein Werkzeug über [`speicher`](Self::speicher)
     /// Varianten gewechselt hat. Speichern und Wiederherstellen tun das selbst.
     pub fn verlauf_auffrischen(&self) {
-        *self.verlauf.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.verlauf.lock().unwrap_or_else(|e| e.into_inner()) = VerlaufCache::default();
     }
 
     // ------------------------------------------------------------ Autosicherung
@@ -496,7 +725,9 @@ impl Sitzung {
         self.speicher
             .speichern_mit_notiz(&a.projekt, None, Some(format!("automatisch gesichert ({})", a.info.zeit)))
             .map_err(fehler)?;
-        *self.verlauf.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.basis_version = None;
+        self.basis_inhalt = None;
+        self.verlauf_spitze_ungueltig();
         Ok(())
     }
 
@@ -875,6 +1106,31 @@ mod audio {
 
     /// Für den Modus-Vorschlag reichen die ersten Sekunden.
     const ANALYSE_S: f64 = 30.0;
+    const MAX_AUDIO_SAMPLE_RATE: u32 = 768_000;
+    const MAX_AUDIO_CHANNELS: usize = 64;
+    const MAX_AUDIO_FRAMES: usize = 120_000_000;
+    const MAX_AUDIO_SAMPLES: usize = MAX_AUDIO_FRAMES * 2;
+    const MAX_ANALYSE_FRAMES: usize = 30 * 192_000;
+
+    pub(super) fn sample_puffer_bereiten<'a>(
+        puf: &'a mut Option<SampleBuffer<f32>>,
+        b: &symphonia::core::audio::AudioBufferRef<'_>,
+        k: usize,
+    ) -> Result<&'a mut SampleBuffer<f32>, String> {
+        let spec = *b.spec();
+        let benoetigte_frames = b.capacity().max(b.frames());
+        if benoetigte_frames > MAX_AUDIO_FRAMES {
+            return Err(format!("Audioblock überschreitet das Limit von {MAX_AUDIO_FRAMES} Frames"));
+        }
+        let benoetigte_samples = benoetigte_frames
+            .checked_mul(k)
+            .filter(|&n| n <= MAX_AUDIO_SAMPLES)
+            .ok_or_else(|| "Audiopuffergröße überschreitet das Limit".to_string())?;
+        if puf.as_ref().is_none_or(|pb| pb.capacity() < benoetigte_samples) {
+            *puf = Some(SampleBuffer::new(benoetigte_frames as u64, spec));
+        }
+        Ok(puf.as_mut().unwrap())
+    }
 
     pub struct Gelesen {
         pub abtastrate: u32,
@@ -938,7 +1194,10 @@ mod audio {
             .ok_or_else(|| format!("‚{name}‘ enthält keine Audiospur"))?;
         let spur_id = spur.id;
         let params = spur.codec_params.clone();
-        let rate = params.sample_rate.filter(|&r| r > 0).ok_or_else(|| format!("‚{name}‘: Abtastrate unbekannt"))?;
+        let rate = params
+            .sample_rate
+            .filter(|&r| r > 0 && r <= MAX_AUDIO_SAMPLE_RATE)
+            .ok_or_else(|| format!("‚{name}‘: Abtastrate ungültig oder unbekannt"))?;
         if let Some(n) = aiff_frames(datei).or(params.n_frames) {
             return Ok(n as f64 / rate as f64);
         }
@@ -946,7 +1205,12 @@ mod audio {
         let mut summe = 0u64;
         loop {
             match format.next_packet() {
-                Ok(p) if p.track_id() == spur_id => summe += p.dur,
+                Ok(p) if p.track_id() == spur_id => {
+                    summe = summe.saturating_add(p.dur);
+                    if summe > MAX_AUDIO_FRAMES as u64 {
+                        return Err(format!("‚{name}‘: Datei überschreitet das Limit von {MAX_AUDIO_FRAMES} Frames"));
+                    }
+                }
                 Ok(_) => {}
                 Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
                 Err(Error::ResetRequired) => break,
@@ -982,13 +1246,28 @@ mod audio {
             .ok_or_else(|| format!("‚{name}‘ enthält keine Audiospur"))?;
         let spur_id = spur.id;
         let params = spur.codec_params.clone();
+        if let Some(r) = params.sample_rate
+            && (r == 0 || r > MAX_AUDIO_SAMPLE_RATE)
+        {
+            return Err(format!("‚{name}‘: Abtastrate {r} Hz außerhalb des gültigen Bereichs"));
+        }
+        if let Some(c) = params.channels
+            && (c.count() == 0 || c.count() > MAX_AUDIO_CHANNELS)
+        {
+            return Err(format!("‚{name}‘: Kanalanzahl {} außerhalb des gültigen Bereichs", c.count()));
+        }
+        if let Some(n) = params.n_frames
+            && n > MAX_AUDIO_FRAMES as u64
+        {
+            return Err(format!("‚{name}‘: Datei überschreitet das Limit von {MAX_AUDIO_FRAMES} Frames"));
+        }
         let mut decoder = symphonia::default::get_codecs()
             .make(&params, &DecoderOptions::default())
             .map_err(|_| format!("‚{name}‘: dieses Audioformat wird nicht unterstützt"))?;
 
         let mut abtastrate = params.sample_rate.unwrap_or(0);
         let mut kanaele = params.channels.map(|c| c.count() as u16).unwrap_or(0);
-        let analyse_frames = |rate: u32| (ANALYSE_S * rate as f64) as usize;
+        let analyse_frames = |rate: u32| ((ANALYSE_S * rate as f64) as usize).min(MAX_ANALYSE_FRAMES);
         let mut anfang: osynth_stretch::Stereo = [Vec::new(), Vec::new()];
         let mut frames = 0u64;
         let mut puffer: Option<SampleBuffer<f32>> = None;
@@ -1008,18 +1287,31 @@ mod audio {
                 Err(e) => return Err(format!("‚{name}‘ ist beschädigt: {e}")),
             };
             let spec = *block.spec();
-            abtastrate = spec.rate;
-            kanaele = spec.channels.count() as u16;
-            let n = block.frames();
-            let pb = puffer.get_or_insert_with(|| SampleBuffer::new(block.capacity() as u64, spec));
-            if pb.capacity() < block.capacity() * spec.channels.count() {
-                *pb = SampleBuffer::new(block.capacity() as u64, spec);
+            if spec.rate == 0 || spec.rate > MAX_AUDIO_SAMPLE_RATE {
+                return Err(format!("‚{name}‘: Abtastrate {} Hz außerhalb des gültigen Bereichs", spec.rate));
             }
-            frames += n as u64;
-            if anfang[0].len() < analyse_frames(abtastrate) {
+            let k = spec.channels.count();
+            if k == 0 || k > MAX_AUDIO_CHANNELS {
+                return Err(format!("‚{name}‘: Kanalanzahl {k} außerhalb des gültigen Bereichs"));
+            }
+            abtastrate = spec.rate;
+            kanaele = k as u16;
+            let n = block.frames();
+            if n == 0 {
+                continue;
+            }
+            frames = frames.saturating_add(n as u64);
+            if frames > MAX_AUDIO_FRAMES as u64 {
+                return Err(format!("‚{name}‘: Datei überschreitet das Limit von {MAX_AUDIO_FRAMES} Frames"));
+            }
+            let ziel = analyse_frames(abtastrate);
+            if anfang[0].len() < ziel {
+                let pb = sample_puffer_bereiten(&mut puffer, &block, k).map_err(|e| format!("‚{name}‘: {e}"))?;
                 pb.copy_interleaved_ref(block);
-                let c = kanaele.max(1) as usize;
-                for frame in pb.samples().chunks(c) {
+                for frame in pb.samples().chunks_exact(k) {
+                    if anfang[0].len() >= ziel {
+                        break;
+                    }
                     anfang[0].push(frame[0]);
                     anfang[1].push(*frame.get(1).unwrap_or(&frame[0]));
                 }
@@ -1036,7 +1328,10 @@ mod audio {
         if let Some(n) = aiff_frames(datei) {
             frames = n;
         }
-        if abtastrate == 0 || kanaele == 0 {
+        if frames > MAX_AUDIO_FRAMES as u64 {
+            return Err(format!("‚{name}‘: Datei überschreitet das Limit von {MAX_AUDIO_FRAMES} Frames"));
+        }
+        if abtastrate == 0 || abtastrate > MAX_AUDIO_SAMPLE_RATE || kanaele == 0 || (kanaele as usize) > MAX_AUDIO_CHANNELS {
             return Err(format!("‚{name}‘: Abtastrate oder Kanäle unbekannt"));
         }
         Ok(Gelesen { abtastrate, kanaele, frames, anfang })
@@ -1565,5 +1860,89 @@ mod tests {
         assert_eq!(s.projekt.tempo, 123.0);
         assert!(s.hinweise().iter().any(|h| h.contains("beschädigt")), "Hinweis fehlt: {:?}", s.hinweise());
         assert_eq!(std::fs::read(ordner.join("projekt.json.kaputt")).unwrap(), b"altes-backup");
+    }
+
+    #[test]
+    fn audio_sample_puffer_waechst_bei_stereo_blockgroessenwechsel() {
+        use symphonia::core::audio::{AudioBuffer, AudioBufferRef, Channels, Signal, SignalSpec};
+        let spec = SignalSpec::new(48_000, Channels::FRONT_LEFT | Channels::FRONT_RIGHT);
+        let mut puf = None;
+
+        let mut b1 = AudioBuffer::<f32>::new(1024, spec);
+        b1.render_reserved(Some(1024));
+        let r1 = AudioBufferRef::F32(std::borrow::Cow::Borrowed(&b1));
+        let sb1 = audio::sample_puffer_bereiten(&mut puf, &r1, 2).unwrap();
+        assert_eq!(sb1.capacity(), 2048);
+        sb1.copy_interleaved_ref(r1);
+
+        let mut b2 = AudioBuffer::<f32>::new(2048, spec);
+        b2.render_reserved(Some(2048));
+        let r2 = AudioBufferRef::F32(std::borrow::Cow::Borrowed(&b2));
+        let sb2 = audio::sample_puffer_bereiten(&mut puf, &r2, 2).unwrap();
+        assert!(sb2.capacity() >= 4096);
+        sb2.copy_interleaved_ref(r2);
+        assert_eq!(sb2.samples().len(), 4096);
+    }
+
+    #[test]
+    fn inkrementeller_verlauf_und_aenderungen_cache() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ordner = tmp.path().join("Inkrementell");
+        {
+            let mut s = Sitzung::neu(&ordner, "Test").unwrap();
+            s.projekt.tempo = 122.0;
+            assert_eq!(s.speichern(None).unwrap(), Some(1));
+            assert_eq!(s.aktuelle_version().unwrap().zusammenfassung, "Erste Version");
+
+            s.projekt.tempo = 125.0;
+            assert_eq!(s.speichern(None).unwrap(), Some(2));
+            assert_eq!(s.aktuelle_version().unwrap().zusammenfassung, "Tempo 122 → 125");
+
+            // Nachträglich benennen aktualisiert den Cache ohne Neuladen
+            assert_eq!(s.speichern(Some("Bridge")).unwrap(), Some(2));
+            assert_eq!(s.aktuelle_version().unwrap().name.as_deref(), Some("Bridge"));
+
+            s.projekt.tempo = 130.0;
+            assert_eq!(s.speichern(None).unwrap(), Some(3));
+            assert_eq!(s.aktuelle_version().unwrap().zusammenfassung, "Tempo 125 → 130");
+        }
+
+        // Neu öffnen: `aktuelle_version()` lädt nur die Spitze (nicht alle alten Versionen)
+        let mut s = Sitzung::oeffnen(&ordner).unwrap();
+        let akt = s.aktuelle_version().unwrap();
+        assert_eq!(akt.nummer, 3);
+        assert_eq!(akt.zusammenfassung, "Tempo 125 → 130");
+        {
+            let cache = s.verlauf.lock().unwrap();
+            assert!(cache.vollstaendig.is_none(), "aktuelle_version() darf nicht die volle Liste laden");
+            assert_eq!(cache.zusammenfassungen.len(), 1, "nur die Spitze wurde berechnet");
+        }
+
+        // Nach `speichern` bleibt der inkrementelle Cache ohne volles Neuladen aktuell
+        s.projekt.tempo = 135.0;
+        assert_eq!(s.aenderungen_gecacht(Some(10)), ["Tempo 130 → 135"]);
+        assert_eq!(s.aenderungen_gecacht(Some(10)), ["Tempo 130 → 135"]);
+        s.projekt.tempo = 138.0;
+        assert_eq!(s.aenderungen_gecacht(Some(11)), ["Tempo 130 → 138"]);
+        assert_eq!(s.speichern(None).unwrap(), Some(4));
+        assert_eq!(s.aktuelle_version().unwrap().zusammenfassung, "Tempo 130 → 138");
+        assert!(s.aenderungen_gecacht(Some(11)).is_empty(), "basis_gen hat sich geändert");
+
+        // Erst `versionen()` füllt die vollständige Liste (streaming) und behält alles konsistent
+        let liste = s.versionen();
+        assert_eq!(liste.iter().map(|v| v.nummer).collect::<Vec<_>>(), [4, 3, 2, 1]);
+        assert_eq!(liste[0].zusammenfassung, "Tempo 130 → 138");
+        assert_eq!(liste[1].zusammenfassung, "Tempo 125 → 130");
+        assert_eq!(liste[2].zusammenfassung, "Tempo 122 → 125");
+        assert_eq!(liste[2].name.as_deref(), Some("Bridge"));
+        assert_eq!(liste[3].zusammenfassung, "Erste Version");
+
+        // Weiteres Speichern hängt vorn an die bereits geladene Liste an
+        s.projekt.tempo = 140.0;
+        assert_eq!(s.speichern(Some("Finale")).unwrap(), Some(5));
+        let liste2 = s.versionen();
+        assert_eq!(liste2.iter().map(|v| v.nummer).collect::<Vec<_>>(), [5, 4, 3, 2, 1]);
+        assert_eq!(liste2[0].name.as_deref(), Some("Finale"));
+        assert_eq!(liste2[0].zusammenfassung, "Tempo 138 → 140");
     }
 }

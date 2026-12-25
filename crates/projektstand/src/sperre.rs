@@ -103,16 +103,29 @@ fn info_lesen(f: &mut File) -> Option<Sperrinfo> {
     serde_json::from_str(&text).ok()
 }
 
+fn oeffne_sperrdatei(pfad: &Path, anlegen: bool) -> std::io::Result<File> {
+    let mut opts = OpenOptions::new();
+    opts.read(true).write(true).create(anlegen).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    let f = opts.open(pfad)?;
+    if !f.metadata()?.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Sperrdatei ist keine reguläre Datei",
+        ));
+    }
+    Ok(f)
+}
+
 /// Nimmt die Sperre (ohne zu warten) und schreibt, wer sie hält.
 fn nehmen(s: &Projektspeicher, programm: &str) -> Ergebnis<File> {
+    s.keine_symlinks_im_speicher()?;
     let pfad = sperrdatei(s);
-    let mut f = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&pfad)
-        .mit_pfad(&pfad)?;
+    let mut f = oeffne_sperrdatei(&pfad, true).mit_pfad(&pfad)?;
     match f.try_lock() {
         Ok(()) => {}
         Err(TryLockError::WouldBlock) => return Err(Fehler::Gesperrt(info_lesen(&mut f))),
@@ -159,7 +172,10 @@ impl Projektspeicher {
         if self.sperrzustand().lock().unwrap_or_else(|e| e.into_inner()).datei.is_some() {
             return None;
         }
-        let mut f = File::options().read(true).write(true).open(sperrdatei(self)).ok()?;
+        if self.keine_symlinks_im_speicher().is_err() {
+            return None;
+        }
+        let mut f = oeffne_sperrdatei(&sperrdatei(self), false).ok()?;
         match f.try_lock() {
             Ok(()) => {
                 let _ = f.unlock();
@@ -188,5 +204,36 @@ impl Projektspeicher {
             z.tiefe += 1;
         }
         Ok(Schreibrecht { zustand })
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn oeffne_sperrdatei_weist_symlink_per_o_nofollow_ab() {
+        let dir = tempfile::tempdir().unwrap();
+        let opfer = dir.path().join("victim.txt");
+        fs::write(&opfer, "geheim-inhalt").unwrap();
+
+        let link = dir.path().join("sperre");
+        symlink(&opfer, &link).unwrap();
+
+        let err_create = oeffne_sperrdatei(&link, true).unwrap_err();
+        assert_eq!(err_create.raw_os_error(), Some(libc::ELOOP));
+        let err_open = oeffne_sperrdatei(&link, false).unwrap_err();
+        assert_eq!(err_open.raw_os_error(), Some(libc::ELOOP));
+        assert_eq!(fs::read_to_string(&opfer).unwrap(), "geheim-inhalt");
+
+        // Auch ein hängender Symlink wird nicht angelegt und nicht verfolgt.
+        let nicht_da = dir.path().join("nicht-erstellen.txt");
+        let haengend = dir.path().join("sperre-haengend");
+        symlink(&nicht_da, &haengend).unwrap();
+        let err_dangling = oeffne_sperrdatei(&haengend, true).unwrap_err();
+        assert_eq!(err_dangling.raw_os_error(), Some(libc::ELOOP));
+        assert!(!nicht_da.exists());
     }
 }

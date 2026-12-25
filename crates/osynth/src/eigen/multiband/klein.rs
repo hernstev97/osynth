@@ -24,8 +24,8 @@ const BEREICH_DB: f64 = 18.0;
 /// Gain je Platz für die Kurve: Bandpegel plus Regelung im Augenblick, mit Mix.
 fn gains(m: &MbEinstellung, dyn_db: &[f64; MB_BAENDER]) -> [f64; MB_BAENDER] {
     let mut g = [0.0; MB_BAENDER];
-    for b in m.baender.iter().filter(|b| b.an) {
-        let i = b.platz as usize % MB_BAENDER;
+    for b in m.baender.iter().filter(|b| b.an && usize::from(b.platz) < MB_BAENDER) {
+        let i = usize::from(b.platz);
         g[i] = if b.stumm { -100.0 } else { m.mix * (b.pegel_db + dyn_db[i]) };
     }
     g
@@ -42,7 +42,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, m: &mut MbEinstellung, u: &Umfeld) {
     }
     let id = Id::unique(("osynth-mb-kurz", u.plugin_id));
     let mut z = zustand(&ctx, u);
-    z.gewaehlt.retain(|pl| m.band(*pl).is_some());
+    z.gewaehlt.retain(|pl| usize::from(*pl) < MB_BAENDER && m.band(*pl).is_some());
     let gap = theme::abstand::S;
     let mit_bedienung = r.height() >= 116.0;
 
@@ -114,8 +114,8 @@ pub fn kurz(ui: &mut Ui, rect: Rect, m: &mut MbEinstellung, u: &Umfeld) {
     let erster = z.gewaehlt.last().copied();
     let mut band_bereiche: Vec<(u8, f32, f32)> = Vec::new();
     for b in &g_anzeige.baender {
-        let i = b.platz as usize % MB_BAENDER;
-        let Some(o) = ordnung[i] else { continue };
+        let i = usize::from(b.platz);
+        let Some(o) = ordnung.get(i).copied().flatten() else { continue };
         let farbe = bandfarbe(b.platz);
         let x0 = if o.bauart.unten.is_none() { feld.left() } else { a.x_von(o.von) };
         let x1 = if o.bauart.oben.is_none() { feld.right() } else { a.x_von(o.bis) };
@@ -232,9 +232,10 @@ pub fn kurz(ui: &mut Ui, rect: Rect, m: &mut MbEinstellung, u: &Umfeld) {
     if mit_bedienung {
         let lr = Rect::from_min_max(pos2(r.left(), feld.bottom() + gap), r.max);
         let feld_y = lr.center().y - bedien::FELD_H * 0.5;
-        let gewaehlt = z.gewaehlt.last().copied().filter(|pl| m.band(*pl).is_some());
-        if let Some(pl) = gewaehlt {
-            let b = m.band(pl).cloned().expect("geprüft");
+        let gewaehlt = z.gewaehlt.last().copied().filter(|pl| usize::from(*pl) < MB_BAENDER && m.band(*pl).is_some());
+        if let Some(pl) = gewaehlt
+            && let Some(b) = m.band(pl).cloned()
+        {
             let farbe = bandfarbe(pl);
             let kn_b = 24.0;
             let art_b = 46.0;

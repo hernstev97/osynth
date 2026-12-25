@@ -109,6 +109,15 @@ impl Phasenteiler {
             }
         }
     }
+
+    #[inline]
+    pub fn still(&self) -> bool {
+        self.q_alt.abs() < 1.0e-18
+            && self.x1.iter().all(|v| v.abs() < 1.0e-18)
+            && self.x2.iter().all(|v| v.abs() < 1.0e-18)
+            && self.y1.iter().all(|v| v.abs() < 1.0e-18)
+            && self.y2.iter().all(|v| v.abs() < 1.0e-18)
+    }
 }
 
 #[cfg(test)]

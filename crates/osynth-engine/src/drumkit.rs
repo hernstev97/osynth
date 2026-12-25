@@ -76,20 +76,25 @@ fn schluessel(id: &str) -> u64 {
     id.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3))
 }
 
+/// Wie [`aktive_klaenge`], aber ohne Heap-Allokation (für Strukturvergleich & Stummschaltung).
+pub(crate) fn aktive_klaenge_iter(kit: &DrumKit) -> impl Iterator<Item = &osynth_modell::Klang> {
+    let mut gesehen = [false; 128];
+    kit.klaenge.iter().filter(|k| k.ton < 128).take(128).filter(move |k| {
+        let t = k.ton as usize;
+        if gesehen[t] {
+            false
+        } else {
+            gesehen[t] = true;
+            true
+        }
+    })
+}
+
 /// Aktive Klänge eines Drum-Kits in genau derselben Reihenfolge wie in [`KitDef::klaenge`]
 /// (höchstens 128 gültige Töne, je Ton der erste Eintrag). So stimmen `KitDef` und die
 /// Zeilen-Kanäle im Audio-Graphen (OSY-91) immer exakt überein.
 pub(crate) fn aktive_klaenge(kit: &DrumKit) -> Vec<&osynth_modell::Klang> {
-    let mut gesehen = [false; 128];
-    let mut aus = Vec::with_capacity(kit.klaenge.len().min(128));
-    for k in kit.klaenge.iter().filter(|k| k.ton < 128).take(128) {
-        if gesehen[k.ton as usize] {
-            continue;
-        }
-        gesehen[k.ton as usize] = true;
-        aus.push(k);
-    }
-    aus
+    aktive_klaenge_iter(kit).collect()
 }
 
 impl KitDef {

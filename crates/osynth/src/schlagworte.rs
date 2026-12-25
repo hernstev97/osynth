@@ -93,6 +93,11 @@ impl SchlagwortIndex {
         self.eintraege.get(&schluessel(rel)).map(|(e, _)| e)
     }
 
+    /// Liefert den vorberechneten, kleingeschriebenen Suchtext zu einem normierten Schlüssel (`/`).
+    pub fn suchtext_fuer(&self, key: &str) -> Option<&str> {
+        self.eintraege.get(key).map(|(_, s)| s.as_str())
+    }
+
     /// Prüft, ob alle Suchwörter (kleingeschrieben, durch Leerzeichen getrennt) in Dateiname,
     /// Ordnerpfad oder gespeicherten Schlagworten vorkommen.
     pub fn passt(&self, rel: &Path, suchwoerter: &[&str]) -> bool {

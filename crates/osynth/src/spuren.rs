@@ -10,8 +10,104 @@ use crate::zustand::Auswahl;
 use eframe::egui::{self, Painter, Rect};
 use osynth_modell::{AutomationsZiel, Projekt, Spur, SpurArt, neue_id};
 use osynth_plugin_host::PluginInfo;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+// ---------------------------------------------------------------------------------------
+// O(T) Ordner- & Sichtbarkeits-Übersicht (OSY-31, OSY-225)
+// ---------------------------------------------------------------------------------------
+
+/// Vorberechnete O(T)-Sichtbarkeits- und Ordner-Beziehungen aller Spuren eines Projekts.
+/// Ersetzt wiederholte O(T²)-Aufrufe von `spur_im_arrangement_sichtbar`, `spur_sichtbar`,
+/// `ordner_kinder` und `ordner_eltern` pro Bild in Arrangement, Mixer und Automation.
+pub struct SpurUebersicht {
+    pub eltern: Vec<Option<usize>>,
+    pub kinder_anzahl: Vec<usize>,
+    pub kinder_indizes: Vec<Vec<usize>>,
+    pub sichtbar_mixer: Vec<bool>,
+    pub sichtbar_arr: Vec<bool>,
+}
+
+impl SpurUebersicht {
+    pub fn bauen(p: &Projekt) -> Self {
+        let n = p.spuren.len();
+        let mut id_zu_idx: HashMap<&str, usize> = HashMap::with_capacity(n);
+        for (i, s) in p.spuren.iter().enumerate() {
+            id_zu_idx.entry(s.id.as_str()).or_insert(i);
+        }
+        let mut eltern: Vec<Option<usize>> = vec![None; n];
+        let mut kinder_anzahl: Vec<usize> = vec![0; n];
+        let mut kinder_indizes: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for (i, s) in p.spuren.iter().enumerate() {
+            if let Some(eid) = s.eltern_id.as_deref()
+                && let Some(&pi) = id_zu_idx.get(eid)
+            {
+                kinder_anzahl[pi] += 1;
+                kinder_indizes[pi].push(i);
+                if eid != s.id && p.spuren[pi].ist_ordner() {
+                    eltern[i] = Some(pi);
+                }
+            }
+        }
+        let mut vis_m_state = vec![0u8; n];
+        fn calc_mixer(i: usize, p: &Projekt, eltern: &[Option<usize>], state: &mut [u8]) -> bool {
+            match state[i] {
+                2 => return false,
+                3 | 1 => return true,
+                _ => {}
+            }
+            state[i] = 1;
+            let res = match eltern[i] {
+                None => true,
+                Some(pi) => {
+                    if p.spuren[pi].ordner.as_ref().is_some_and(|o| o.eingeklappt) {
+                        false
+                    } else {
+                        calc_mixer(pi, p, eltern, state)
+                    }
+                }
+            };
+            state[i] = if res { 3 } else { 2 };
+            res
+        }
+        let mut sichtbar_mixer = Vec::with_capacity(n);
+        for i in 0..n {
+            sichtbar_mixer.push(calc_mixer(i, p, &eltern, &mut vis_m_state));
+        }
+
+        let sichtbar_arr = if !p.versteckte_spuren_ausblenden {
+            sichtbar_mixer.clone()
+        } else {
+            let mut vis_a_state = vec![0u8; n];
+            fn calc_arr(i: usize, p: &Projekt, eltern: &[Option<usize>], vis_m: &[bool], state: &mut [u8]) -> bool {
+                match state[i] {
+                    2 => return false,
+                    3 | 1 => return true,
+                    _ => {}
+                }
+                if !vis_m[i] || p.spuren[i].versteckt {
+                    state[i] = 2;
+                    return false;
+                }
+                state[i] = 1;
+                let res = match eltern[i] {
+                    None => true,
+                    Some(pi) => calc_arr(pi, p, eltern, vis_m, state),
+                };
+                state[i] = if res { 3 } else { 2 };
+                res
+            }
+            let mut out = Vec::with_capacity(n);
+            for i in 0..n {
+                out.push(calc_arr(i, p, &eltern, &sichtbar_mixer, &mut vis_a_state));
+            }
+            out
+        };
+
+        SpurUebersicht { eltern, kinder_anzahl, kinder_indizes, sichtbar_mixer, sichtbar_arr }
+    }
+}
 
 // ---------------------------------------------------------------------------------------
 // Duplizieren (OSY-9)
@@ -547,5 +643,46 @@ mod tests {
         let ohne = PluginInfo { name: "  ".into(), ..info(false) };
         assert_eq!(spurname_fuer_plugin(&p, &ohne), "Audio 2");
         assert_eq!(neuer_spurname(&p, SpurArt::Midi), "MIDI 5");
+    }
+
+    #[test]
+    fn spur_uebersicht_stimmt_mit_modell_ueberein() {
+        use osynth_modell::{OrdnerArt, OrdnerInfo};
+        let mut p = Projekt::neu("ordner", 120.0);
+        let f1 = p.spur_hinzufuegen("Top", SpurArt::Audio).id.clone();
+        p.spur_mut(&f1).unwrap().ordner = Some(OrdnerInfo { art: OrdnerArt::SummenStapel, eingeklappt: false });
+        let f2 = p.spur_hinzufuegen("Sub", SpurArt::Audio).id.clone();
+        {
+            let s = p.spur_mut(&f2).unwrap();
+            s.eltern_id = Some(f1.clone());
+            s.ordner = Some(OrdnerInfo { art: OrdnerArt::OrdnerStapel, eingeklappt: true });
+        }
+        let k1 = p.spur_hinzufuegen("Kind eingeklappt", SpurArt::Audio).id.clone();
+        p.spur_mut(&k1).unwrap().eltern_id = Some(f2.clone());
+        let k2 = p.spur_hinzufuegen("Kind versteckt", SpurArt::Midi).id.clone();
+        {
+            let s = p.spur_mut(&k2).unwrap();
+            s.eltern_id = Some(f1.clone());
+            s.versteckt = true;
+        }
+        let f3 = p.spur_hinzufuegen("Versteckter Ordner", SpurArt::Audio).id.clone();
+        {
+            let s = p.spur_mut(&f3).unwrap();
+            s.ordner = Some(OrdnerInfo { art: OrdnerArt::SummenStapel, eingeklappt: false });
+            s.versteckt = true;
+        }
+        let k3 = p.spur_hinzufuegen("Kind in verstecktem Ordner", SpurArt::Audio).id.clone();
+        p.spur_mut(&k3).unwrap().eltern_id = Some(f3.clone());
+
+        for hide in [false, true] {
+            p.versteckte_spuren_ausblenden = hide;
+            let ub = SpurUebersicht::bauen(&p);
+            for (i, s) in p.spuren.iter().enumerate() {
+                assert_eq!(ub.sichtbar_mixer[i], p.spur_sichtbar(&s.id), "mixer {i} hide={hide}");
+                assert_eq!(ub.sichtbar_arr[i], p.spur_im_arrangement_sichtbar(&s.id), "arr {i} hide={hide}");
+                assert_eq!(ub.kinder_anzahl[i], p.ordner_kinder(&s.id).len(), "kinder {i}");
+                assert_eq!(ub.eltern[i].map(|ei| p.spuren[ei].id.as_str()), p.ordner_eltern(s).map(|e| e.id.as_str()), "eltern {i}");
+            }
+        }
     }
 }

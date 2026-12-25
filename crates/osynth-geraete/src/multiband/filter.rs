@@ -60,11 +60,15 @@ pub fn g_von(f: f64, abtastrate: f64) -> f64 {
 #[derive(Clone, Copy, Debug)]
 pub struct Svf {
     c: Koeff,
+    ziel_c: Koeff,
     d: Koeff,
     rest: u32,
     a1: f64,
     a2: f64,
     a3: f64,
+    m1: f64,
+    m2: f64,
+    nr_ok: bool,
     s1: f64,
     s2: f64,
 }
@@ -77,21 +81,48 @@ impl Default for Svf {
 
 impl Svf {
     pub fn neu() -> Svf {
-        let mut s = Svf { c: Koeff::DURCHLASS, d: Koeff::DURCHLASS, rest: 0, a1: 0.0, a2: 0.0, a3: 0.0, s1: 0.0, s2: 0.0 };
+        let mut s = Svf {
+            c: Koeff::DURCHLASS,
+            ziel_c: Koeff::DURCHLASS,
+            d: Koeff::DURCHLASS,
+            rest: 0,
+            a1: 0.0,
+            a2: 0.0,
+            a3: 0.0,
+            m1: 0.0,
+            m2: 0.0,
+            nr_ok: true,
+            s1: 0.0,
+            s2: 0.0,
+        };
         s.pole();
         s
     }
 
-    #[inline]
+    #[inline(always)]
     fn pole(&mut self) {
         self.a1 = 1.0 / (1.0 + self.c.g * (self.c.g + self.c.k));
         self.a2 = self.c.g * self.a1;
         self.a3 = self.c.g * self.a2;
+        self.m1 = self.c.cb - self.c.ch * self.c.k;
+        self.m2 = self.c.cl - self.c.ch;
+    }
+
+    #[inline(always)]
+    fn pole_nr(&mut self) {
+        let nenner = 1.0 + self.c.g * (self.c.g + self.c.k);
+        // Ein Newton-Raphson-Schritt auf a1 = 1/nenner (streng positiv, <= 1/nenner, Fehler < 1e-8)
+        self.a1 *= 2.0 - nenner * self.a1;
+        self.a2 = self.c.g * self.a1;
+        self.a3 = self.c.g * self.a2;
+        self.m1 = self.c.cb - self.c.ch * self.c.k;
+        self.m2 = self.c.cl - self.c.ch;
     }
 
     /// Koeffizienten sofort setzen, Zustand bleibt.
     pub fn setzen(&mut self, c: &Koeff) {
         self.c = *c;
+        self.ziel_c = *c;
         self.rest = 0;
         self.pole();
     }
@@ -104,7 +135,11 @@ impl Svf {
             return;
         }
         let n = schritte as f64;
+        self.ziel_c = *c;
         self.d = Koeff { g: (c.g - self.c.g) / n, k: (c.k - self.c.k) / n, ch: (c.ch - self.c.ch) / n, cb: (c.cb - self.c.cb) / n, cl: (c.cl - self.c.cl) / n };
+        let d0 = 1.0 + self.c.g * (self.c.g + self.c.k);
+        let d1 = 1.0 + c.g * (c.g + c.k);
+        self.nr_ok = (d1 - d0).abs() < 1.0e-2 * n * d0.min(d1);
         self.rest = schritte;
     }
 
@@ -117,18 +152,30 @@ impl Svf {
         &self.c
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn schritt(&mut self, x: f64) -> f64 {
         if self.rest > 0 {
             self.rest -= 1;
-            let d = self.d;
-            self.c.ch += d.ch;
-            self.c.cb += d.cb;
-            self.c.cl += d.cl;
-            if d.g != 0.0 || d.k != 0.0 {
-                self.c.g += d.g;
-                self.c.k += d.k;
+            if self.rest == 0 {
+                self.c = self.ziel_c;
                 self.pole();
+            } else {
+                let d = self.d;
+                self.c.ch += d.ch;
+                self.c.cb += d.cb;
+                self.c.cl += d.cl;
+                if d.g != 0.0 || d.k != 0.0 {
+                    self.c.g += d.g;
+                    self.c.k += d.k;
+                    if self.nr_ok {
+                        self.pole_nr();
+                    } else {
+                        self.pole();
+                    }
+                } else {
+                    self.m1 = self.c.cb - self.c.ch * self.c.k;
+                    self.m2 = self.c.cl - self.c.ch;
+                }
             }
         }
         let v3 = x - self.s2;
@@ -136,14 +183,647 @@ impl Svf {
         let v2 = self.s2 + self.a2 * self.s1 + self.a3 * v3;
         self.s1 = 2.0 * v1 - self.s1;
         self.s2 = 2.0 * v2 - self.s2;
-        // Hochpass = x − k·v1 − v2
-        self.c.ch * (x - self.c.k * v1 - v2) + self.c.cb * v1 + self.c.cl * v2
+        self.c.ch * x + self.m1 * v1 + self.m2 * v2
     }
 
     /// Zustand unendlich oder keine Zahl? (Selbstheilung)
     #[inline]
     pub fn kaputt(&self) -> bool {
         !(self.s1.is_finite() && self.s2.is_finite())
+    }
+}
+
+/// Stereo-SVF mit einem gemeinsamen Koeffizientensatz für beide Kanäle (Detektor-Bandpass,
+/// Frequenzweiche): teilt `pole()` / Koeffizienten-Glättung und vektorisiert L/R in SSE2.
+#[derive(Clone, Copy, Debug)]
+pub struct SvfStereo {
+    c: Koeff,
+    ziel_c: Koeff,
+    d: Koeff,
+    rest: u32,
+    a1: f64,
+    a2: f64,
+    a3: f64,
+    m1: f64,
+    m2: f64,
+    nr_ok: bool,
+    s1: [f64; 2],
+    s2: [f64; 2],
+}
+
+impl Default for SvfStereo {
+    fn default() -> Self {
+        SvfStereo::neu()
+    }
+}
+
+impl SvfStereo {
+    pub fn neu() -> SvfStereo {
+        let mut s = SvfStereo {
+            c: Koeff::DURCHLASS,
+            ziel_c: Koeff::DURCHLASS,
+            d: Koeff::DURCHLASS,
+            rest: 0,
+            a1: 0.0,
+            a2: 0.0,
+            a3: 0.0,
+            m1: 0.0,
+            m2: 0.0,
+            nr_ok: true,
+            s1: [0.0; 2],
+            s2: [0.0; 2],
+        };
+        s.pole();
+        s
+    }
+
+    #[inline(always)]
+    fn pole(&mut self) {
+        self.a1 = 1.0 / (1.0 + self.c.g * (self.c.g + self.c.k));
+        self.a2 = self.c.g * self.a1;
+        self.a3 = self.c.g * self.a2;
+        self.m1 = self.c.cb - self.c.ch * self.c.k;
+        self.m2 = self.c.cl - self.c.ch;
+    }
+
+    #[inline(always)]
+    fn pole_nr(&mut self) {
+        let nenner = 1.0 + self.c.g * (self.c.g + self.c.k);
+        self.a1 *= 2.0 - nenner * self.a1;
+        self.a2 = self.c.g * self.a1;
+        self.a3 = self.c.g * self.a2;
+        self.m1 = self.c.cb - self.c.ch * self.c.k;
+        self.m2 = self.c.cl - self.c.ch;
+    }
+
+    pub fn setzen(&mut self, c: &Koeff) {
+        self.c = *c;
+        self.ziel_c = *c;
+        self.rest = 0;
+        self.pole();
+    }
+
+    #[inline]
+    pub fn ziel(&mut self, c: &Koeff, schritte: u32) {
+        if schritte == 0 || *c == self.c {
+            self.setzen(c);
+            return;
+        }
+        let n = schritte as f64;
+        self.ziel_c = *c;
+        self.d = Koeff { g: (c.g - self.c.g) / n, k: (c.k - self.c.k) / n, ch: (c.ch - self.c.ch) / n, cb: (c.cb - self.c.cb) / n, cl: (c.cl - self.c.cl) / n };
+        let d0 = 1.0 + self.c.g * (self.c.g + self.c.k);
+        let d1 = 1.0 + c.g * (c.g + c.k);
+        self.nr_ok = (d1 - d0).abs() < 1.0e-2 * n * d0.min(d1);
+        self.rest = schritte;
+    }
+
+    pub fn zuruecksetzen(&mut self) {
+        self.s1 = [0.0; 2];
+        self.s2 = [0.0; 2];
+    }
+
+    #[inline]
+    pub fn gleitet(&self) -> bool {
+        self.rest > 0
+    }
+
+    #[inline]
+    pub fn still(&self) -> bool {
+        self.s1[0].abs() < 1.0e-18 && self.s1[1].abs() < 1.0e-18 && self.s2[0].abs() < 1.0e-18 && self.s2[1].abs() < 1.0e-18
+    }
+
+    #[inline]
+    pub fn kaputt(&self) -> bool {
+        !(self.s1[0].is_finite() && self.s1[1].is_finite() && self.s2[0].is_finite() && self.s2[1].is_finite())
+    }
+
+    #[inline(always)]
+    pub fn schritt(&mut self, x: [f64; 2]) -> [f64; 2] {
+        if self.rest > 0 {
+            self.rest -= 1;
+            if self.rest == 0 {
+                self.c = self.ziel_c;
+                self.pole();
+            } else {
+                let d = self.d;
+                self.c.ch += d.ch;
+                self.c.cb += d.cb;
+                self.c.cl += d.cl;
+                if d.g != 0.0 || d.k != 0.0 {
+                    self.c.g += d.g;
+                    self.c.k += d.k;
+                    if self.nr_ok {
+                        self.pole_nr();
+                    } else {
+                        self.pole();
+                    }
+                } else {
+                    self.m1 = self.c.cb - self.c.ch * self.c.k;
+                    self.m2 = self.c.cl - self.c.ch;
+                }
+            }
+        }
+        let v3_0 = x[0] - self.s2[0];
+        let v3_1 = x[1] - self.s2[1];
+        let v1_0 = self.a1 * self.s1[0] + self.a2 * v3_0;
+        let v1_1 = self.a1 * self.s1[1] + self.a2 * v3_1;
+        let v2_0 = self.s2[0] + self.a2 * self.s1[0] + self.a3 * v3_0;
+        let v2_1 = self.s2[1] + self.a2 * self.s1[1] + self.a3 * v3_1;
+        self.s1 = [2.0 * v1_0 - self.s1[0], 2.0 * v1_1 - self.s1[1]];
+        self.s2 = [2.0 * v2_0 - self.s2[0], 2.0 * v2_1 - self.s2[1]];
+        [
+            self.c.ch * x[0] + self.m1 * v1_0 + self.m2 * v2_0,
+            self.c.ch * x[1] + self.m1 * v1_1 + self.m2 * v2_1,
+        ]
+    }
+
+    /// Blockweise Verarbeitung im Register (spart Zustands-Loads/Stores & Gleit-Verzweigung je Sample).
+    #[inline]
+    pub fn prozess_stueck(&mut self, buf: &mut [[f64; 2]]) {
+        if self.rest == 0 {
+            let (a1, a2, a3, m1, m2, ch) = (self.a1, self.a2, self.a3, self.m1, self.m2, self.c.ch);
+            let (mut s10, mut s11) = (self.s1[0], self.s1[1]);
+            let (mut s20, mut s21) = (self.s2[0], self.s2[1]);
+            for x in buf.iter_mut() {
+                let (x0, x1) = (x[0], x[1]);
+                let (v30, v31) = (x0 - s20, x1 - s21);
+                let (v10, v11) = (a1 * s10 + a2 * v30, a1 * s11 + a2 * v31);
+                let (v20, v21) = (s20 + a2 * s10 + a3 * v30, s21 + a2 * s11 + a3 * v31);
+                s10 = 2.0 * v10 - s10;
+                s11 = 2.0 * v11 - s11;
+                s20 = 2.0 * v20 - s20;
+                s21 = 2.0 * v21 - s21;
+                x[0] = ch * x0 + m1 * v10 + m2 * v20;
+                x[1] = ch * x1 + m1 * v11 + m2 * v21;
+            }
+            self.s1 = [s10, s11];
+            self.s2 = [s20, s21];
+            return;
+        }
+        for x in buf.iter_mut() {
+            *x = self.schritt(*x);
+        }
+    }
+
+    /// Verschmolzene Kette stationärer Stereo-SVF-Abschnitte (2×/4× ILP über serielle Stufen,
+    /// bitgleich zu sequentiellem `schritt`, ohne Zwischen-Speicherzugriffe auf `buf`).
+    #[inline]
+    pub fn prozess_kette(stufen: &mut [SvfStereo], buf: &mut [[f64; 2]]) {
+        let mut idx = 0;
+        let n = stufen.len();
+        while idx + 4 <= n {
+            let [f0, f1, f2, f3] = &mut stufen[idx..idx + 4] else { unreachable!() };
+            if f0.rest == 0 && f1.rest == 0 && f2.rest == 0 && f3.rest == 0 {
+                let (mut s10_0, mut s11_0, mut s20_0, mut s21_0) = (f0.s1[0], f0.s1[1], f0.s2[0], f0.s2[1]);
+                let (mut s10_1, mut s11_1, mut s20_1, mut s21_1) = (f1.s1[0], f1.s1[1], f1.s2[0], f1.s2[1]);
+                let (mut s10_2, mut s11_2, mut s20_2, mut s21_2) = (f2.s1[0], f2.s1[1], f2.s2[0], f2.s2[1]);
+                let (mut s10_3, mut s11_3, mut s20_3, mut s21_3) = (f3.s1[0], f3.s1[1], f3.s2[0], f3.s2[1]);
+                let (a1_0, a2_0, a3_0, m1_0, m2_0, ch_0) = (f0.a1, f0.a2, f0.a3, f0.m1, f0.m2, f0.c.ch);
+                let (a1_1, a2_1, a3_1, m1_1, m2_1, ch_1) = (f1.a1, f1.a2, f1.a3, f1.m1, f1.m2, f1.c.ch);
+                let (a1_2, a2_2, a3_2, m1_2, m2_2, ch_2) = (f2.a1, f2.a2, f2.a3, f2.m1, f2.m2, f2.c.ch);
+                let (a1_3, a2_3, a3_3, m1_3, m2_3, ch_3) = (f3.a1, f3.a2, f3.a3, f3.m1, f3.m2, f3.c.ch);
+                for x in buf.iter_mut() {
+                    let (mut x0, mut x1) = (x[0], x[1]);
+                    // Stufe 0
+                    let (v30, v31) = (x0 - s20_0, x1 - s21_0);
+                    let (v10, v11) = (a1_0 * s10_0 + a2_0 * v30, a1_0 * s11_0 + a2_0 * v31);
+                    let (v20, v21) = (s20_0 + a2_0 * s10_0 + a3_0 * v30, s21_0 + a2_0 * s11_0 + a3_0 * v31);
+                    s10_0 = 2.0 * v10 - s10_0;
+                    s11_0 = 2.0 * v11 - s11_0;
+                    s20_0 = 2.0 * v20 - s20_0;
+                    s21_0 = 2.0 * v21 - s21_0;
+                    x0 = ch_0 * x0 + m1_0 * v10 + m2_0 * v20;
+                    x1 = ch_0 * x1 + m1_0 * v11 + m2_0 * v21;
+                    // Stufe 1
+                    let (v30, v31) = (x0 - s20_1, x1 - s21_1);
+                    let (v10, v11) = (a1_1 * s10_1 + a2_1 * v30, a1_1 * s11_1 + a2_1 * v31);
+                    let (v20, v21) = (s20_1 + a2_1 * s10_1 + a3_1 * v30, s21_1 + a2_1 * s11_1 + a3_1 * v31);
+                    s10_1 = 2.0 * v10 - s10_1;
+                    s11_1 = 2.0 * v11 - s11_1;
+                    s20_1 = 2.0 * v20 - s20_1;
+                    s21_1 = 2.0 * v21 - s21_1;
+                    x0 = ch_1 * x0 + m1_1 * v10 + m2_1 * v20;
+                    x1 = ch_1 * x1 + m1_1 * v11 + m2_1 * v21;
+                    // Stufe 2
+                    let (v30, v31) = (x0 - s20_2, x1 - s21_2);
+                    let (v10, v11) = (a1_2 * s10_2 + a2_2 * v30, a1_2 * s11_2 + a2_2 * v31);
+                    let (v20, v21) = (s20_2 + a2_2 * s10_2 + a3_2 * v30, s21_2 + a2_2 * s11_2 + a3_2 * v31);
+                    s10_2 = 2.0 * v10 - s10_2;
+                    s11_2 = 2.0 * v11 - s11_2;
+                    s20_2 = 2.0 * v20 - s20_2;
+                    s21_2 = 2.0 * v21 - s21_2;
+                    x0 = ch_2 * x0 + m1_2 * v10 + m2_2 * v20;
+                    x1 = ch_2 * x1 + m1_2 * v11 + m2_2 * v21;
+                    // Stufe 3
+                    let (v30, v31) = (x0 - s20_3, x1 - s21_3);
+                    let (v10, v11) = (a1_3 * s10_3 + a2_3 * v30, a1_3 * s11_3 + a2_3 * v31);
+                    let (v20, v21) = (s20_3 + a2_3 * s10_3 + a3_3 * v30, s21_3 + a2_3 * s11_3 + a3_3 * v31);
+                    s10_3 = 2.0 * v10 - s10_3;
+                    s11_3 = 2.0 * v11 - s11_3;
+                    s20_3 = 2.0 * v20 - s20_3;
+                    s21_3 = 2.0 * v21 - s21_3;
+                    x[0] = ch_3 * x0 + m1_3 * v10 + m2_3 * v20;
+                    x[1] = ch_3 * x1 + m1_3 * v11 + m2_3 * v21;
+                }
+                f0.s1 = [s10_0, s11_0];
+                f0.s2 = [s20_0, s21_0];
+                f1.s1 = [s10_1, s11_1];
+                f1.s2 = [s20_1, s21_1];
+                f2.s1 = [s10_2, s11_2];
+                f2.s2 = [s20_2, s21_2];
+                f3.s1 = [s10_3, s11_3];
+                f3.s2 = [s20_3, s21_3];
+            } else {
+                f0.prozess_stueck(buf);
+                f1.prozess_stueck(buf);
+                f2.prozess_stueck(buf);
+                f3.prozess_stueck(buf);
+            }
+            idx += 4;
+        }
+        while idx + 2 <= n {
+            let [f0, f1] = &mut stufen[idx..idx + 2] else { unreachable!() };
+            if f0.rest == 0 && f1.rest == 0 {
+                let (mut s10_0, mut s11_0, mut s20_0, mut s21_0) = (f0.s1[0], f0.s1[1], f0.s2[0], f0.s2[1]);
+                let (mut s10_1, mut s11_1, mut s20_1, mut s21_1) = (f1.s1[0], f1.s1[1], f1.s2[0], f1.s2[1]);
+                let (a1_0, a2_0, a3_0, m1_0, m2_0, ch_0) = (f0.a1, f0.a2, f0.a3, f0.m1, f0.m2, f0.c.ch);
+                let (a1_1, a2_1, a3_1, m1_1, m2_1, ch_1) = (f1.a1, f1.a2, f1.a3, f1.m1, f1.m2, f1.c.ch);
+                for x in buf.iter_mut() {
+                    let (mut x0, mut x1) = (x[0], x[1]);
+                    let (v30, v31) = (x0 - s20_0, x1 - s21_0);
+                    let (v10, v11) = (a1_0 * s10_0 + a2_0 * v30, a1_0 * s11_0 + a2_0 * v31);
+                    let (v20, v21) = (s20_0 + a2_0 * s10_0 + a3_0 * v30, s21_0 + a2_0 * s11_0 + a3_0 * v31);
+                    s10_0 = 2.0 * v10 - s10_0;
+                    s11_0 = 2.0 * v11 - s11_0;
+                    s20_0 = 2.0 * v20 - s20_0;
+                    s21_0 = 2.0 * v21 - s21_0;
+                    x0 = ch_0 * x0 + m1_0 * v10 + m2_0 * v20;
+                    x1 = ch_0 * x1 + m1_0 * v11 + m2_0 * v21;
+
+                    let (v30, v31) = (x0 - s20_1, x1 - s21_1);
+                    let (v10, v11) = (a1_1 * s10_1 + a2_1 * v30, a1_1 * s11_1 + a2_1 * v31);
+                    let (v20, v21) = (s20_1 + a2_1 * s10_1 + a3_1 * v30, s21_1 + a2_1 * s11_1 + a3_1 * v31);
+                    s10_1 = 2.0 * v10 - s10_1;
+                    s11_1 = 2.0 * v11 - s11_1;
+                    s20_1 = 2.0 * v20 - s20_1;
+                    s21_1 = 2.0 * v21 - s21_1;
+                    x[0] = ch_1 * x0 + m1_1 * v10 + m2_1 * v20;
+                    x[1] = ch_1 * x1 + m1_1 * v11 + m2_1 * v21;
+                }
+                f0.s1 = [s10_0, s11_0];
+                f0.s2 = [s20_0, s21_0];
+                f1.s1 = [s10_1, s11_1];
+                f1.s2 = [s20_1, s21_1];
+            } else {
+                f0.prozess_stueck(buf);
+                f1.prozess_stueck(buf);
+            }
+            idx += 2;
+        }
+        if idx < n {
+            stufen[idx].prozess_stueck(buf);
+        }
+    }
+}
+
+/// Koeffizienten-Zustand eines Kanals für [`SvfPaar`].
+#[derive(Clone, Copy, Debug)]
+struct SvfKoeffZustand {
+    c: Koeff,
+    ziel_c: Koeff,
+    d: Koeff,
+    rest: u32,
+    a1: f64,
+    a2: f64,
+    a3: f64,
+    m1: f64,
+    m2: f64,
+    nr_ok: bool,
+}
+
+impl SvfKoeffZustand {
+    fn neu() -> Self {
+        let mut s = SvfKoeffZustand {
+            c: Koeff::DURCHLASS,
+            ziel_c: Koeff::DURCHLASS,
+            d: Koeff::DURCHLASS,
+            rest: 0,
+            a1: 0.0,
+            a2: 0.0,
+            a3: 0.0,
+            m1: 0.0,
+            m2: 0.0,
+            nr_ok: true,
+        };
+        s.pole();
+        s
+    }
+
+    #[inline(always)]
+    fn pole(&mut self) {
+        self.a1 = 1.0 / (1.0 + self.c.g * (self.c.g + self.c.k));
+        self.a2 = self.c.g * self.a1;
+        self.a3 = self.c.g * self.a2;
+        self.m1 = self.c.cb - self.c.ch * self.c.k;
+        self.m2 = self.c.cl - self.c.ch;
+    }
+
+    #[inline(always)]
+    fn pole_nr(&mut self) {
+        let nenner = 1.0 + self.c.g * (self.c.g + self.c.k);
+        self.a1 *= 2.0 - nenner * self.a1;
+        self.a2 = self.c.g * self.a1;
+        self.a3 = self.c.g * self.a2;
+        self.m1 = self.c.cb - self.c.ch * self.c.k;
+        self.m2 = self.c.cl - self.c.ch;
+    }
+
+    #[inline]
+    fn setzen(&mut self, c: &Koeff) {
+        self.c = *c;
+        self.ziel_c = *c;
+        self.rest = 0;
+        self.pole();
+    }
+
+    #[inline]
+    fn ziel(&mut self, c: &Koeff, schritte: u32) {
+        if schritte == 0 || *c == self.c {
+            self.setzen(c);
+            return;
+        }
+        let n = schritte as f64;
+        self.ziel_c = *c;
+        self.d = Koeff { g: (c.g - self.c.g) / n, k: (c.k - self.c.k) / n, ch: (c.ch - self.c.ch) / n, cb: (c.cb - self.c.cb) / n, cl: (c.cl - self.c.cl) / n };
+        let d0 = 1.0 + self.c.g * (self.c.g + self.c.k);
+        let d1 = 1.0 + c.g * (c.g + c.k);
+        self.nr_ok = (d1 - d0).abs() < 1.0e-2 * n * d0.min(d1);
+        self.rest = schritte;
+    }
+
+    #[inline(always)]
+    fn weiter(&mut self) {
+        if self.rest > 0 {
+            self.rest -= 1;
+            if self.rest == 0 {
+                self.c = self.ziel_c;
+                self.pole();
+            } else {
+                let d = self.d;
+                self.c.ch += d.ch;
+                self.c.cb += d.cb;
+                self.c.cl += d.cl;
+                if d.g != 0.0 || d.k != 0.0 {
+                    self.c.g += d.g;
+                    self.c.k += d.k;
+                    if self.nr_ok {
+                        self.pole_nr();
+                    } else {
+                        self.pole();
+                    }
+                } else {
+                    self.m1 = self.c.cb - self.c.ch * self.c.k;
+                    self.m2 = self.c.cl - self.c.ch;
+                }
+            }
+        }
+    }
+}
+
+/// Stereo-SVF für das dynamische Bandfilter: bei gekoppeltem Stereo (`k0 == k1`, Standardfall)
+/// rechnet nur ein Koeffizientensatz für beide Kanäle (1× `pole` + SSE2-vektorisierte Zustände);
+/// bei entkoppeltem Stereo oder Mitte/Seite schaltet es nahtlos auf zwei getrennte Sätze um.
+#[derive(Clone, Copy, Debug)]
+pub struct SvfPaar {
+    k0: SvfKoeffZustand,
+    k1: SvfKoeffZustand,
+    gekoppelt: bool,
+    s1: [f64; 2],
+    s2: [f64; 2],
+}
+
+impl Default for SvfPaar {
+    fn default() -> Self {
+        SvfPaar::neu()
+    }
+}
+
+impl SvfPaar {
+    pub fn neu() -> SvfPaar {
+        let k = SvfKoeffZustand::neu();
+        SvfPaar { k0: k, k1: k, gekoppelt: true, s1: [0.0; 2], s2: [0.0; 2] }
+    }
+
+    /// Gemeinsames Ziel für beide Kanäle (gekoppeltes Stereo).
+    #[inline]
+    pub fn ziel_beide(&mut self, c: &Koeff, schritte: u32) {
+        if self.gekoppelt {
+            self.k0.ziel(c, schritte);
+        } else if schritte == 0 || (self.k0.c == self.k1.c && self.k0.rest == 0 && self.k1.rest == 0) {
+            self.gekoppelt = true;
+            self.k0.ziel(c, schritte);
+            self.k1 = self.k0;
+        } else {
+            self.k0.ziel(c, schritte);
+            self.k1.ziel(c, schritte);
+        }
+    }
+
+    /// Ziel für einen einzelnen Kanal `kanal` (0 oder 1); entkoppelt bei Bedarf nahtlos.
+    #[inline]
+    pub fn ziel_kanal(&mut self, kanal: usize, c: &Koeff, schritte: u32) {
+        if self.gekoppelt {
+            self.k1 = self.k0;
+            self.gekoppelt = false;
+        }
+        if kanal == 0 {
+            self.k0.ziel(c, schritte);
+        } else {
+            self.k1.ziel(c, schritte);
+        }
+    }
+
+    pub fn zuruecksetzen(&mut self) {
+        self.s1 = [0.0; 2];
+        self.s2 = [0.0; 2];
+    }
+
+    #[inline]
+    pub fn gleitet(&self) -> bool {
+        if self.gekoppelt { self.k0.rest > 0 } else { self.k0.rest > 0 || self.k1.rest > 0 }
+    }
+
+    #[inline]
+    pub fn still(&self) -> bool {
+        self.s1[0].abs() < 1.0e-18 && self.s1[1].abs() < 1.0e-18 && self.s2[0].abs() < 1.0e-18 && self.s2[1].abs() < 1.0e-18
+    }
+
+    #[inline(always)]
+    pub fn schritt(&mut self, x: [f64; 2]) -> [f64; 2] {
+        if self.gekoppelt {
+            self.k0.weiter();
+            let k = &self.k0;
+            let v3_0 = x[0] - self.s2[0];
+            let v3_1 = x[1] - self.s2[1];
+            let v1_0 = k.a1 * self.s1[0] + k.a2 * v3_0;
+            let v1_1 = k.a1 * self.s1[1] + k.a2 * v3_1;
+            let v2_0 = self.s2[0] + k.a2 * self.s1[0] + k.a3 * v3_0;
+            let v2_1 = self.s2[1] + k.a2 * self.s1[1] + k.a3 * v3_1;
+            self.s1 = [2.0 * v1_0 - self.s1[0], 2.0 * v1_1 - self.s1[1]];
+            self.s2 = [2.0 * v2_0 - self.s2[0], 2.0 * v2_1 - self.s2[1]];
+            [
+                k.c.ch * x[0] + k.m1 * v1_0 + k.m2 * v2_0,
+                k.c.ch * x[1] + k.m1 * v1_1 + k.m2 * v2_1,
+            ]
+        } else {
+            self.k0.weiter();
+            self.k1.weiter();
+            let k0 = &self.k0;
+            let k1 = &self.k1;
+            let v3_0 = x[0] - self.s2[0];
+            let v1_0 = k0.a1 * self.s1[0] + k0.a2 * v3_0;
+            let v2_0 = self.s2[0] + k0.a2 * self.s1[0] + k0.a3 * v3_0;
+            self.s1[0] = 2.0 * v1_0 - self.s1[0];
+            self.s2[0] = 2.0 * v2_0 - self.s2[0];
+            let v3_1 = x[1] - self.s2[1];
+            let v1_1 = k1.a1 * self.s1[1] + k1.a2 * v3_1;
+            let v2_1 = self.s2[1] + k1.a2 * self.s1[1] + k1.a3 * v3_1;
+            self.s1[1] = 2.0 * v1_1 - self.s1[1];
+            self.s2[1] = 2.0 * v2_1 - self.s2[1];
+            [
+                k0.c.ch * x[0] + k0.m1 * v1_0 + k0.m2 * v2_0,
+                k1.c.ch * x[1] + k1.m1 * v1_1 + k1.m2 * v2_1,
+            ]
+        }
+    }
+
+    /// Blockweise Stereo-Verarbeitung im Register (stationär & gleitend, bitgleich zu `schritt`).
+    #[inline]
+    pub fn prozess_stueck(&mut self, buf: &mut [[f64; 2]]) {
+        if self.gekoppelt {
+            let (mut s10, mut s11) = (self.s1[0], self.s1[1]);
+            let (mut s20, mut s21) = (self.s2[0], self.s2[1]);
+            if self.k0.rest == 0 {
+                let k = &self.k0;
+                let (a1, a2, a3, m1, m2, ch) = (k.a1, k.a2, k.a3, k.m1, k.m2, k.c.ch);
+                for x in buf.iter_mut() {
+                    let (x0, x1) = (x[0], x[1]);
+                    let (v30, v31) = (x0 - s20, x1 - s21);
+                    let (v10, v11) = (a1 * s10 + a2 * v30, a1 * s11 + a2 * v31);
+                    let (v20, v21) = (s20 + a2 * s10 + a3 * v30, s21 + a2 * s11 + a3 * v31);
+                    s10 = 2.0 * v10 - s10;
+                    s11 = 2.0 * v11 - s11;
+                    s20 = 2.0 * v20 - s20;
+                    s21 = 2.0 * v21 - s21;
+                    x[0] = ch * x0 + m1 * v10 + m2 * v20;
+                    x[1] = ch * x1 + m1 * v11 + m2 * v21;
+                }
+            } else {
+                let mut k = self.k0;
+                for x in buf.iter_mut() {
+                    k.weiter();
+                    let (x0, x1) = (x[0], x[1]);
+                    let (v30, v31) = (x0 - s20, x1 - s21);
+                    let (v10, v11) = (k.a1 * s10 + k.a2 * v30, k.a1 * s11 + k.a2 * v31);
+                    let (v20, v21) = (s20 + k.a2 * s10 + k.a3 * v30, s21 + k.a2 * s11 + k.a3 * v31);
+                    s10 = 2.0 * v10 - s10;
+                    s11 = 2.0 * v11 - s11;
+                    s20 = 2.0 * v20 - s20;
+                    s21 = 2.0 * v21 - s21;
+                    x[0] = k.c.ch * x0 + k.m1 * v10 + k.m2 * v20;
+                    x[1] = k.c.ch * x1 + k.m1 * v11 + k.m2 * v21;
+                }
+                self.k0 = k;
+            }
+            self.s1 = [s10, s11];
+            self.s2 = [s20, s21];
+            return;
+        }
+        for x in buf.iter_mut() {
+            *x = self.schritt(*x);
+        }
+    }
+
+    /// Verschmolzene Kette dynamischer Stereo-SVF-Abschnitte (2× ILP für stationäre wie gleitende
+    /// Abschnitte, bitgleich zu `schritt`, keine Zwischen-Stores in `buf`).
+    #[inline]
+    pub fn prozess_kette(stufen: &mut [SvfPaar], buf: &mut [[f64; 2]]) {
+        let mut idx = 0;
+        let n = stufen.len();
+        while idx + 2 <= n {
+            let [f0, f1] = &mut stufen[idx..idx + 2] else { unreachable!() };
+            if f0.gekoppelt && f1.gekoppelt {
+                let (mut s10_0, mut s11_0, mut s20_0, mut s21_0) = (f0.s1[0], f0.s1[1], f0.s2[0], f0.s2[1]);
+                let (mut s10_1, mut s11_1, mut s20_1, mut s21_1) = (f1.s1[0], f1.s1[1], f1.s2[0], f1.s2[1]);
+                if f0.k0.rest == 0 && f1.k0.rest == 0 {
+                    let (a1_0, a2_0, a3_0, m1_0, m2_0, ch_0) = (f0.k0.a1, f0.k0.a2, f0.k0.a3, f0.k0.m1, f0.k0.m2, f0.k0.c.ch);
+                    let (a1_1, a2_1, a3_1, m1_1, m2_1, ch_1) = (f1.k0.a1, f1.k0.a2, f1.k0.a3, f1.k0.m1, f1.k0.m2, f1.k0.c.ch);
+                    for x in buf.iter_mut() {
+                        let (mut x0, mut x1) = (x[0], x[1]);
+                        let (v30, v31) = (x0 - s20_0, x1 - s21_0);
+                        let (v10, v11) = (a1_0 * s10_0 + a2_0 * v30, a1_0 * s11_0 + a2_0 * v31);
+                        let (v20, v21) = (s20_0 + a2_0 * s10_0 + a3_0 * v30, s21_0 + a2_0 * s11_0 + a3_0 * v31);
+                        s10_0 = 2.0 * v10 - s10_0;
+                        s11_0 = 2.0 * v11 - s11_0;
+                        s20_0 = 2.0 * v20 - s20_0;
+                        s21_0 = 2.0 * v21 - s21_0;
+                        x0 = ch_0 * x0 + m1_0 * v10 + m2_0 * v20;
+                        x1 = ch_0 * x1 + m1_0 * v11 + m2_0 * v21;
+
+                        let (v30, v31) = (x0 - s20_1, x1 - s21_1);
+                        let (v10, v11) = (a1_1 * s10_1 + a2_1 * v30, a1_1 * s11_1 + a2_1 * v31);
+                        let (v20, v21) = (s20_1 + a2_1 * s10_1 + a3_1 * v30, s21_1 + a2_1 * s11_1 + a3_1 * v31);
+                        s10_1 = 2.0 * v10 - s10_1;
+                        s11_1 = 2.0 * v11 - s11_1;
+                        s20_1 = 2.0 * v20 - s20_1;
+                        s21_1 = 2.0 * v21 - s21_1;
+                        x[0] = ch_1 * x0 + m1_1 * v10 + m2_1 * v20;
+                        x[1] = ch_1 * x1 + m1_1 * v11 + m2_1 * v21;
+                    }
+                } else {
+                    let mut k0 = f0.k0;
+                    let mut k1 = f1.k0;
+                    for x in buf.iter_mut() {
+                        k0.weiter();
+                        k1.weiter();
+                        let (mut x0, mut x1) = (x[0], x[1]);
+                        let (v30, v31) = (x0 - s20_0, x1 - s21_0);
+                        let (v10, v11) = (k0.a1 * s10_0 + k0.a2 * v30, k0.a1 * s11_0 + k0.a2 * v31);
+                        let (v20, v21) = (s20_0 + k0.a2 * s10_0 + k0.a3 * v30, s21_0 + k0.a2 * s11_0 + k0.a3 * v31);
+                        s10_0 = 2.0 * v10 - s10_0;
+                        s11_0 = 2.0 * v11 - s11_0;
+                        s20_0 = 2.0 * v20 - s20_0;
+                        s21_0 = 2.0 * v21 - s21_0;
+                        x0 = k0.c.ch * x0 + k0.m1 * v10 + k0.m2 * v20;
+                        x1 = k0.c.ch * x1 + k0.m1 * v11 + k0.m2 * v21;
+
+                        let (v30, v31) = (x0 - s20_1, x1 - s21_1);
+                        let (v10, v11) = (k1.a1 * s10_1 + k1.a2 * v30, k1.a1 * s11_1 + k1.a2 * v31);
+                        let (v20, v21) = (s20_1 + k1.a2 * s10_1 + k1.a3 * v30, s21_1 + k1.a2 * s11_1 + k1.a3 * v31);
+                        s10_1 = 2.0 * v10 - s10_1;
+                        s11_1 = 2.0 * v11 - s11_1;
+                        s20_1 = 2.0 * v20 - s20_1;
+                        s21_1 = 2.0 * v21 - s21_1;
+                        x[0] = k1.c.ch * x0 + k1.m1 * v10 + k1.m2 * v20;
+                        x[1] = k1.c.ch * x1 + k1.m1 * v11 + k1.m2 * v21;
+                    }
+                    f0.k0 = k0;
+                    f1.k0 = k1;
+                }
+                f0.s1 = [s10_0, s11_0];
+                f0.s2 = [s20_0, s21_0];
+                f1.s1 = [s10_1, s11_1];
+                f1.s2 = [s20_1, s21_1];
+            } else {
+                f0.prozess_stueck(buf);
+                f1.prozess_stueck(buf);
+            }
+            idx += 2;
+        }
+        if idx < n {
+            stufen[idx].prozess_stueck(buf);
+        }
     }
 }
 
@@ -703,6 +1383,18 @@ pub fn bandfaktor_soll(bauart: &Bauart, von: f64, bis: f64, gain: f64, f: f64) -
 /// „Hilbert transform“, yehar.com; 90° ± 0,7° von 0,002 bis 0,998 der halben Abtastrate).
 const HILBERT_A: [f64; 4] = [0.692_387_8, 0.936_065_432_295_9, 0.988_229_522_686_0, 0.998_748_845_273_7];
 const HILBERT_B: [f64; 4] = [0.402_192_116_242_6, 0.856_171_088_242_0, 0.972_290_954_565_1, 0.995_288_479_127_8];
+const HILBERT_A2: [f64; 4] = [
+    HILBERT_A[0] * HILBERT_A[0],
+    HILBERT_A[1] * HILBERT_A[1],
+    HILBERT_A[2] * HILBERT_A[2],
+    HILBERT_A[3] * HILBERT_A[3],
+];
+const HILBERT_B2: [f64; 4] = [
+    HILBERT_B[0] * HILBERT_B[0],
+    HILBERT_B[1] * HILBERT_B[1],
+    HILBERT_B[2] * HILBERT_B[2],
+    HILBERT_B[3] * HILBERT_B[3],
+];
 
 /// Hüllkurve eines Kanals ohne Welligkeit: Betrag des analytischen Signals aus zwei
 /// Allpassketten mit 90° Phasenunterschied. Ein Sinus mit der Spitze `A` ergibt `A`
@@ -718,11 +1410,11 @@ pub struct Huellkurve {
 }
 
 impl Huellkurve {
-    #[inline]
-    fn kette(z: &mut [[f64; 4]; 4], koeff: &[f64; 4], x: f64) -> f64 {
+    #[inline(always)]
+    fn kette(z: &mut [[f64; 4]; 4], koeff2: &[f64; 4], x: f64) -> f64 {
         let mut v = x;
-        for (s, a) in z.iter_mut().zip(koeff) {
-            let y = a * a * (v + s[3]) - s[1];
+        for (s, &c) in z.iter_mut().zip(koeff2) {
+            let y = c * (v + s[3]) - s[1];
             s[1] = s[0];
             s[0] = v;
             s[3] = s[2];
@@ -733,13 +1425,20 @@ impl Huellkurve {
     }
 
     /// Ein Sample; liefert die Hüllkurve (linear, ≥ 0).
-    #[inline]
+    #[inline(always)]
     pub fn schritt(&mut self, x: f64) -> f64 {
-        let a = Self::kette(&mut self.a, &HILBERT_A, x);
-        let b = Self::kette(&mut self.b, &HILBERT_B, x);
+        let a = Self::kette(&mut self.a, &HILBERT_A2, x);
+        let b = Self::kette(&mut self.b, &HILBERT_B2, x);
         let h = (self.a_alt * self.a_alt + b * b).sqrt();
         self.a_alt = a;
         h
+    }
+
+    #[inline]
+    pub fn still(&self) -> bool {
+        self.a_alt.abs() < 1.0e-18
+            && self.a.iter().all(|s| s.iter().all(|v| v.abs() < 1.0e-18))
+            && self.b.iter().all(|s| s.iter().all(|v| v.abs() < 1.0e-18))
     }
 
     pub fn zuruecksetzen(&mut self) {
@@ -761,6 +1460,214 @@ impl Huellkurve {
                 .sum::<f64>()
         };
         0.5 * (kette(&HILBERT_A) + 1.0 + kette(&HILBERT_B))
+    }
+}
+
+/// Stereo-gepaarte Hüllkurve (SSE2-vektorisierte Hilbert-Allpassketten für L & R).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HuellkurveStereo {
+    /// je Abschnitt: [x[n-1], x[n-2], y[n-1], y[n-2]] als Stereo-Paar `[L, R]`
+    a: [[[f64; 2]; 4]; 4],
+    b: [[[f64; 2]; 4]; 4],
+    a_alt: [f64; 2],
+}
+
+impl HuellkurveStereo {
+    #[inline(always)]
+    fn kette(z: &mut [[[f64; 2]; 4]; 4], koeff2: &[f64; 4], x: [f64; 2]) -> [f64; 2] {
+        let mut v = x;
+        for (s, &c) in z.iter_mut().zip(koeff2) {
+            let y0 = c * (v[0] + s[3][0]) - s[1][0];
+            let y1 = c * (v[1] + s[3][1]) - s[1][1];
+            s[1] = s[0];
+            s[0] = v;
+            s[3] = s[2];
+            s[2] = [y0, y1];
+            v = [y0, y1];
+        }
+        v
+    }
+
+    /// Ein Stereo-Sample; liefert das Quadrat der Hüllkurve `[h_l², h_r²]` (spart `sqrt()`,
+    /// wenn nur `max` oder `db_leistung` gebraucht wird).
+    #[inline(always)]
+    pub fn schritt_quadrat(&mut self, x: [f64; 2]) -> [f64; 2] {
+        let a = Self::kette(&mut self.a, &HILBERT_A2, x);
+        let b = Self::kette(&mut self.b, &HILBERT_B2, x);
+        let q = [
+            self.a_alt[0] * self.a_alt[0] + b[0] * b[0],
+            self.a_alt[1] * self.a_alt[1] + b[1] * b[1],
+        ];
+        self.a_alt = a;
+        q
+    }
+
+    /// Stufenweise Stereo-Allpasskette im Register über `ein.len() <= 32` Samples (bitgleich zu
+    /// `schritt_quadrat`). Auf x86_64 mit AVX laufen Zweig A und B gemeinsam in `__m256d` mit
+    /// 2-facher ILP-Entrollung über die `z⁻²`-Rekursion (kein FMA → 100 % IEEE-754-bitgleich!).
+    #[inline]
+    pub fn prozess_stueck_quadrat_mit_avx(&mut self, ein: &[[f64; 2]], aus: &mut [[f64; 2]], avx: bool) {
+        #[cfg(target_arch = "x86_64")]
+        if avx {
+            unsafe { self.prozess_stueck_quadrat_avx(ein, aus) };
+            return;
+        }
+        let _ = avx;
+        self.prozess_stueck_quadrat(ein, aus);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx")]
+    unsafe fn prozess_stueck_quadrat_avx(&mut self, ein: &[[f64; 2]], aus: &mut [[f64; 2]]) {
+        use std::arch::x86_64::*;
+        let len = ein.len();
+        debug_assert!(len <= 32 && aus.len() >= len);
+        unsafe {
+            let mut ab = [[0.0f64; 4]; 32];
+            for i in 0..len {
+                let x = ein[i];
+                ab[i] = [x[0], x[1], x[0], x[1]];
+            }
+            let ptr = ab.as_mut_ptr() as *mut f64;
+            for j in 0..4 {
+                let ca = HILBERT_A2[j];
+                let cb = HILBERT_B2[j];
+                let vc = _mm256_set_pd(cb, cb, ca, ca);
+                let sa = &mut self.a[j];
+                let sb = &mut self.b[j];
+                let mut x0 = _mm256_set_pd(sb[0][1], sb[0][0], sa[0][1], sa[0][0]);
+                let mut x1 = _mm256_set_pd(sb[1][1], sb[1][0], sa[1][1], sa[1][0]);
+                let mut y0 = _mm256_set_pd(sb[2][1], sb[2][0], sa[2][1], sa[2][0]);
+                let mut y1 = _mm256_set_pd(sb[3][1], sb[3][0], sa[3][1], sa[3][0]);
+                let mut i = 0usize;
+                while i + 2 <= len {
+                    let p0 = ptr.add(4 * i);
+                    let p1 = ptr.add(4 * (i + 1));
+                    let v0 = _mm256_loadu_pd(p0);
+                    let v1 = _mm256_loadu_pd(p1);
+                    let ny0 = _mm256_sub_pd(_mm256_mul_pd(vc, _mm256_add_pd(v0, y1)), x1);
+                    let ny1 = _mm256_sub_pd(_mm256_mul_pd(vc, _mm256_add_pd(v1, y0)), x0);
+                    _mm256_storeu_pd(p0, ny0);
+                    _mm256_storeu_pd(p1, ny1);
+                    x1 = v0;
+                    x0 = v1;
+                    y1 = ny0;
+                    y0 = ny1;
+                    i += 2;
+                }
+                if i < len {
+                    let p0 = ptr.add(4 * i);
+                    let v0 = _mm256_loadu_pd(p0);
+                    let ny0 = _mm256_sub_pd(_mm256_mul_pd(vc, _mm256_add_pd(v0, y1)), x1);
+                    _mm256_storeu_pd(p0, ny0);
+                    x1 = x0;
+                    x0 = v0;
+                    y1 = y0;
+                    y0 = ny0;
+                }
+                let mut tmp = [0.0f64; 4];
+                _mm256_storeu_pd(tmp.as_mut_ptr(), x0);
+                sa[0] = [tmp[0], tmp[1]];
+                sb[0] = [tmp[2], tmp[3]];
+                _mm256_storeu_pd(tmp.as_mut_ptr(), x1);
+                sa[1] = [tmp[0], tmp[1]];
+                sb[1] = [tmp[2], tmp[3]];
+                _mm256_storeu_pd(tmp.as_mut_ptr(), y0);
+                sa[2] = [tmp[0], tmp[1]];
+                sb[2] = [tmp[2], tmp[3]];
+                _mm256_storeu_pd(tmp.as_mut_ptr(), y1);
+                sa[3] = [tmp[0], tmp[1]];
+                sb[3] = [tmp[2], tmp[3]];
+            }
+            let mut a_alt = self.a_alt;
+            for i in 0..len {
+                let v = ab[i];
+                aus[i] = [a_alt[0] * a_alt[0] + v[2] * v[2], a_alt[1] * a_alt[1] + v[3] * v[3]];
+                a_alt = [v[0], v[1]];
+            }
+            self.a_alt = a_alt;
+        }
+    }
+
+    #[inline]
+    pub fn prozess_stueck_quadrat(&mut self, ein: &[[f64; 2]], aus: &mut [[f64; 2]]) {
+        let len = ein.len();
+        debug_assert!(len <= 32 && aus.len() >= len);
+        let mut ta = [[0.0f64; 2]; 32];
+        let mut tb = [[0.0f64; 2]; 32];
+        ta[..len].copy_from_slice(ein);
+        tb[..len].copy_from_slice(ein);
+        for (s, &c) in self.a.iter_mut().zip(&HILBERT_A2) {
+            let (mut x0_0, mut x0_1) = (s[0][0], s[0][1]);
+            let (mut x1_0, mut x1_1) = (s[1][0], s[1][1]);
+            let (mut y0_0, mut y0_1) = (s[2][0], s[2][1]);
+            let (mut y1_0, mut y1_1) = (s[3][0], s[3][1]);
+            for v in ta[..len].iter_mut() {
+                let (v0, v1) = (v[0], v[1]);
+                let (ny0, ny1) = (c * (v0 + y1_0) - x1_0, c * (v1 + y1_1) - x1_1);
+                x1_0 = x0_0;
+                x1_1 = x0_1;
+                x0_0 = v0;
+                x0_1 = v1;
+                y1_0 = y0_0;
+                y1_1 = y0_1;
+                y0_0 = ny0;
+                y0_1 = ny1;
+                *v = [ny0, ny1];
+            }
+            s[0] = [x0_0, x0_1];
+            s[1] = [x1_0, x1_1];
+            s[2] = [y0_0, y0_1];
+            s[3] = [y1_0, y1_1];
+        }
+        for (s, &c) in self.b.iter_mut().zip(&HILBERT_B2) {
+            let (mut x0_0, mut x0_1) = (s[0][0], s[0][1]);
+            let (mut x1_0, mut x1_1) = (s[1][0], s[1][1]);
+            let (mut y0_0, mut y0_1) = (s[2][0], s[2][1]);
+            let (mut y1_0, mut y1_1) = (s[3][0], s[3][1]);
+            for v in tb[..len].iter_mut() {
+                let (v0, v1) = (v[0], v[1]);
+                let (ny0, ny1) = (c * (v0 + y1_0) - x1_0, c * (v1 + y1_1) - x1_1);
+                x1_0 = x0_0;
+                x1_1 = x0_1;
+                x0_0 = v0;
+                x0_1 = v1;
+                y1_0 = y0_0;
+                y1_1 = y0_1;
+                y0_0 = ny0;
+                y0_1 = ny1;
+                *v = [ny0, ny1];
+            }
+            s[0] = [x0_0, x0_1];
+            s[1] = [x1_0, x1_1];
+            s[2] = [y0_0, y0_1];
+            s[3] = [y1_0, y1_1];
+        }
+        let mut a_alt = self.a_alt;
+        for i in 0..len {
+            let bi = tb[i];
+            aus[i] = [a_alt[0] * a_alt[0] + bi[0] * bi[0], a_alt[1] * a_alt[1] + bi[1] * bi[1]];
+            a_alt = ta[i];
+        }
+        self.a_alt = a_alt;
+    }
+
+    #[inline(always)]
+    pub fn schritt(&mut self, x: [f64; 2]) -> [f64; 2] {
+        let q = self.schritt_quadrat(x);
+        [q[0].sqrt(), q[1].sqrt()]
+    }
+
+    #[inline]
+    pub fn still(&self) -> bool {
+        self.a_alt[0].abs() < 1.0e-18
+            && self.a_alt[1].abs() < 1.0e-18
+            && self.a.iter().all(|s| s.iter().all(|p| p[0].abs() < 1.0e-18 && p[1].abs() < 1.0e-18))
+            && self.b.iter().all(|s| s.iter().all(|p| p[0].abs() < 1.0e-18 && p[1].abs() < 1.0e-18))
+    }
+
+    pub fn zuruecksetzen(&mut self) {
+        *self = HuellkurveStereo::default();
     }
 }
 

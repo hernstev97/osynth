@@ -529,23 +529,53 @@ pub fn quelle_erzeugen(quelle: &Quelle, abtastrate: u32) -> Stereo {
 /// oder 32 Bit Gleitkomma. Liefert Signal, Abtastrate und SHA-256 der Datei.
 pub fn wav_lesen(pfad: &std::path::Path) -> Result<(Stereo, u32, String), String> {
     use sha2::Digest;
+    const MAX_AUDIO_SAMPLE_RATE: u32 = 768_000;
+    const MAX_AUDIO_FRAMES: usize = 120_000_000;
     let fehler = |e: &dyn std::fmt::Display| format!("{}: {e}", pfad.display());
     let bytes = std::fs::read(pfad).map_err(|e| fehler(&e))?;
     let sha: String = sha2::Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
     let mut leser = hound::WavReader::new(std::io::Cursor::new(bytes)).map_err(|e| fehler(&e))?;
     let spec = leser.spec();
+    if spec.sample_rate == 0 || spec.sample_rate > MAX_AUDIO_SAMPLE_RATE {
+        return Err(fehler(&format!("Abtastrate {} Hz außerhalb des gültigen Bereichs", spec.sample_rate)));
+    }
     if spec.channels == 0 || spec.channels > 2 {
         return Err(fehler(&format!("{} Kanäle; erlaubt sind Mono und Stereo", spec.channels)));
     }
-    let werte: Vec<f32> = match spec.sample_format {
-        hound::SampleFormat::Float => leser.samples::<f32>().collect::<Result<_, _>>().map_err(|e| fehler(&e))?,
-        hound::SampleFormat::Int => {
-            let teiler = (1i64 << (spec.bits_per_sample - 1)) as f64;
-            leser.samples::<i32>().map(|s| s.map(|v| (v as f64 / teiler) as f32)).collect::<Result<_, _>>().map_err(|e| fehler(&e))?
+    let max_samples = MAX_AUDIO_FRAMES.saturating_mul(spec.channels as usize);
+    let mut werte = Vec::new();
+    match spec.sample_format {
+        hound::SampleFormat::Float => {
+            if spec.bits_per_sample != 32 {
+                return Err(fehler(&format!("ungültige Gleitkomma-Bittiefe {} Bit", spec.bits_per_sample)));
+            }
+            for s in leser.samples::<f32>() {
+                if werte.len() >= max_samples {
+                    return Err(fehler(&format!("Datei überschreitet das Limit von {MAX_AUDIO_FRAMES} Frames")));
+                }
+                let v = s.map_err(|e| fehler(&e))?;
+                if !v.is_finite() {
+                    return Err(fehler(&format!("Sample {} ist NaN oder unendlich", werte.len())));
+                }
+                werte.push(v);
+            }
         }
-    };
-    if let Some(n) = werte.iter().position(|v| !v.is_finite()) {
-        return Err(fehler(&format!("Sample {n} ist NaN oder unendlich")));
+        hound::SampleFormat::Int => {
+            if spec.bits_per_sample == 0 || spec.bits_per_sample > 32 {
+                return Err(fehler(&format!("ungültige Bittiefe {} Bit", spec.bits_per_sample)));
+            }
+            let teiler = (1u64 << (spec.bits_per_sample - 1)) as f64;
+            for s in leser.samples::<i32>() {
+                if werte.len() >= max_samples {
+                    return Err(fehler(&format!("Datei überschreitet das Limit von {MAX_AUDIO_FRAMES} Frames")));
+                }
+                let v = (s.map_err(|e| fehler(&e))? as f64 / teiler) as f32;
+                if !v.is_finite() {
+                    return Err(fehler(&format!("Sample {} ist NaN oder unendlich", werte.len())));
+                }
+                werte.push(v);
+            }
+        }
     }
     let signal = if spec.channels == 1 { Stereo::doppelt(werte) } else { Stereo { l: werte.iter().step_by(2).copied().collect(), r: werte.iter().skip(1).step_by(2).copied().collect() } };
     if signal.is_empty() {
@@ -720,5 +750,50 @@ mod tests {
         assert!(pruefen(&sprung(48, 500)).unwrap_err().contains("Vielfaches"));
         let luecke = Plan::Sprung { periode: 48, abschnitte: vec![Abschnitt { start: 0, laenge: 480, amplitude: 0.1 }, Abschnitt { start: 500, laenge: 480, amplitude: 0.5 }] };
         assert!(pruefen(&luecke).unwrap_err().contains("schließt nicht"));
+    }
+
+    #[test]
+    fn wav_44_bytes_bits_128_kein_shift_panic() {
+        let mut d = Vec::with_capacity(44);
+        d.extend_from_slice(b"RIFF");
+        d.extend_from_slice(&36u32.to_le_bytes());
+        d.extend_from_slice(b"WAVEfmt ");
+        d.extend_from_slice(&16u32.to_le_bytes());
+        d.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        d.extend_from_slice(&1u16.to_le_bytes()); // Mono
+        d.extend_from_slice(&48_000u32.to_le_bytes());
+        d.extend_from_slice(&(48_000u32 * 16).to_le_bytes());
+        d.extend_from_slice(&16u16.to_le_bytes());
+        d.extend_from_slice(&128u16.to_le_bytes()); // bits_per_sample = 128
+        d.extend_from_slice(b"data");
+        d.extend_from_slice(&0u32.to_le_bytes());
+        assert_eq!(d.len(), 44);
+        let p = std::env::temp_dir().join(format!("osynth-mp-bps128-{}.wav", std::process::id()));
+        std::fs::write(&p, &d).unwrap();
+        let erg = wav_lesen(&p);
+        let _ = std::fs::remove_file(&p);
+        assert!(erg.is_err(), "WAV mit 128 Bit muss sauber mit Err abgelehnt werden");
+    }
+
+    #[test]
+    fn wav_44_bytes_rate_u32_max_abgelehnt() {
+        let mut d = Vec::with_capacity(44);
+        d.extend_from_slice(b"RIFF");
+        d.extend_from_slice(&36u32.to_le_bytes());
+        d.extend_from_slice(b"WAVEfmt ");
+        d.extend_from_slice(&16u32.to_le_bytes());
+        d.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        d.extend_from_slice(&1u16.to_le_bytes()); // Mono
+        d.extend_from_slice(&u32::MAX.to_le_bytes());
+        d.extend_from_slice(&u32::MAX.to_le_bytes()); // block_align=1 -> byte_rate=u32::MAX
+        d.extend_from_slice(&1u16.to_le_bytes());
+        d.extend_from_slice(&8u16.to_le_bytes());
+        d.extend_from_slice(b"data");
+        d.extend_from_slice(&0u32.to_le_bytes());
+        let p = std::env::temp_dir().join(format!("osynth-mp-rate-{}.wav", std::process::id()));
+        std::fs::write(&p, &d).unwrap();
+        let erg = wav_lesen(&p);
+        let _ = std::fs::remove_file(&p);
+        assert!(erg.is_err(), "WAV mit rate=u32::MAX muss sauber abgelehnt werden");
     }
 }

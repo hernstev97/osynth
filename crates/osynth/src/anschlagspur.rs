@@ -55,15 +55,41 @@ impl Spur {
         if !self.rect.expand(TREFFER_PX).contains(m) {
             return None;
         }
-        let mut best: Option<(usize, f32, bool)> = None;
+        let mut kandidaten: Vec<(usize, f32)> = Vec::new();
         for (i, n) in noten.iter().enumerate() {
             let dx = (self.x(n) - m.x).abs();
             if dx > TREFFER_PX {
                 continue;
             }
             let dy = (self.y(n.anschlag) - m.y).abs();
-            let d = dx + dy;
-            let gew = auswahl.contains(&i);
+            kandidaten.push((i, dx + dy));
+        }
+        if kandidaten.is_empty() {
+            return None;
+        }
+        if kandidaten.len() == 1 {
+            return Some(kandidaten[0].0);
+        }
+        let maske = if !auswahl.is_empty() && kandidaten.len().saturating_mul(auswahl.len()) > noten.len() {
+            let mut m = vec![false; noten.len()];
+            for &idx in auswahl {
+                if let Some(b) = m.get_mut(idx) {
+                    *b = true;
+                }
+            }
+            Some(m)
+        } else {
+            None
+        };
+        let mut best: Option<(usize, f32, bool)> = None;
+        for (i, d) in kandidaten {
+            let gew = if auswahl.is_empty() {
+                false
+            } else if let Some(ref m) = maske {
+                m[i]
+            } else {
+                auswahl.contains(&i)
+            };
             let besser = match best {
                 None => true,
                 Some((_, bd, bg)) => d < bd - 0.5 || ((d - bd).abs() <= 0.5 && gew && !bg),
@@ -101,9 +127,22 @@ pub fn balken_ziehen(noten: &mut [Note], urspruenge: &[(usize, u8)], gegriffen: 
 /// alle. Liefert die geänderten Noten.
 pub fn linie(noten: &mut [Note], nur: &[usize], (s0, v0): (f64, f64), (s1, v1): (f64, f64)) -> Vec<usize> {
     let ((sa, va), (se, ve)) = if s0 <= s1 { ((s0, v0), (s1, v1)) } else { ((s1, v1), (s0, v0)) };
+    let erlaubt = if nur.is_empty() {
+        None
+    } else {
+        let mut m = vec![false; noten.len()];
+        for &idx in nur {
+            if let Some(b) = m.get_mut(idx) {
+                *b = true;
+            }
+        }
+        Some(m)
+    };
     let mut geaendert = Vec::new();
     for (i, n) in noten.iter_mut().enumerate() {
-        if !nur.is_empty() && !nur.contains(&i) {
+        if let Some(ref m) = erlaubt
+            && !m[i]
+        {
             continue;
         }
         if n.start < sa - 1e-9 || n.start > se + 1e-9 {

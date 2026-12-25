@@ -344,3 +344,86 @@ fn analyse_ueberlebt_nan_und_inf() {
         assert!(geteilt.anzeige.analyse.balance.lesen().is_finite());
     }
 }
+
+#[test]
+fn multiband_negative_sidechain_frequenzen_kein_audio_dos() {
+    let mut band = MbBand::neu(0, 100.0, 4000.0);
+    band.bereich_db = -6.0;
+    band.schwelle_db = -45.0;
+    band.sc_frei = true;
+    band.sc_von_hz = -100.0;
+    band.sc_bis_hz = -50.0;
+    let e = MbEinstellung { baender: vec![band], ..Default::default() };
+    let geteilt = Geteilt::neu(&EigenGeraet::Multiband(e));
+    // Zentrale Parameterbegrenzung muss negative SC-Frequenzen auf FREQ_MIN kappen
+    let sc_von = geteilt.soll(multiband_param::band(0, multiband_param::SC_VON)).unwrap();
+    let sc_bis = geteilt.soll(multiband_param::band(0, multiband_param::SC_BIS)).unwrap();
+    assert!(sc_von >= multiband_param::FREQ_MIN, "Multiband SC_VON unbegrenzt: {sc_von}");
+    assert!(sc_bis >= multiband_param::FREQ_MIN, "Multiband SC_BIS unbegrenzt: {sc_bis}");
+
+    let mut inst = Instanz::neu(geteilt, SR, 256);
+    let mut letzter = Vec::new();
+    for b in 0..24 {
+        let base = b * 256;
+        let mut l: Vec<f32> = (0..256).map(|i| (std::f64::consts::TAU * 100.0 * (base + i) as f64 / SR).sin() as f32 * 0.5).collect();
+        let mut r = l.clone();
+        inst.prozess(&mut l, &mut r, None);
+        assert!(l.iter().chain(&r).all(|x| x.is_finite()), "Multiband: nicht-endliche Ausgabe bei negativen SC-Frequenzen");
+        letzter = l;
+    }
+    let spitze = letzter.iter().fold(0.0f32, |m, &x| m.max(x.abs()));
+    assert!(spitze > 0.05, "Multiband Audio-DoS: Ausgang auf {spitze} zusammengebrochen");
+
+    // Extremer Ausgangspegel aus JSON (1e6 dB) darf ebenfalls keinen Audio-DoS auslösen
+    let e_gain = MbEinstellung { ausgang_db: 1e6, ..Default::default() };
+    let mut inst_gain = Instanz::neu(Geteilt::neu(&EigenGeraet::Multiband(e_gain)), SR, 256);
+    let mut letzter_gain = Vec::new();
+    for b in 0..16 {
+        let base = b * 256;
+        let mut l: Vec<f32> = (0..256).map(|i| (std::f64::consts::TAU * 1000.0 * (base + i) as f64 / SR).sin() as f32 * 0.01).collect();
+        let mut r = l.clone();
+        inst_gain.prozess(&mut l, &mut r, None);
+        assert!(l.iter().chain(&r).all(|x| x.is_finite()), "Multiband: nicht-endliche Ausgabe bei extremem ausgang_db");
+        letzter_gain = l;
+    }
+    let spitze_gain = letzter_gain.iter().fold(0.0f32, |m, &x| m.max(x.abs()));
+    assert!(spitze_gain > 0.1, "Multiband Audio-DoS bei ausgang_db=1e6: Ausgang auf {spitze_gain} zusammengebrochen");
+}
+
+#[test]
+fn kanal_eq_extremer_ausgang_db_kein_audio_dos() {
+    let e = EqEinstellung { ausgang_db: 1e6, ..Default::default() };
+    let mut inst = Instanz::neu(Geteilt::neu(&EigenGeraet::KanalEq(e)), SR, 256);
+
+    let mut l: Vec<f32> = (0..256).map(|i| (std::f64::consts::TAU * 1000.0 * i as f64 / SR).sin() as f32 * 0.01).collect();
+    let mut r = l.clone();
+    inst.prozess(&mut l, &mut r, None);
+    assert!(l.iter().chain(&r).all(|x| x.is_finite()), "KanalEq: nicht-endliche Ausgabe bei extremem ausgang_db");
+    let spitze = l.iter().fold(0.0f32, |m, &x| m.max(x.abs()));
+    assert!(spitze > 0.1, "KanalEq Audio-DoS: Ausgang auf {spitze} zusammengebrochen");
+}
+
+#[test]
+fn kanal_werkzeug_extremer_gain_db_keine_inf_ausgabe() {
+    let e = WerkzeugEinstellung { gain_db: 6000.0, ..Default::default() };
+    let mut inst = Instanz::neu(Geteilt::neu(&EigenGeraet::Werkzeug(e)), SR, 256);
+
+    let mut l: Vec<f32> = (0..256).map(|i| (std::f64::consts::TAU * 440.0 * i as f64 / SR).sin() as f32 * 0.25).collect();
+    let mut r = l.clone();
+    inst.prozess(&mut l, &mut r, None);
+    assert!(l.iter().chain(&r).all(|x| x.is_finite()), "KanalWerkzeug: nicht-endliche Ausgabe (+INF) bei gain_db = 6000.0");
+    let spitze = l.iter().fold(0.0f32, |m, &x| m.max(x.abs()));
+    assert!(spitze > 0.5 && spitze <= 4.5, "KanalWerkzeug: erwartete auf +24 dB begrenzte Spitze, war {spitze}");
+
+    // Auch direkter Geraet::parameter-Aufruf am KanalWerkzeug begrenzt GAIN defensiv
+    let mut direkt = osynth_geraete::geraet_bauen(EigenArt::Werkzeug, SR, 256);
+    direkt.parameter(werkzeug_param::GAIN, 6000.0);
+    direkt.einrasten();
+    let geteilt = Geteilt::neu(&EigenArt::Werkzeug.standard());
+    let mut l2: Vec<f32> = (0..256).map(|i| (std::f64::consts::TAU * 440.0 * i as f64 / SR).sin() as f32 * 0.25).collect();
+    let mut r2 = l2.clone();
+    direkt.prozess(&mut l2, &mut r2, None, &geteilt.anzeige);
+    assert!(l2.iter().chain(&r2).all(|x| x.is_finite()), "KanalWerkzeug direkt: nicht-endliche Ausgabe bei GAIN = 6000.0");
+    let spitze2 = l2.iter().fold(0.0f32, |m, &x| m.max(x.abs()));
+    assert!(spitze2 > 0.5 && spitze2 <= 4.5, "KanalWerkzeug direkt: erwartete auf +24 dB begrenzte Spitze, war {spitze2}");
+}

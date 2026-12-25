@@ -30,7 +30,10 @@ pub mod rt;
 pub mod suche;
 pub mod worker;
 
-pub use host::{Host, HostEreignis, InstanzZustand, ParamInfo, PluginInfo, fenstertitel, suchen};
+pub use host::{
+    Host, HostEreignis, InstanzZustand, ParamInfo, PluginInfo, fenstertitel, plugin_pfad_pruefen,
+    plugin_pfad_pruefen_mit_wurzeln, suchen,
+};
 pub use fenster_ebene::FensterEbene;
 pub use suche::{SuchBericht, SuchOptionen, suchen_mit};
 pub use rt::{Anfrage, PluginPlatz};

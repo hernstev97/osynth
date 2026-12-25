@@ -185,6 +185,8 @@ pub struct App {
     /// Cache für `sitzung.platte_abweichend()` je `(platte_gen, stand_gen)`
     platte_gen_cache: Option<(u64, u64)>,
     platte_abweichend_wert: bool,
+    /// Zähler für laufende Bearbeitungen (invalidiert MIDI-Vorschau-Cache sofort bei Eingaben)
+    modell_edit_gen: u64,
 }
 
 /// Unterordner im Projekt, in den die Engine aufnimmt.
@@ -302,6 +304,7 @@ impl App {
     }
     /// Für Vorschauen (Beispiel `ansicht`): Projekt und Samples direkt einrichten.
     pub fn sitzung_mut(&mut self) -> &mut Sitzung {
+        self.modell_edit_gen = self.modell_edit_gen.wrapping_add(1);
         &mut self.sitzung
     }
     pub fn engine(&self) -> Option<&Engine> {
@@ -322,6 +325,7 @@ impl App {
     /// Für Tests und Bilder: Projekt, Auswahl und unteren Reiter direkt einstellen
     /// (wie eine Folge von Bedienschritten; geht durch den normalen Abgleich mit der Engine).
     pub fn einstellen(&mut self, f: impl FnOnce(&mut Projekt, &mut Auswahl, &mut UntenReiter)) {
+        self.modell_edit_gen = self.modell_edit_gen.wrapping_add(1);
         f(&mut self.sitzung.projekt, &mut self.auswahl, &mut self.reiter);
     }
     /// Audiodateien importieren wie nach dem Dateidialog (ganz am Ende, neue Spur).
@@ -529,6 +533,7 @@ impl App {
             ungespeichert_wert: false,
             platte_gen_cache: None,
             platte_abweichend_wert: false,
+            modell_edit_gen: 0,
         };
         let mut app = app;
         // af-60: gemerkte Werkzeuge (Linksklick, Strg+Klick) aus den Programmeinstellungen
@@ -579,23 +584,23 @@ impl App {
             Some(v @ ("export-laeuft" | "export-fertig" | "export-stems-fertig" | "export-fehler")) => {
                 use osynth_engine::ExportStand;
                 self.export.oeffnen(&self.sitzung.projekt, self.sitzung.ordner());
-                let ziel = PathBuf::from("/home/steven/Musik/OSYNTH/Nachtfahrt/Bounces");
+                let ziel = PathBuf::from("~/Musik/OSYNTH/Nachtfahrt/Bounces");
                 self.export.stand_vorgeben(match v {
                     "export-laeuft" => ExportStand::Laeuft(0.42),
                     "export-fertig" => ExportStand::Fertig { datei: ziel.join("Nachtfahrt.wav"), spitze_db: -0.3 },
                     "export-stems-fertig" => ExportStand::FertigMehrere { ordner: ziel.join("Nachtfahrt Stems"), dateien: (0..12).map(|i| (ziel.join(format!("{i}.wav")), -3.0)).collect() },
-                    _ => ExportStand::Fehler("Zieldatei /home/steven/Musik/OSYNTH/Nachtfahrt/Bounces/Nachtfahrt.wav lässt sich nicht schreiben: Keine Berechtigung (os error 13)".into()),
+                    _ => ExportStand::Fehler("Zieldatei ~/Musik/OSYNTH/Nachtfahrt/Bounces/Nachtfahrt.wav lässt sich nicht schreiben: Keine Berechtigung (os error 13)".into()),
                 });
             }
             Some("tempo-frage") => self.tempo_frage = Some((128.0, "Drums 128bpm.wav".into())),
             Some("oeffnen-gesperrt") => {
                 self.oeffnen_fehler = Some((
-                    PathBuf::from("/home/steven/Musik/OSYNTH/Nachtfahrt"),
+                    PathBuf::from("~/Musik/OSYNTH/Nachtfahrt"),
                     "Das Projekt ist gerade in „OSYNTH“ geöffnet (Prozess 48211, seit heute 21:14) – dort speichern oder das Programm schließen".into(),
                 ));
             }
             Some("oeffnen-fehler") => {
-                self.oeffnen_fehler = Some((PathBuf::from("/home/steven/Musik/OSYNTH/Alte Skizze"), "projekt.json ist beschädigt (Zeile 212: unerwartetes Dateiende) und es gibt keine gesicherte Version".into()));
+                self.oeffnen_fehler = Some((PathBuf::from("~/Musik/OSYNTH/Alte Skizze"), "projekt.json ist beschädigt (Zeile 212: unerwartetes Dateiende) und es gibt keine gesicherte Version".into()));
             }
             Some("meldungen") => {
                 self.melden("v15 gesichert", false);
@@ -727,18 +732,14 @@ impl App {
                     midi_aufnahme_uebernehmen(&mut self.sitzung.projekt, &spur_id, noten, regler, position, &mut self.aufnahme_lauf);
                 }
                 Ereignis::ParameterGeaendert { plugin_id, param_id, wert } => {
+                    if !wert.is_finite() {
+                        continue;
+                    }
                     // Projektzeit (OSY-107): Drehen im Fenster eines fremden Plugins ist Arbeit
                     self.zeit_plugin_bedient = true;
                     // Automation (OSY-21): ein Dreh im Plugin-Fenster kann aufgezeichnet werden
                     self.automation.plugin_wert(&self.sitzung.projekt, self.status.position, &plugin_id, param_id, wert);
-                    for k in self.sitzung.projekt.kanaele_mut() {
-                        for g in k.geraete.iter_mut().filter(|g| g.id == plugin_id) {
-                            match g.parameter.iter_mut().find(|x| x.id == param_id) {
-                                Some(x) => x.wert = wert,
-                                None => g.parameter.push(osynth_modell::Parameter { id: param_id, name: String::new(), wert }),
-                            }
-                        }
-                    }
+                    plugin_parameter_uebernehmen(&mut self.sitzung.projekt, &plugin_id, param_id, wert);
                 }
                 Ereignis::PluginZustand { plugin_id, zustand } => {
                     match self.sitzung.zustand_ablegen(&plugin_id, &zustand) {
@@ -1000,9 +1001,16 @@ impl App {
         self.insert_entfernen_wartet.clear();
         self.inspektor.projekt_zuruecksetzen();
         crate::mixer::insert_zustand_zuruecksetzen(ctx);
+        crate::eigen::sampler::zuruecksetzen(ctx);
+        crate::flex::zuruecksetzen(ctx);
+        crate::arrangement::caches_zuruecksetzen(ctx);
+        crate::steps::caches_zuruecksetzen(ctx);
+        crate::geraete::param_cache_zuruecksetzen(ctx);
+        crate::widgets::pegel_zuruecksetzen(ctx);
         self.engine_gesendet_gen = None;
         self.ungespeichert_gen = None;
         self.platte_gen_cache = None;
+        self.modell_edit_gen = self.modell_edit_gen.wrapping_add(1);
         self.demo = false;
         // Engine behält ihre Verbindung, nur die Sample-Quelle wechselt
         match &self.engine {
@@ -2055,8 +2063,19 @@ impl App {
 
     fn auswahl_bereinigen(&mut self) {
         let p = &self.sitzung.projekt;
-        self.auswahl.clips.retain(|id| b::clip(p, id).is_some());
-        self.auswahl.spuren.retain(|id| p.spur(id).is_some());
+        if self.auswahl.clips.len() > 8 {
+            let clip_ids: std::collections::HashSet<&str> =
+                p.spuren.iter().flat_map(|s| s.clips.iter().map(|c| c.id.as_str())).collect();
+            self.auswahl.clips.retain(|id| clip_ids.contains(id.as_str()));
+        } else {
+            self.auswahl.clips.retain(|id| b::clip(p, id).is_some());
+        }
+        if self.auswahl.spuren.len() > 8 {
+            let spur_ids: std::collections::HashSet<&str> = p.spuren.iter().map(|s| s.id.as_str()).collect();
+            self.auswahl.spuren.retain(|id| spur_ids.contains(id.as_str()));
+        } else {
+            self.auswahl.spuren.retain(|id| p.spur(id).is_some());
+        }
         if self.auswahl.spur.as_deref().is_some_and(|id| p.spur(id).is_none()) {
             self.auswahl.spur = self.auswahl.spuren.first().cloned();
         }
@@ -2759,6 +2778,7 @@ impl App {
                 aktionen: &mut aktionen,
                 schutz_zaehler: self.schutz_zaehler,
                 ungespeichert: self.ungespeichert_wert,
+                stand_gen: (!self.automation.schreibt()).then_some(self.verlauf.stand_gen()),
             },
         );
         // OSY-27: die Liste „Drummer“ markiert den Stil des Clips, der im Editor offen ist
@@ -2775,6 +2795,18 @@ impl App {
 
         // Arrangement
         {
+            let modell_aenderung_moeglich = ctx.input(|i| {
+                i.pointer.any_down()
+                    || i.pointer.any_released()
+                    || i.events
+                        .iter()
+                        .any(|e| matches!(e, egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::Paste(_)))
+            });
+            if modell_aenderung_moeglich {
+                self.modell_edit_gen = self.modell_edit_gen.wrapping_add(1);
+            }
+            let modell_gen = self.verlauf.stand_gen().wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ self.modell_edit_gen;
+            crate::arrangement::modell_gen_setzen(&ctx, modell_gen);
             // Projekt kurz herausnehmen, damit die Sitzung für Sample-Pfade lesbar bleibt
             let mut projekt = std::mem::replace(&mut self.sitzung.projekt, Projekt::neu("", 120.0));
             let sitzung = &self.sitzung;
@@ -2969,7 +3001,7 @@ impl App {
     /// und keine Bildvorschau etwas in Stevens echter Bibliothek an.
     fn bibliothek_starten(&mut self, normaler_start: bool) {
         if normaler_start || std::env::var_os(crate::bibliothek::UMGEBUNG).is_some_and(|v| !v.is_empty()) {
-            self.leiste.bibliothek_oeffnen(None);
+            self.leiste.bibliothek_oeffnen_hintergrund(None);
         }
     }
 
@@ -3021,6 +3053,23 @@ impl App {
     }
 }
 
+/// Übernimmt einen Plugin-Parameterwert ins Projektmodell. Verwirft nicht-endliche Werte
+/// (`NaN`/`Inf`), damit kein defektes Plugin `Projekt::als_json_geprueft()` dauerhaft blockiert.
+fn plugin_parameter_uebernehmen(projekt: &mut osynth_modell::Projekt, plugin_id: &str, param_id: u32, wert: f64) -> bool {
+    if !wert.is_finite() {
+        return false;
+    }
+    for k in projekt.kanaele_mut() {
+        for g in k.geraete.iter_mut().filter(|g| g.id == plugin_id) {
+            match g.parameter.iter_mut().find(|x| x.id == param_id) {
+                Some(x) => x.wert = wert,
+                None => g.parameter.push(osynth_modell::Parameter { id: param_id, name: String::new(), wert }),
+            }
+        }
+    }
+    true
+}
+
 /// Zeigen zwei Pfade auf denselben Ordner (auch über Verweise)?
 fn gleicher_ordner(a: &std::path::Path, b: &std::path::Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
@@ -3041,5 +3090,37 @@ mod tests_ordner {
         assert!(super::gleicher_ordner(&a, &b));
         assert!(super::gleicher_ordner(&a, &a.join(".")));
         assert!(!super::gleicher_ordner(&a, t.path()));
+    }
+
+    #[test]
+    fn plugin_parameter_uebernehmen_verwirft_nan_und_inf() {
+        let mut p = osynth_modell::Projekt::neu("Param-Guard", 120.0);
+        let sid = p.spur_hinzufuegen("S1", osynth_modell::SpurArt::Audio).id.clone();
+        p.spur_mut(&sid).unwrap().kanal.geraete.push(osynth_modell::Plugin {
+            id: "pl-1".into(),
+            format: osynth_modell::PluginFormat::Clap,
+            pfad: String::new(),
+            plugin_id: String::new(),
+            name: "Test".into(),
+            hersteller: String::new(),
+            instrument: false,
+            umgangen: false,
+            parameter: Vec::new(),
+            makros: Vec::new(),
+            zustand: None,
+            sidechain: Vec::new(),
+            eigen: None,
+        });
+        assert!(!super::plugin_parameter_uebernehmen(&mut p, "pl-1", 1, f64::NAN));
+        assert!(!super::plugin_parameter_uebernehmen(&mut p, "pl-1", 2, f64::INFINITY));
+        assert!(!super::plugin_parameter_uebernehmen(&mut p, "pl-1", 3, f64::NEG_INFINITY));
+        assert!(super::plugin_parameter_uebernehmen(&mut p, "pl-1", 4, 0.5));
+        // Nach gültigem Wert darf ein anschließendes NaN den gespeicherten Wert nicht überschreiben
+        assert!(!super::plugin_parameter_uebernehmen(&mut p, "pl-1", 4, f64::NAN));
+        assert!(p.als_json_geprueft().is_ok(), "Projekt muss speicherbar bleiben");
+        let params = &p.spur(&sid).unwrap().kanal.geraete[0].parameter;
+        assert_eq!(params.len(), 1);
+        assert_eq!(params[0].id, 4);
+        assert_eq!(params[0].wert, 0.5);
     }
 }

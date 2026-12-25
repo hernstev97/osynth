@@ -49,6 +49,17 @@ impl Allpass1 {
         self.verz.lesen_ganz(verzoegerung)
     }
 
+    /// O(1)-Stille-Fortschritt für den Ringpuffer (blockgrößen-invariant).
+    #[inline]
+    pub fn stille_vorruecken(&mut self, n: usize) {
+        self.verz.stille_vorruecken(n);
+    }
+
+    #[inline]
+    pub fn markieren_unrein(&mut self) {
+        self.verz.markieren_unrein();
+    }
+
     pub fn zuruecksetzen(&mut self) {
         self.verz.zuruecksetzen();
     }
@@ -96,6 +107,11 @@ impl AllpassBiquad1 {
         self.x1 = x;
         self.y1 = y;
         y
+    }
+
+    #[inline]
+    pub fn still(&self) -> bool {
+        self.x1.abs() < 1e-18 && self.y1.abs() < 1e-18
     }
 
     pub fn zuruecksetzen(&mut self) {
@@ -158,6 +174,11 @@ impl AllpassBiquad2 {
         self.ic1 = bereinigen(2.0 * v1 - self.ic1);
         self.ic2 = bereinigen(2.0 * v2 - self.ic2);
         bereinigen(x - 2.0 * self.k * v1)
+    }
+
+    #[inline]
+    pub fn still(&self) -> bool {
+        self.ic1.abs() < 1e-18 && self.ic2.abs() < 1e-18
     }
 
     pub fn zuruecksetzen(&mut self) {
@@ -271,6 +292,20 @@ impl DiffusorKette4 {
         x
     }
 
+    #[inline]
+    pub fn stille_vorruecken(&mut self, n: usize) {
+        for s in &mut self.stufen {
+            s.stille_vorruecken(n);
+        }
+    }
+
+    #[inline]
+    pub fn markieren_unrein(&mut self) {
+        for s in &mut self.stufen {
+            s.markieren_unrein();
+        }
+    }
+
     pub fn zuruecksetzen(&mut self) {
         for s in &mut self.stufen {
             s.zuruecksetzen();
@@ -379,6 +414,18 @@ impl BarberpoleKette {
     #[inline]
     pub fn blenden(&self) -> &[f64; BARBERPOLE_STUFEN] {
         &self.blenden
+    }
+
+    #[inline]
+    pub fn still(&self) -> bool {
+        self.stufen.iter().all(|s| s.still())
+    }
+
+    /// Leert nur die Filterzustände (bewahrt Epochen für nahtlose Umlauf-Fortsetzung).
+    pub fn zustand_leeren(&mut self) {
+        for s in &mut self.stufen {
+            s.zuruecksetzen();
+        }
     }
 
     pub fn zuruecksetzen(&mut self) {

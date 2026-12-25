@@ -328,6 +328,36 @@ impl Faltung {
         self.t_pos = 0;
         self.x_pos = 0;
     }
+
+    /// Zustand auf exact 0 leeren, aber Blockposition `pos` behalten (für blockgrößen-invarianten Stille-Übergang).
+    pub fn leise_leeren(&mut self) {
+        for c in 0..2 {
+            self.ein[c].fill(0.0);
+            self.trocken[c].fill(0.0);
+        }
+        self.x.fill(NULL);
+        self.aus.fill(0.0);
+        self.t_pos = 0;
+        self.x_pos = 0;
+    }
+
+    /// O(1)-Fortschritt der Blockposition `pos` über `n` stille Samples bei leeren Puffern (bitgleich).
+    #[inline]
+    pub fn vorruecken_stille(&mut self, n: usize) {
+        if n == 0 {
+            return;
+        }
+        let p = self.p;
+        if self.pos + n <= p {
+            self.pos += n;
+        } else {
+            self.pos = ((self.pos + n - 1) % p) + 1;
+        }
+    }
+
+    pub fn teillaenge_p(&self) -> usize {
+        self.p
+    }
 }
 
 #[cfg(test)]
