@@ -4,6 +4,9 @@
 //! Alles hier läuft außerhalb des Audio-Threads (beim Laden oder im Zahnrad-Menü).
 //! Verfahren entsprechen den Annahmen `(A)` in `docs/sampler-recherche.md` Abschnitt 3.
 use osynth_modell::{LoopModus, SliceArt, SliceRaster};
+use rustfft::{Fft, FftPlanner, num_complex::Complex};
+use std::cell::RefCell;
+use std::sync::{Arc, OnceLock};
 
 /// Ergebnis einer „Optimiert“-Analyse.
 #[derive(Clone, Debug, PartialEq)]
@@ -137,62 +140,203 @@ pub fn tonhoehe_erkennen(l: &[f32], r: &[f32], sr: u32, start_norm: f64, ende_no
         let w_k = verfuegbar - tau_max_k;
         return yin_fenster(l, r, a, w_k, tau_min, tau_max_k, sr_f);
     }
-    // Bis zu 3 Fenster über den Kernbereich mitteln / bestes wählen
+    // Bis zu 3 Fenster über den Kernbereich mitteln / bestes wählen (Puffer thread-lokal wiederverwendet,
+    // und die 2. FFT der ersten beiden Fenster wird in eine einzige komplexe FFT gepackt!).
     let schritt = ((b - fenster_start - w - tau_max) / 3).max(1);
-    let mut beste: Option<(f64, f64)> = None; // (cmndf_min, freq_hz)
+    let mut starts = [0usize; 3];
+    let mut n_fenster = 0usize;
     for k in 0..3 {
         let pos = fenster_start + k * schritt;
         if pos + w + tau_max > b {
             break;
         }
-        if let Some((guete, hz)) = yin_fenster_roh(l, r, pos, w, tau_min, tau_max, sr_f) {
-            if beste.is_none_or(|(bg, _)| guete < bg) {
-                beste = Some((guete, hz));
-            }
-        }
+        starts[n_fenster] = pos;
+        n_fenster += 1;
     }
+    if n_fenster == 0 {
+        return None;
+    }
+    let beste = YIN_ARBEIT.with(|cell| {
+        let mut arbeit = cell.borrow_mut();
+        yin_fenster_mehrfach(l, r, &starts[..n_fenster], w, tau_min, tau_max, sr_f, &mut arbeit)
+    });
     let (_, hz) = beste?;
     hz_zu_midi_cent(hz)
 }
 
 fn yin_fenster(l: &[f32], r: &[f32], start: usize, w: usize, tau_min: usize, tau_max: usize, sr: f64) -> Option<(u8, f64)> {
-    let (_, hz) = yin_fenster_roh(l, r, start, w, tau_min, tau_max, sr)?;
+    let (_, hz) = YIN_ARBEIT.with(|cell| {
+        let mut arbeit = cell.borrow_mut();
+        yin_fenster_roh(l, r, start, w, tau_min, tau_max, sr, &mut arbeit)
+    })?;
     hz_zu_midi_cent(hz)
 }
 
-fn yin_fenster_roh(l: &[f32], r: &[f32], start: usize, w: usize, tau_min: usize, tau_max: usize, sr: f64) -> Option<(f64, f64)> {
-    if tau_max <= tau_min + 2 || w < 32 {
-        return None;
-    }
-    // Mono-Ausschnitt extrahieren (einmalig)
-    let gesamt = w + tau_max + 1;
-    let mut x = Vec::with_capacity(gesamt);
-    let mut energie = 0.0f64;
-    for i in 0..gesamt {
-        let v = mono_wert(l, r, start + i) as f64;
-        energie += v * v;
-        x.push(v);
-    }
-    if energie / (gesamt as f64) < 1e-8 {
-        return None;
-    }
-    let mut d = vec![0.0f64; tau_max + 1];
-    for tau in 1..=tau_max {
-        let mut s = 0.0;
-        for j in 0..w {
-            let diff = x[j] - x[j + tau];
-            s += diff * diff;
+/// Thread-lokal wiederverwendete Arbeitspuffer für Offline-YIN (spart wiederholte Groß-Allokationen).
+#[derive(Default)]
+struct YinArbeit {
+    x: Vec<f64>,
+    pref: Vec<f64>,
+    pref2: Vec<f64>,
+    d: Vec<f64>,
+    cmnd: Vec<f64>,
+    fft_buf: Vec<Complex<f64>>,
+    fft_buf2: Vec<Complex<f64>>,
+    fft_scratch: Vec<Complex<f64>>,
+}
+
+thread_local! {
+    static YIN_ARBEIT: RefCell<YinArbeit> = RefCell::new(YinArbeit::default());
+}
+
+/// Feste Auswahl glatter `2^a * 3^b`-FFT-Längen (bis zu 44 % kleiner als nächste Zweierpotenz,
+/// z. B. 3072 statt 4096 bei 48 kHz und 4608 statt 8192 bei 96 kHz; `rustfft` nutzt schnelle Radix-2/3-Kerne).
+const YIN_FFT_GROESSEN: [usize; 14] = [
+    256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096, 4608, 6144, 8192, 12288, 16384,
+];
+
+#[inline]
+fn yin_fft_laenge(min_n: usize) -> usize {
+    for &g in &YIN_FFT_GROESSEN {
+        if g >= min_n {
+            return g;
         }
-        d[tau] = s;
     }
-    // Kumulativ normierte Differenzfunktion (CMNDF)
-    let mut cmnd = vec![1.0f64; tau_max + 1];
+    min_n.next_power_of_two()
+}
+
+/// Gecachter Vorwärts-FFT-Plan für glatte `2^a * 3^b`-Längen (thread-sicher, einmalig geplant).
+fn yin_fft_plan(n_fft: usize) -> Arc<dyn Fft<f64>> {
+    static PLAENE: [OnceLock<Arc<dyn Fft<f64>>>; YIN_FFT_GROESSEN.len()] = [const { OnceLock::new() }; YIN_FFT_GROESSEN.len()];
+    if let Some(idx) = YIN_FFT_GROESSEN.iter().position(|&g| g == n_fft) {
+        PLAENE[idx]
+            .get_or_init(|| FftPlanner::<f64>::new().plan_fft_forward(n_fft))
+            .clone()
+    } else {
+        FftPlanner::<f64>::new().plan_fft_forward(n_fft)
+    }
+}
+
+/// Entpackt `Z = FFT(a + i·b)` in-place zu `C[m] = A[m] · B[m]*`.
+#[inline]
+fn yin_spektrum_kreuzleistung(fft_buf: &mut [Complex<f64>]) {
+    let n_fft = fft_buf.len();
+    let half = n_fft / 2;
+    let z0 = fft_buf[0];
+    fft_buf[0] = Complex::new(z0.re * z0.im, 0.0);
+    let zh = fft_buf[half];
+    fft_buf[half] = Complex::new(zh.re * zh.im, 0.0);
+    for m in 1..half {
+        let q = n_fft - m;
+        let p = fft_buf[m];
+        let r = fft_buf[q];
+        let a_re = 0.5 * (p.re + r.re);
+        let a_im = 0.5 * (p.im - r.im);
+        let b_re = 0.5 * (p.im + r.im);
+        let b_im = 0.5 * (r.re - p.re);
+        let c_re = a_re * b_re + a_im * b_im;
+        let c_im = a_im * b_re - a_re * b_im;
+        fft_buf[m] = Complex::new(c_re, c_im);
+        fft_buf[q] = Complex::new(c_re, -c_im);
+    }
+}
+
+/// Berechnet die exakte YIN-Differenzfunktion `d[tau] = sum_{j=0}^{w-1} (x[j] - x[j+tau])^2`
+/// für `tau = 1..=tau_max` in O(N log N) mittels Präfix-Energie + 2 gepackten reellen FFTs:
+/// `d(tau) = E(0) + E(tau) - 2·r(tau)`. Mathematisch identisch zur Direktsumme (< 1e-10).
+fn yin_differenz_berechnen(x: &[f64], pref: &[f64], w: usize, tau_max: usize, d: &mut Vec<f64>, fft_buf: &mut Vec<Complex<f64>>, fft_scratch: &mut Vec<Complex<f64>>) {
+    d.clear();
+    d.resize(tau_max + 1, 0.0);
+
+    // Für sehr kleine Fenster ist die Direktsumme schneller als eine FFT
+    if tau_max * w < 4096 {
+        for tau in 1..=tau_max {
+            let mut s = 0.0;
+            for j in 0..w {
+                let diff = x[j] - x[j + tau];
+                s += diff * diff;
+            }
+            d[tau] = s;
+        }
+        return;
+    }
+
+    let n_fft = yin_fft_laenge(w + tau_max);
+    let plan = yin_fft_plan(n_fft);
+    fft_buf.resize(n_fft, Complex::new(0.0, 0.0));
+    let scratch_len = plan.get_inplace_scratch_len();
+    if fft_scratch.len() < scratch_len {
+        fft_scratch.resize(scratch_len, Complex::new(0.0, 0.0));
+    }
+
+    let b_len = w + tau_max;
+    for j in 0..w {
+        fft_buf[j] = Complex::new(x[j], x[j]);
+    }
+    for j in w..b_len {
+        fft_buf[j] = Complex::new(0.0, x[j]);
+    }
+    fft_buf[b_len..n_fft].fill(Complex::new(0.0, 0.0));
+
+    plan.process_with_scratch(&mut fft_buf[..n_fft], &mut fft_scratch[..scratch_len]);
+    yin_spektrum_kreuzleistung(&mut fft_buf[..n_fft]);
+    plan.process_with_scratch(&mut fft_buf[..n_fft], &mut fft_scratch[..scratch_len]);
+
+    let inv_n = 1.0 / n_fft as f64;
+    let e0 = pref[w];
+    for tau in 1..=tau_max {
+        let e_tau = pref[w + tau] - pref[tau];
+        let r_tau = fft_buf[tau].re * inv_n;
+        d[tau] = (e0 + e_tau - 2.0 * r_tau).max(0.0);
+    }
+}
+
+/// Extrahiert Mono-Ausschnitt & kumulative Energie-Präfixsumme; liefert `false` bei Stille.
+fn yin_ausschnitt_laden(l: &[f32], r: &[f32], start: usize, gesamt: usize, x: &mut Vec<f64>, pref: &mut Vec<f64>) -> bool {
+    x.clear();
+    x.reserve(gesamt);
+    pref.clear();
+    pref.reserve(gesamt + 1);
+    pref.push(0.0);
+    let mut energie = 0.0f64;
+    if start + gesamt <= l.len() && l.len() == r.len() && l.as_ptr() == r.as_ptr() {
+        for &raw in &l[start..start + gesamt] {
+            let v = if raw.is_finite() { raw as f64 } else { 0.0 };
+            energie += v * v;
+            x.push(v);
+            pref.push(energie);
+        }
+    } else if start + gesamt <= l.len() && start + gesamt <= r.len() {
+        let sl = &l[start..start + gesamt];
+        let sr_s = &r[start..start + gesamt];
+        for i in 0..gesamt {
+            let a = if sl[i].is_finite() { sl[i] } else { 0.0 };
+            let b = if sr_s[i].is_finite() { sr_s[i] } else { 0.0 };
+            let v = (0.5 * (a + b)) as f64;
+            energie += v * v;
+            x.push(v);
+            pref.push(energie);
+        }
+    } else {
+        for i in 0..gesamt {
+            let v = mono_wert(l, r, start + i) as f64;
+            energie += v * v;
+            x.push(v);
+            pref.push(energie);
+        }
+    }
+    energie / (gesamt as f64) >= 1e-8
+}
+
+/// Berechnet CMNDF + parabolische Interpolation aus fertigem `d[1..=tau_max]`.
+fn yin_auswerten_d(d: &[f64], cmnd: &mut Vec<f64>, tau_min: usize, tau_max: usize, sr: f64) -> Option<(f64, f64)> {
+    cmnd.clear();
+    cmnd.resize(tau_max + 1, 1.0);
     let mut lauf = 0.0;
     for tau in 1..=tau_max {
         lauf += d[tau];
         cmnd[tau] = if lauf > 1e-18 { d[tau] * tau as f64 / lauf } else { 1.0 };
     }
-    // Erstes lokales Minimum unter Schwelle 0,20 suchen (vermeidet Sub-Oktav-Fehler)
     let schwelle = 0.20;
     let mut best_tau = None;
     let mut t = tau_min;
@@ -208,7 +352,6 @@ fn yin_fenster_roh(l: &[f32], r: &[f32], start: usize, w: usize, tau_min: usize,
     }
     let tau = best_tau?;
     let guete = cmnd[tau];
-    // Parabolische Interpolation um `tau`
     let genau = if tau > 1 && tau < tau_max {
         let s0 = cmnd[tau - 1];
         let s1 = cmnd[tau];
@@ -218,10 +361,146 @@ fn yin_fenster_roh(l: &[f32], r: &[f32], start: usize, w: usize, tau_min: usize,
     } else {
         tau as f64
     };
-    if genau <= 0.0 {
+    if genau <= 0.0 { None } else { Some((guete, sr / genau)) }
+}
+
+/// Wertet 1–3 YIN-Fenster gleicher Größe aus und packt die 2. FFT zweier Fenster zusammen
+/// (`FFT(C0 + i·C1) = r0 + i·r1` — 5 statt 6 FFTs für 3 Fenster, mathematisch exakt!).
+fn yin_fenster_mehrfach(
+    l: &[f32],
+    r: &[f32],
+    starts: &[usize],
+    w: usize,
+    tau_min: usize,
+    tau_max: usize,
+    sr: f64,
+    arbeit: &mut YinArbeit,
+) -> Option<(f64, f64)> {
+    if tau_max <= tau_min + 2 || w < 32 {
         return None;
     }
-    Some((guete, sr / genau))
+    if starts.len() == 1 || tau_max * w < 4096 {
+        let mut beste: Option<(f64, f64)> = None;
+        for &st in starts {
+            if let Some((g, hz)) = yin_fenster_roh(l, r, st, w, tau_min, tau_max, sr, arbeit) {
+                if beste.is_none_or(|(bg, _)| g < bg) {
+                    beste = Some((g, hz));
+                }
+            }
+        }
+        return beste;
+    }
+
+    let gesamt = w + tau_max + 1;
+    let b_len = w + tau_max;
+    let n_fft = yin_fft_laenge(b_len);
+    let plan = yin_fft_plan(n_fft);
+    let scratch_len = plan.get_inplace_scratch_len();
+    if arbeit.fft_scratch.len() < scratch_len {
+        arbeit.fft_scratch.resize(scratch_len, Complex::new(0.0, 0.0));
+    }
+    arbeit.fft_buf.resize(n_fft, Complex::new(0.0, 0.0));
+    arbeit.fft_buf2.resize(n_fft, Complex::new(0.0, 0.0));
+    arbeit.d.resize(tau_max + 1, 0.0);
+
+    let inv_n = 1.0 / n_fft as f64;
+    let mut beste: Option<(f64, f64)> = None;
+    let mut idx = 0usize;
+    while idx < starts.len() {
+        // Versuche ein Paar aktiver Fenster zu bündeln (2 Vorwärts-FFTs + 1 gemeinsame Rück-FFT = 3 statt 4)
+        let ok0 = yin_ausschnitt_laden(l, r, starts[idx], gesamt, &mut arbeit.x, &mut arbeit.pref);
+        if !ok0 {
+            idx += 1;
+            continue;
+        }
+        for j in 0..w {
+            arbeit.fft_buf[j] = Complex::new(arbeit.x[j], arbeit.x[j]);
+        }
+        for j in w..b_len {
+            arbeit.fft_buf[j] = Complex::new(0.0, arbeit.x[j]);
+        }
+        arbeit.fft_buf[b_len..n_fft].fill(Complex::new(0.0, 0.0));
+        plan.process_with_scratch(&mut arbeit.fft_buf[..n_fft], &mut arbeit.fft_scratch[..scratch_len]);
+        yin_spektrum_kreuzleistung(&mut arbeit.fft_buf[..n_fft]);
+
+        if idx + 1 < starts.len() && yin_ausschnitt_laden(l, r, starts[idx + 1], gesamt, &mut arbeit.x, &mut arbeit.pref2) {
+            for j in 0..w {
+                arbeit.fft_buf2[j] = Complex::new(arbeit.x[j], arbeit.x[j]);
+            }
+            for j in w..b_len {
+                arbeit.fft_buf2[j] = Complex::new(0.0, arbeit.x[j]);
+            }
+            arbeit.fft_buf2[b_len..n_fft].fill(Complex::new(0.0, 0.0));
+            plan.process_with_scratch(&mut arbeit.fft_buf2[..n_fft], &mut arbeit.fft_scratch[..scratch_len]);
+            yin_spektrum_kreuzleistung(&mut arbeit.fft_buf2[..n_fft]);
+
+            // C0 + i * C1 -> nach FFT: Re = N * r0, Im = N * r1 (beide Kreuzkorrelationen sind rein reell!)
+            for m in 0..n_fft {
+                let c0 = arbeit.fft_buf[m];
+                let c1 = arbeit.fft_buf2[m];
+                arbeit.fft_buf[m] = Complex::new(c0.re - c1.im, c0.im + c1.re);
+            }
+            plan.process_with_scratch(&mut arbeit.fft_buf[..n_fft], &mut arbeit.fft_scratch[..scratch_len]);
+
+            let e0_a = arbeit.pref[w];
+            for tau in 1..=tau_max {
+                let e_tau = arbeit.pref[w + tau] - arbeit.pref[tau];
+                arbeit.d[tau] = (e0_a + e_tau - 2.0 * (arbeit.fft_buf[tau].re * inv_n)).max(0.0);
+            }
+            if let Some((g, hz)) = yin_auswerten_d(&arbeit.d, &mut arbeit.cmnd, tau_min, tau_max, sr) {
+                if beste.is_none_or(|(bg, _)| g < bg) {
+                    beste = Some((g, hz));
+                }
+            }
+
+            let e0_b = arbeit.pref2[w];
+            for tau in 1..=tau_max {
+                let e_tau = arbeit.pref2[w + tau] - arbeit.pref2[tau];
+                arbeit.d[tau] = (e0_b + e_tau - 2.0 * (arbeit.fft_buf[tau].im * inv_n)).max(0.0);
+            }
+            if let Some((g, hz)) = yin_auswerten_d(&arbeit.d, &mut arbeit.cmnd, tau_min, tau_max, sr) {
+                if beste.is_none_or(|(bg, _)| g < bg) {
+                    beste = Some((g, hz));
+                }
+            }
+            idx += 2;
+        } else {
+            plan.process_with_scratch(&mut arbeit.fft_buf[..n_fft], &mut arbeit.fft_scratch[..scratch_len]);
+            let e0_a = arbeit.pref[w];
+            for tau in 1..=tau_max {
+                let e_tau = arbeit.pref[w + tau] - arbeit.pref[tau];
+                arbeit.d[tau] = (e0_a + e_tau - 2.0 * (arbeit.fft_buf[tau].re * inv_n)).max(0.0);
+            }
+            if let Some((g, hz)) = yin_auswerten_d(&arbeit.d, &mut arbeit.cmnd, tau_min, tau_max, sr) {
+                if beste.is_none_or(|(bg, _)| g < bg) {
+                    beste = Some((g, hz));
+                }
+            }
+            idx += 1;
+        }
+    }
+    beste
+}
+
+fn yin_fenster_roh(
+    l: &[f32],
+    r: &[f32],
+    start: usize,
+    w: usize,
+    tau_min: usize,
+    tau_max: usize,
+    sr: f64,
+    arbeit: &mut YinArbeit,
+) -> Option<(f64, f64)> {
+    if tau_max <= tau_min + 2 || w < 32 {
+        return None;
+    }
+    let gesamt = w + tau_max + 1;
+    if !yin_ausschnitt_laden(l, r, start, gesamt, &mut arbeit.x, &mut arbeit.pref) {
+        return None;
+    }
+    yin_differenz_berechnen(&arbeit.x, &arbeit.pref, w, tau_max, &mut arbeit.d, &mut arbeit.fft_buf, &mut arbeit.fft_scratch);
+    yin_auswerten_d(&arbeit.d, &mut arbeit.cmnd, tau_min, tau_max, sr)
 }
 
 fn hz_zu_midi_cent(hz: f64) -> Option<(u8, f64)> {
@@ -457,5 +736,40 @@ mod tests {
             })
             .collect();
         assert!(loop_suchen(&x, &x, sr, 0.0, 1.0).is_none());
+    }
+
+    #[test]
+    fn yin_fft_differenz_identisch_zur_direktsumme() {
+        for &(w, tau_max) in &[(1456usize, 1200usize), (2048, 2400), (513, 333)] {
+            let gesamt = w + tau_max + 1;
+            let x: Vec<f64> = (0..gesamt)
+                .map(|i| {
+                    let t = i as f64 / 48_000.0;
+                    (TAU * 137.3 * t).sin() * 0.5 + (TAU * 274.6 * t).cos() * 0.25 + ((i * 37) % 19) as f64 * 0.01
+                })
+                .collect();
+            let mut pref = Vec::with_capacity(gesamt + 1);
+            pref.push(0.0);
+            let mut e = 0.0;
+            for &v in &x {
+                e += v * v;
+                pref.push(e);
+            }
+            let mut d_fft = Vec::new();
+            let mut buf = Vec::new();
+            let mut scratch = Vec::new();
+            yin_differenz_berechnen(&x, &pref, w, tau_max, &mut d_fft, &mut buf, &mut scratch);
+
+            let mut max_diff = 0.0f64;
+            for tau in 1..=tau_max {
+                let mut ref_s = 0.0;
+                for j in 0..w {
+                    let diff = x[j] - x[j + tau];
+                    ref_s += diff * diff;
+                }
+                max_diff = max_diff.max((d_fft[tau] - ref_s).abs());
+            }
+            assert!(max_diff < 1e-10, "FFT-YIN weicht für w={w}, tau_max={tau_max} ab: {max_diff:e}");
+        }
     }
 }
