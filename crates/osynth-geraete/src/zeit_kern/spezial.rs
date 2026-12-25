@@ -70,9 +70,28 @@ impl HilbertFreqShifter {
         self.schritt(l, r, shift_hz, breite.clamp(0.0, 1.0) * FRAC_PI_2)
     }
 
-    pub fn zuruecksetzen(&mut self) {
+    /// O(1)-Phasenfortschritt über `n` stille Samples (bewahrt Oszillatorphase).
+    #[inline]
+    pub fn vorruecken_stille(&mut self, n: usize, shift_hz: f64) {
+        if n > 0 {
+            let f = if shift_hz.is_finite() { shift_hz.clamp(-2000.0, 2000.0) } else { 0.0 };
+            self.phase = (self.phase + (f / self.abtastrate) * n as f64).rem_euclid(1.0);
+        }
+    }
+
+    #[inline]
+    pub fn still(&self) -> bool {
+        self.hilbert[0].still() && self.hilbert[1].still()
+    }
+
+    /// Leert die Hilbert-Filterzustände, bewahrt aber die Oszillatorphase.
+    pub fn filter_leeren(&mut self) {
         self.hilbert[0].zuruecksetzen();
         self.hilbert[1].zuruecksetzen();
+    }
+
+    pub fn zuruecksetzen(&mut self) {
+        self.filter_leeren();
         self.phase = 0.0;
     }
 }

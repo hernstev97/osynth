@@ -161,6 +161,8 @@ pub struct Zwischenspitze {
     h: Letzte<f64, KERN>,
     /// welche Fassung der Summe dieser Rechner rechnet (gefragt beim Anlegen)
     satz: Befehlssatz,
+    /// Obere L1-Norm-Schranke `max_p Σ|tab[j][p]|` (mit Sicherheitsrand): garantiert `schritt(x) <= l1_schranke * max(|h|)`
+    l1_schranke: f64,
 }
 
 impl Default for Zwischenspitze {
@@ -171,7 +173,19 @@ impl Default for Zwischenspitze {
 
 impl Zwischenspitze {
     pub fn neu() -> Zwischenspitze {
-        Zwischenspitze { tab: tabelle(), h: Letzte::neu(), satz: Befehlssatz::erkennen() }
+        let tab = tabelle();
+        let mut l1_max = 1.0f64;
+        for p in 0..7 {
+            let l1: f64 = tab.iter().map(|z| z[p].abs()).sum();
+            l1_max = l1_max.max(l1);
+        }
+        Zwischenspitze { tab, h: Letzte::neu(), satz: Befehlssatz::erkennen(), l1_schranke: l1_max * (1.0 + 1.0e-5) }
+    }
+
+    /// Exakte L1-Schranke: `|Σ tab[j][p] · h[j]| <= l1_schranke() * max_{0..12}(|h[j]|)`
+    #[inline]
+    pub fn l1_schranke(&self) -> f64 {
+        self.l1_schranke
     }
 
     #[inline]
@@ -312,6 +326,8 @@ pub struct Langspitze {
     h: Letzte<f32, KERN_LANG>,
     /// welche Fassung der Summe dieser Rechner rechnet (gefragt beim Anlegen)
     satz: Befehlssatz,
+    /// Exakte L1-Schranke `max_p Σ|tab[j][p]| · (1 + 1e-5)`: garantiert `schritt(x) <= l1_schranke * max(|h|)`
+    l1_schranke: f64,
 }
 
 impl Default for Langspitze {
@@ -325,6 +341,7 @@ impl Langspitze {
         const BETA: f64 = 8.0;
         let i0b = bessel_i0(BETA);
         let mut tab = [[0.0f32; 8]; KERN_LANG];
+        let mut l1_max = 1.0f64;
         for p in 0..7 {
             let lage = (p + 1) as f64 / 8.0;
             let mut kern = [0.0f64; KERN_LANG];
@@ -336,11 +353,21 @@ impl Langspitze {
                 *k = sinc * bessel_i0(BETA * (1.0 - r * r).max(0.0).sqrt()) / i0b;
                 summe += *k;
             }
+            let mut l1 = 0.0f64;
             for (j, k) in kern.iter().enumerate() {
-                tab[j][p] = (k / summe) as f32;
+                let v = (k / summe) as f32;
+                tab[j][p] = v;
+                l1 += (v as f64).abs();
             }
+            l1_max = l1_max.max(l1);
         }
-        Langspitze { tab, h: Letzte::neu(), satz: Befehlssatz::erkennen() }
+        Langspitze { tab, h: Letzte::neu(), satz: Befehlssatz::erkennen(), l1_schranke: l1_max * (1.0 + 1.0e-5) }
+    }
+
+    /// Exakte L1-Schranke: `schritt(x) <= l1_schranke() * max_{0..64}(|h[j]|)`
+    #[inline]
+    pub fn l1_schranke(&self) -> f64 {
+        self.l1_schranke
     }
 
     /// Ein Sample; liefert die größte Spitze (linear, ≥ 0) im Stück ab `x[n − 32]`: das Sample

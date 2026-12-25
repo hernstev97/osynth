@@ -80,6 +80,8 @@ pub struct Chorus {
     korr_a: f64,
     sample_zaehler: u64,
     koeff_schmutzig: bool,
+    hat_signal: bool,
+    stille_proben: u32,
 }
 
 impl Chorus {
@@ -113,6 +115,8 @@ impl Chorus {
             korr_a: 1.0 - (-1.0 / (0.080 * sr)).exp(),
             sample_zaehler: 0,
             koeff_schmutzig: true,
+            hat_signal: false,
+            stille_proben: 0,
         };
         c.ziele_aktualisieren();
         c.einrasten();
@@ -146,6 +150,64 @@ impl Chorus {
         self.wet_hp[0].setzen(hp, 0.707, self.sr);
         self.wet_hp[1].setzen(hp, 0.707, self.sr);
         self.koeff_schmutzig = false;
+    }
+
+    #[inline]
+    fn rampe_ruht(&self) -> bool {
+        !self.g_dry.laeuft()
+            && !self.g_wet.laeuft()
+            && !self.g_tiefe.laeuft()
+            && !self.g_verz_ms.laeuft()
+            && !self.g_phase.laeuft()
+            && !self.g_feedback.laeuft()
+            && !self.g_ausgang.laeuft()
+    }
+
+    #[inline]
+    fn stille_vorruecken(&mut self, anzahl: usize, rate_hz: f64) {
+        if anzahl == 0 {
+            return;
+        }
+        self.sample_zaehler = self.sample_zaehler.wrapping_add(anzahl as u64);
+        self.lfo.weiter_n(rate_hz, self.sr, anzahl);
+        let fast_ens_hz = (rate_hz * 8.5).clamp(4.8, 6.8);
+        self.ens_lfo.weiter_n(rate_hz, fast_ens_hz, self.sr, anzahl);
+        if self.einstellung.charakter == ChorusCharakter::Tape {
+            self.tape.vorruecken_stille(anzahl);
+        }
+        self.verz[0].stille_vorruecken(anzahl);
+        self.verz[1].stille_vorruecken(anzahl);
+    }
+
+    #[inline]
+    fn stille_lfo_anzeige(&self) -> [f32; 4] {
+        let phase_off = self.g_phase.wert();
+        let mut out = [0.0f32; 4];
+        match self.einstellung.modus {
+            ChorusModus::Klassisch => {
+                let ml = self.lfo.wert(LfoWelle::Sinus, 0.0);
+                let mr = self.lfo.wert(LfoWelle::Sinus, phase_off);
+                letzl(&mut out, [ml, mr, 0.0, 0.0]);
+            }
+            ChorusModus::Ensemble => {
+                let vl = self.ens_lfo.werte(0.24, 0.0);
+                let vr = self.ens_lfo.werte(0.24, phase_off);
+                letzl(&mut out, [vl[0], vl[1], vl[2], vr[0]]);
+            }
+            ChorusModus::Dimension => {
+                let m0 = self.lfo.wert(LfoWelle::Dreieck, 0.0);
+                let m1 = self.lfo.wert(LfoWelle::Dreieck, 0.5);
+                let m2 = self.lfo.wert(LfoWelle::Dreieck, 0.25 + phase_off * 0.5);
+                let m3 = self.lfo.wert(LfoWelle::Dreieck, 0.75 + phase_off * 0.5);
+                letzl(&mut out, [m0, m1, m2, m3]);
+            }
+            ChorusModus::JunoBbd => {
+                let ml = self.lfo.wert(LfoWelle::Dreieck, 0.0);
+                let mr = self.lfo.wert(LfoWelle::Dreieck, phase_off.max(0.25));
+                letzl(&mut out, [ml, mr, -ml, -mr]);
+            }
+        }
+        out
     }
 }
 
@@ -191,14 +253,45 @@ impl Geraet for Chorus {
         let mut wet_max_r = 0.0f32;
         let mut letzte_lfo = [0.0f32; 4];
 
-        for i in 0..n {
+        let mut start = 0usize;
+        if !self.hat_signal && self.rampe_ruht() {
+            if self.koeff_schmutzig {
+                self.koeffizienten_anwenden();
+            }
+            while start < n && l[start] == 0.0 && r[start] == 0.0 {
+                start += 1;
+            }
+            if start > 0 {
+                self.stille_vorruecken(start, rate_hz);
+            }
+            if start == n {
+                let lfo_a = self.stille_lfo_anzeige();
+                let az = &anzeige.chorus;
+                for k in 0..4 {
+                    az.lfo_pos[k].setzen(lfo_a[k]);
+                }
+                az.korrelation.setzen(1.0);
+                az.aktiv.store(false, Ordering::Relaxed);
+                return;
+            }
+            self.hat_signal = true;
+            self.stille_proben = 0;
+        }
+        self.verz[0].markieren_unrein();
+        self.verz[1].markieren_unrein();
+
+        let stille_schwelle = (MAX_VERZ_S * self.sr).ceil() as u32 + 64;
+        let mut i = start;
+        while i < n {
             if self.koeff_schmutzig {
                 self.koeffizienten_anwenden();
             }
             self.sample_zaehler = self.sample_zaehler.wrapping_add(1);
 
-            let in_l = bereinigen(l[i] as f64);
-            let in_r = bereinigen(r[i] as f64);
+            let roh_l = l[i];
+            let roh_r = r[i];
+            let in_l = bereinigen(roh_l as f64);
+            let in_r = bereinigen(roh_r as f64);
 
             let dry_g = self.g_dry.weiter();
             let wet_g = self.g_wet.weiter();
@@ -323,8 +416,64 @@ impl Geraet for Chorus {
             self.korr_xx = bereinigen(self.korr_xx + self.korr_a * (yl * yl - self.korr_xx));
             self.korr_yy = bereinigen(self.korr_yy + self.korr_a * (yr * yr - self.korr_yy));
 
-            l[i] = yl as f32;
-            r[i] = yr as f32;
+            let out_l = yl as f32;
+            let out_r = yr as f32;
+            l[i] = out_l;
+            r[i] = out_r;
+
+            if roh_l == 0.0
+                && roh_r == 0.0
+                && out_l == 0.0
+                && out_r == 0.0
+                && fl.abs() < 1e-18
+                && fr.abs() < 1e-18
+            {
+                self.stille_proben = self.stille_proben.saturating_add(1);
+                if self.stille_proben >= stille_schwelle
+                    && self.rampe_ruht()
+                    && self.wet_hp[0].still()
+                    && self.wet_hp[1].still()
+                    && self.juno_lp[0].still()
+                    && self.juno_lp[1].still()
+                    && self.bbd.still()
+                    && self.tape.still()
+                    && self.fb_lim.still()
+                    && self.korr_xx < 1e-18
+                    && self.korr_yy < 1e-18
+                {
+                    self.fb_zustand = [0.0; 2];
+                    self.wet_hp[0].zuruecksetzen();
+                    self.wet_hp[1].zuruecksetzen();
+                    self.juno_lp[0].zuruecksetzen();
+                    self.juno_lp[1].zuruecksetzen();
+                    self.bbd.zuruecksetzen();
+                    self.tape.filter_leeren();
+                    self.fb_lim.zuruecksetzen();
+                    self.korr_xy = 0.0;
+                    self.korr_xx = 0.0;
+                    self.korr_yy = 0.0;
+                    self.hat_signal = false;
+                    self.stille_proben = 0;
+                    let mut j = i + 1;
+                    while j < n && l[j] == 0.0 && r[j] == 0.0 {
+                        j += 1;
+                    }
+                    let uebersprungen = j - (i + 1);
+                    if uebersprungen > 0 {
+                        self.stille_vorruecken(uebersprungen, rate_hz);
+                        letzte_lfo = self.stille_lfo_anzeige();
+                    }
+                    if j == n {
+                        break;
+                    }
+                    self.hat_signal = true;
+                    i = j;
+                    continue;
+                }
+            } else {
+                self.stille_proben = 0;
+            }
+            i += 1;
         }
 
         let az = &anzeige.chorus;
@@ -357,6 +506,8 @@ impl Geraet for Chorus {
         self.korr_yy = 0.0;
         self.sample_zaehler = 0;
         self.koeff_schmutzig = true;
+        self.hat_signal = false;
+        self.stille_proben = 0;
     }
 }
 

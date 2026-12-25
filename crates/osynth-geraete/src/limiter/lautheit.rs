@@ -220,6 +220,8 @@ pub struct Lautheitsmesser {
     /// Leistungssummen der letzten Teilblöcke (Summe der Quadrate, nicht gemittelt), je Kanal
     ring: [Box<[f64]>; 2],
     ring_pos: usize,
+    /// Noch verbleibende Teilblöcke mit Nicht-Null-Energie im 3-s-Ring (0 = Ring komplett leer)
+    ring_aktiv: usize,
     /// gefüllte Teilblöcke seit dem Zurücksetzen
     teile: u64,
     tor: Histogramm,
@@ -240,6 +242,7 @@ impl Lautheitsmesser {
             teil_summe: [0.0; 2],
             ring: [vec![0.0; TEILE_KURZZEIT].into_boxed_slice(), vec![0.0; TEILE_KURZZEIT].into_boxed_slice()],
             ring_pos: 0,
+            ring_aktiv: 0,
             teile: 0,
             tor: Histogramm::neu(),
             bereich: Histogramm::neu(),
@@ -254,6 +257,7 @@ impl Lautheitsmesser {
         self.ring[0].fill(0.0);
         self.ring[1].fill(0.0);
         self.ring_pos = 0;
+        self.ring_aktiv = 0;
         self.teile = 0;
         self.tor.leeren();
         self.bereich.leeren();
@@ -268,6 +272,56 @@ impl Lautheitsmesser {
             }
         }
         self.zuruecksetzen();
+    }
+
+    /// Sind alle K-Bewertungs-Filter vollständig auf < 1e-18 abgeklungen?
+    #[inline]
+    pub fn filter_still(&self) -> bool {
+        self.filter.iter().all(|ch| ch.iter().all(|f| f.z[0].abs() < 1.0e-18 && f.z[1].abs() < 1.0e-18))
+    }
+
+    /// Filterzustände auf exakt 0 leeren (Messung/Histogramme bleiben unberührt).
+    pub fn filter_leeren(&mut self) {
+        for kanal in self.filter.iter_mut() {
+            for f in kanal.iter_mut() {
+                f.z = [0.0; 2];
+            }
+        }
+    }
+
+    /// O(1)-Fortschritt über `n` stille Samples bei leeren K-Bewertungsfiltern (exakt identische
+    /// Zeitstempel, Teilblöcke und Histogramme wie Sample-für-Sample).
+    #[inline]
+    pub fn vorruecken_stille(&mut self, mut n: usize) {
+        if n == 0 {
+            return;
+        }
+        // Solange noch Teilsumme oder Energie im 3-s-Ring liegt, Teilblock-Grenzen normal auswerten
+        while n > 0 && (self.ring_aktiv > 0 || self.teil_summe[0] > 0.0 || self.teil_summe[1] > 0.0) {
+            let bis_grenze = self.teil_laenge - self.teil_zaehler;
+            if n < bis_grenze {
+                self.teil_zaehler += n;
+                return;
+            }
+            n -= bis_grenze;
+            self.teilblock_fertig();
+        }
+        if n == 0 {
+            return;
+        }
+        // Ring und Filter sind komplett 0: beliebig viele Teilblöcke in O(1) vorrücken
+        let gesamt = self.teil_zaehler + n;
+        let ganze = gesamt / self.teil_laenge;
+        self.teil_zaehler = gesamt % self.teil_laenge;
+        if ganze > 0 {
+            self.teile += ganze as u64;
+            self.ring_pos = (self.ring_pos + ganze) % TEILE_KURZZEIT;
+            let w = &mut self.werte;
+            w.momentan = KEINE;
+            w.kurzzeit = KEINE;
+            w.kanal_momentan = [KEINE; 2];
+            w.sekunden = (self.teile as f64 * self.teil_laenge as f64 / self.fs) as f32;
+        }
     }
 
     pub fn werte(&self) -> &Lautheitswerte {
@@ -304,15 +358,25 @@ impl Lautheitsmesser {
     }
 
     fn teilblock_fertig(&mut self) {
+        let mut hat_energie = false;
         for k in 0..2 {
             let s = self.teil_summe[k];
-            self.ring[k][self.ring_pos] = if s.is_finite() { s } else { 0.0 };
+            let v = if s.is_finite() { s } else { 0.0 };
+            self.ring[k][self.ring_pos] = v;
+            if v > 0.0 {
+                hat_energie = true;
+            }
             if !s.is_finite() {
                 // Selbstheilung: ein NaN im Filter bliebe sonst für immer
                 self.filter[k][0].z = [0.0; 2];
                 self.filter[k][1].z = [0.0; 2];
             }
             self.teil_summe[k] = 0.0;
+        }
+        if hat_energie {
+            self.ring_aktiv = TEILE_KURZZEIT;
+        } else if self.ring_aktiv > 0 {
+            self.ring_aktiv -= 1;
         }
         self.teil_zaehler = 0;
         self.ring_pos = (self.ring_pos + 1) % TEILE_KURZZEIT;

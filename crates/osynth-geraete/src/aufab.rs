@@ -37,9 +37,9 @@
 //! ## Latenz
 //! Keine: Die Weiche ist minimalphasig, die Regelung ohne Vorausschau.
 use crate::bausteine::denormal::Schutz;
-use crate::bausteine::glaettung::{Rampe, db_zu_faktor};
+use crate::bausteine::glaettung::{Rampe, db_zu_faktor, db_zu_faktor_schnell};
 use crate::bausteine::huellkurve::koeff;
-use crate::multiband::filter::{Huellkurve, Kante};
+use crate::multiband::filter::{HuellkurveStereo, Kante};
 use crate::multiband::weiche::{KantenPlan, Weiche};
 use crate::{Anzeige, AtomF32, Geraet};
 use osynth_modell::{AUFAB_BAENDER, AUFAB_TRENNUNG_HZ, aufab_param};
@@ -128,7 +128,7 @@ impl AufAbAnzeige {
 
 /// Laufender Zustand eines Bands.
 struct Lauf {
-    hk: [Huellkurve; 2],
+    hk: HuellkurveStereo,
     /// Folger auf der linearen Hüllkurve
     folger: f64,
     auf: Rampe,
@@ -152,6 +152,9 @@ pub struct AufAb {
     alpha: [(f64, f64); AUFAB_BAENDER],
     spalte: usize,
     spalte_i: usize,
+    /// Stille-Schnellpfad (blockgrößen-invariant)
+    hat_signal: bool,
+    stille_proben: u32,
 }
 
 impl AufAb {
@@ -166,7 +169,7 @@ impl AufAb {
             sr,
             weiche,
             baender: std::array::from_fn(|_| Lauf {
-                hk: [Huellkurve::default(); 2],
+                hk: HuellkurveStereo::default(),
                 folger: 0.0,
                 auf: Rampe::neu(1.0, RAMPE_S, sr),
                 ab: Rampe::neu(1.0, RAMPE_S, sr),
@@ -181,9 +184,48 @@ impl AufAb {
             alpha: [(0.0, 0.0); AUFAB_BAENDER],
             spalte: (sr / ANZEIGE_JE_S).round().max(1.0) as usize,
             spalte_i: 0,
+            hat_signal: false,
+            stille_proben: 0,
         };
         a.zeiten();
         a
+    }
+
+    #[inline]
+    fn rampe_ruht(&self) -> bool {
+        !self.tiefe.laeuft()
+            && !self.eingang.laeuft()
+            && !self.ausgang.laeuft()
+            && self.baender.iter().all(|b| !b.auf.laeuft() && !b.ab.laeuft() && !b.pegel.laeuft())
+    }
+
+    #[inline]
+    fn stille_vorruecken(&mut self, anzahl: usize, az: &AufAbAnzeige) {
+        if anzahl == 0 {
+            return;
+        }
+        let gesamt = self.spalte_i + anzahl;
+        if gesamt >= self.spalte {
+            self.spalte_i = gesamt % self.spalte;
+            let tiefe = self.tiefe.wert();
+            for (idx, (lauf, a)) in self.baender.iter_mut().zip(&az.band).enumerate() {
+                let fest = &BAENDER[idx];
+                let regelung = lauf.auf.wert() * fest.aufwaerts_db(PEGEL_BODEN_DB)
+                    + lauf.ab.wert() * fest.abwaerts_db(PEGEL_BODEN_DB);
+                lauf.pegel_db = PEGEL_BODEN_DB;
+                lauf.regelung_db = tiefe * regelung;
+                let g = lauf.regelung_db as f32;
+                a.pegel_db.setzen(PEGEL_BODEN_DB as f32);
+                a.gain_db.setzen(g);
+                if g > 0.0 {
+                    a.gain_max_db.anheben(g);
+                } else if g < a.gain_min_db.lesen() {
+                    a.gain_min_db.setzen(g);
+                }
+            }
+        } else {
+            self.spalte_i = gesamt;
+        }
     }
 
     fn zeiten(&mut self) {
@@ -239,16 +281,37 @@ impl Geraet for AufAb {
         let _schutz = Schutz::an();
         let az = &anzeige.aufab;
         let n = l.len().min(r.len());
-        for i in 0..n {
+        if n == 0 {
+            return;
+        }
+        let mut start = 0usize;
+        if !self.hat_signal && self.rampe_ruht() {
+            while start < n && l[start] == 0.0 && r[start] == 0.0 {
+                start += 1;
+            }
+            if start > 0 {
+                self.stille_vorruecken(start, az);
+            }
+            if start == n {
+                return;
+            }
+            self.hat_signal = true;
+            self.stille_proben = 0;
+        }
+        let stille_schwelle = (0.050 * self.sr).ceil() as u32;
+        let mut i = start;
+        while i < n {
             // Selbstheilung gegen einseitiges wie beidseitiges NaN/Inf
+            let (roh_l, roh_r) = (l[i], r[i]);
             let g_ein = self.eingang.weiter();
-            let x = [if l[i].is_finite() { l[i] as f64 * g_ein } else { 0.0 }, if r[i].is_finite() { r[i] as f64 * g_ein } else { 0.0 }];
+            let x = [if roh_l.is_finite() { roh_l as f64 * g_ein } else { 0.0 }, if roh_r.is_finite() { roh_r as f64 * g_ein } else { 0.0 }];
             let tiefe = self.tiefe.weiter();
             let AufAb { weiche, baender, alpha, .. } = self;
             let y = weiche.schritt(x, |b, s| {
                 let lauf = &mut baender[b];
                 let fest = &BAENDER[b];
-                let e = lauf.hk[0].schritt(s[0]).max(lauf.hk[1].schritt(s[1]));
+                let e2 = lauf.hk.schritt_quadrat(s);
+                let e = e2[0].max(e2[1]).sqrt();
                 let (a_att, a_rel) = alpha[b];
                 lauf.folger += if e > lauf.folger { a_att } else { a_rel } * (e - lauf.folger);
                 let pegel = (20.0 * lauf.folger.max(1.0e-7).log10()).max(PEGEL_BODEN_DB);
@@ -256,7 +319,7 @@ impl Geraet for AufAb {
                 let regelung = auf * fest.aufwaerts_db(pegel) + ab * fest.abwaerts_db(pegel);
                 lauf.pegel_db = pegel;
                 lauf.regelung_db = tiefe * regelung;
-                let g = db_zu_faktor(tiefe * (regelung + fest.pegel_db) + lauf.pegel.weiter());
+                let g = db_zu_faktor_schnell(tiefe * (regelung + fest.pegel_db) + lauf.pegel.weiter());
                 [s[0] * g, s[1] * g]
             });
             let g_aus = self.ausgang.weiter();
@@ -265,8 +328,10 @@ impl Geraet for AufAb {
                 self.zuruecksetzen();
                 aus = [0.0, 0.0];
             }
-            l[i] = aus[0] as f32;
-            r[i] = aus[1] as f32;
+            let out_l = aus[0] as f32;
+            let out_r = aus[1] as f32;
+            l[i] = out_l;
+            r[i] = out_r;
             // Anzeige: unabhängig von der Blockgröße
             self.spalte_i += 1;
             if self.spalte_i >= self.spalte {
@@ -282,6 +347,39 @@ impl Geraet for AufAb {
                     }
                 }
             }
+            if roh_l == 0.0 && roh_r == 0.0 && out_l == 0.0 && out_r == 0.0 {
+                self.stille_proben = self.stille_proben.saturating_add(1);
+                if self.stille_proben >= stille_schwelle
+                    && self.rampe_ruht()
+                    && self.weiche.still()
+                    && self.baender.iter().all(|b| b.folger < 1e-18 && b.hk.still())
+                {
+                    self.weiche.zuruecksetzen();
+                    for b in self.baender.iter_mut() {
+                        b.hk.zuruecksetzen();
+                        b.folger = 0.0;
+                    }
+                    self.hat_signal = false;
+                    self.stille_proben = 0;
+                    let mut j = i + 1;
+                    while j < n && l[j] == 0.0 && r[j] == 0.0 {
+                        j += 1;
+                    }
+                    let uebersprungen = j - (i + 1);
+                    if uebersprungen > 0 {
+                        self.stille_vorruecken(uebersprungen, az);
+                    }
+                    if j == n {
+                        return;
+                    }
+                    self.hat_signal = true;
+                    i = j;
+                    continue;
+                }
+            } else {
+                self.stille_proben = 0;
+            }
+            i += 1;
         }
         if self.weiche.kaputt() || self.baender.iter().any(|b| !b.folger.is_finite()) {
             self.zuruecksetzen();
@@ -291,12 +389,14 @@ impl Geraet for AufAb {
     fn zuruecksetzen(&mut self) {
         self.weiche.zuruecksetzen();
         for b in self.baender.iter_mut() {
-            b.hk = [Huellkurve::default(); 2];
+            b.hk.zuruecksetzen();
             b.folger = 0.0;
             b.pegel_db = PEGEL_BODEN_DB;
             b.regelung_db = 0.0;
         }
         self.spalte_i = 0;
+        self.hat_signal = false;
+        self.stille_proben = 0;
     }
 }
 

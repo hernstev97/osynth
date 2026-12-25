@@ -427,6 +427,25 @@ impl Phase {
         self.zustand != Zustand::Ruhe || !self.faltung.frei()
     }
 
+    /// Ruht der Kernbau und passt der aktive Kern exakt zu `stand`?
+    #[inline]
+    pub fn stille_bereit(&self, stand: u64) -> bool {
+        !self.baut() && self.stand_fertig == Some(stand)
+    }
+
+    pub fn kern_laenge(&self) -> usize {
+        self.faltung.kern_laenge()
+    }
+
+    pub fn leise_leeren(&mut self) {
+        self.faltung.leise_leeren();
+    }
+
+    #[inline]
+    pub fn vorruecken_stille(&mut self, n: usize) {
+        self.faltung.vorruecken_stille(n);
+    }
+
     /// Einstellungen der Bänder festhalten und den Bau beginnen.
     fn beginnen(&mut self, baender: &[Band], stand: u64) {
         let (mut seite, mut einzeln, mut irgendeins) = (false, false, false);

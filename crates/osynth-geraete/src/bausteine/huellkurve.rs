@@ -171,8 +171,9 @@ impl WahreSpitze {
 /// das größte Fenster, danach nicht mehr.
 #[derive(Clone, Debug)]
 pub struct GleitMaximum {
-    wert: Box<[f64]>,
-    zeit: Box<[u64]>,
+    /// `(wert, zeit)` in einem gemeinsamen Zweierpotenz-Ring (halbiert Cache-Misses)
+    eintraege: Box<[(f64, u64)]>,
+    maske: usize,
     kopf: usize,
     anzahl: usize,
     jetzt: u64,
@@ -183,32 +184,39 @@ impl GleitMaximum {
     /// `max_fenster`: größte Fensterlänge in Samples, die je eingestellt wird
     pub fn neu(max_fenster: usize) -> GleitMaximum {
         let lang = (max_fenster + 2).next_power_of_two();
-        GleitMaximum { wert: vec![0.0; lang].into_boxed_slice(), zeit: vec![0; lang].into_boxed_slice(), kopf: 0, anzahl: 0, jetzt: 0, fenster: 1 }
+        GleitMaximum { eintraege: vec![(0.0, 0); lang].into_boxed_slice(), maske: lang - 1, kopf: 0, anzahl: 0, jetzt: 0, fenster: 1 }
     }
 
     /// Fensterlänge in Samples setzen (1 = nur das aktuelle Sample, also keine Haltezeit)
     pub fn fenster(&mut self, samples: usize) {
-        self.fenster = samples.clamp(1, self.wert.len() - 1) as u64;
+        self.fenster = samples.clamp(1, self.maske) as u64;
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn schritt(&mut self, x: f64) -> f64 {
-        let maske = self.wert.len() - 1;
+        let maske = self.maske;
+        let mut anzahl = self.anzahl;
+        let mut kopf = self.kopf;
+        let jetzt = self.jetzt;
         // alles, was nicht größer ist als der neue Wert, kann nie mehr das Maximum sein
-        while self.anzahl > 0 && self.wert[(self.kopf + self.anzahl - 1) & maske] <= x {
-            self.anzahl -= 1;
+        while anzahl > 0 && self.eintraege[(kopf + anzahl - 1) & maske].0 <= x {
+            anzahl -= 1;
         }
-        let platz = (self.kopf + self.anzahl) & maske;
-        self.wert[platz] = x;
-        self.zeit[platz] = self.jetzt;
-        self.anzahl += 1;
+        let platz = (kopf + anzahl) & maske;
+        self.eintraege[platz] = (x, jetzt);
+        anzahl += 1;
         // vorn: was aus dem Fenster gefallen ist
-        while self.zeit[self.kopf] + self.fenster <= self.jetzt {
-            self.kopf = (self.kopf + 1) & maske;
-            self.anzahl -= 1;
+        let grenze = jetzt.wrapping_sub(self.fenster);
+        if jetzt >= self.fenster {
+            while self.eintraege[kopf].1 <= grenze {
+                kopf = (kopf + 1) & maske;
+                anzahl -= 1;
+            }
         }
-        self.jetzt += 1;
-        self.wert[self.kopf]
+        self.kopf = kopf;
+        self.anzahl = anzahl;
+        self.jetzt = jetzt + 1;
+        self.eintraege[kopf].0
     }
 
     pub fn zuruecksetzen(&mut self) {

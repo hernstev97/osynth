@@ -1388,6 +1388,16 @@ impl Abschnitt {
         self.rest > 0
     }
 
+    /// Sind alle internen Filterzustände unter `1e-18` (für Stille-Schnellpfad)?
+    #[inline]
+    pub fn still(&self) -> bool {
+        !self.aktiv
+            || (self.ic1[0].abs() < 1e-18
+                && self.ic1[1].abs() < 1e-18
+                && self.ic2[0].abs() < 1e-18
+                && self.ic2[1].abs() < 1e-18)
+    }
+
     /// Koeffizienten sofort setzen. Der Zustand bleibt.
     pub fn setzen(&mut self, c: &Koeffizienten) {
         self.jetzt = Lauf::aus(c);
@@ -1680,6 +1690,12 @@ impl Kaskade {
     /// Gleitet noch ein Abschnitt?
     pub fn gleitet(&self) -> bool {
         self.haupt.iter().chain(&self.korrektur).any(|a| a.rest > 0)
+    }
+
+    /// Sind alle aktiven Abschnitte im Zustand unter `1e-18`?
+    #[inline]
+    pub fn still(&self) -> bool {
+        self.haupt.iter().chain(&self.korrektur).all(|a| a.still())
     }
 
     /// Zahl der Abschnitte, die gerade rechnen.

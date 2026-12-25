@@ -267,6 +267,10 @@ pub struct KanalEq {
     /// Eingang vor den Bändern (Quelle der Detektoren)
     eigen: [Box<[f64]>; 2],
     sidechain: [Box<[f64]>; 2],
+    /// Stille-Schnellpfad (blockgrößen-invariant)
+    hat_signal: bool,
+    stille_proben: u32,
+    param_geaendert: bool,
 }
 
 const AUS_EINS: [f64; 4] = [1.0, 0.0, 0.0, 1.0];
@@ -312,6 +316,9 @@ impl KanalEq {
             r: puffer(),
             eigen: [puffer(), puffer()],
             sidechain: [puffer(), puffer()],
+            hat_signal: false,
+            stille_proben: 0,
+            param_geaendert: false,
         }
     }
 
@@ -404,6 +411,7 @@ impl KanalEq {
     }
 
     fn takt(&mut self, anzeige: &Anzeige) {
+        self.param_geaendert = false;
         let skalierung = self.skalierung.weiter();
         let aus_db = self.ausgang_db.weiter();
         let mut g = if aus_db == 0.0 { 1.0 } else { db_zu_faktor(aus_db) };
@@ -508,9 +516,110 @@ impl KanalEq {
         }
     }
 
+    /// Darf der Stille-Schnellpfad rechnen (alle Fahrten, Kernbauten, Blenden & Dynamik in Ruhe)?
+    #[inline]
+    fn stille_bereit(&self) -> bool {
+        if self.param_geaendert
+            || self.aus != self.aus_ziel
+            || self.aus_rest != 0
+            || self.skalierung.laeuft()
+            || self.ausgang_db.laeuft()
+            || self.auto_db.laeuft()
+            || self.balance.laeuft()
+            || self.balance_ms.laeuft()
+            || self.polung.laeuft()
+            || self.charakter.gleitet()
+            || !self.abhoerer.stille_bereit()
+            || !self.spektral.stille_bereit()
+        {
+            return false;
+        }
+        if self.auto_gain {
+            if self.auto.offen > 0 || self.auto_db.wert() != self.auto.ausgleich_db() {
+                return false;
+            }
+        } else if self.auto_db.wert() != 0.0 {
+            return false;
+        }
+        if let Some(ph) = &self.phase {
+            if !ph.stille_bereit(self.stand()) {
+                return false;
+            }
+        }
+        let s = self.skalierung.wert();
+        self.baender.iter().all(|b| b.stille_bereit(s))
+            && self.regler.iter().all(|z| z.stille_bereit(s))
+    }
+
+    #[inline]
+    fn zustand_still(&self) -> bool {
+        self.charakter.still()
+            && self.baender.iter().all(|b| b.zustand_still())
+            && self.regler.iter().all(|z| z.zustand_still())
+            && self.spektral.zustand_still()
+    }
+
+    fn leise_leeren(&mut self) {
+        for b in self.baender.iter_mut() {
+            b.leise_leeren();
+        }
+        for z in self.regler.iter_mut() {
+            z.leise_leeren();
+        }
+        self.spektral.leise_leeren();
+        if let Some(ph) = &mut self.phase {
+            ph.leise_leeren();
+        }
+        self.charakter.leise_leeren();
+        self.abhoerer.leise_leeren();
+    }
+
+    #[inline]
+    fn stille_vorruecken(&mut self, anzahl: usize, mit_sidechain: bool, anzeige: &Anzeige) {
+        if anzahl == 0 {
+            return;
+        }
+        if self.takt_rest == 0 {
+            let rem = anzahl % TAKT;
+            self.takt_rest = if rem == 0 { 0 } else { TAKT - rem };
+        } else if anzahl <= self.takt_rest {
+            self.takt_rest -= anzahl;
+        } else {
+            let nach = anzahl - self.takt_rest;
+            let rem = nach % TAKT;
+            self.takt_rest = if rem == 0 { 0 } else { TAKT - rem };
+        }
+        for z in self.regler.iter_mut() {
+            z.vorruecken_stille(anzahl);
+        }
+        self.spektral.vorruecken_stille(anzahl, mit_sidechain);
+        if let Some(ph) = &mut self.phase {
+            ph.vorruecken_stille(anzahl);
+        }
+        self.abhoerer.vorruecken_stille(anzahl, mit_sidechain);
+        let zeigen = anzeige.analyzer_an.load(std::sync::atomic::Ordering::Relaxed);
+        self.spektral.anzeigen(zeigen);
+        if zeigen {
+            for (platz, (b, z)) in self.baender.iter().zip(self.regler.iter_mut()).enumerate() {
+                let werte = z
+                    .anzeige()
+                    .or_else(|| b.dyn_anzeige().map(|(p, s)| (p, p, s)))
+                    .or_else(|| self.spektral.band_anzeige(platz).map(|(p, s)| (p, p, s)));
+                match werte {
+                    Some((pegel, spitze, schwelle)) => anzeige.eq.pegel_schreiben(platz, pegel, spitze, schwelle),
+                    None => anzeige.eq.pegel_leeren(platz),
+                }
+            }
+            self.spektral.kurven_schreiben(&anzeige.eq);
+        }
+    }
+
     fn rechne(&mut self, l: &mut [f32], r: &mut [f32], sidechain: Option<[&[f32]; 2]>, anzeige: &Anzeige) {
         let _denormal = crate::bausteine::denormal::Schutz::an();
         let n = l.len().min(r.len()).min(self.l.len());
+        if n == 0 {
+            return;
+        }
         if self.modus == Rechenmodus::MinimalPhase && self.ruht() {
             for x in &mut l[..n] {
                 if !x.is_finite() {
@@ -524,7 +633,33 @@ impl KanalEq {
             }
             return;
         }
-        for i in 0..n {
+        let mut start = 0usize;
+        if !self.hat_signal && self.stille_bereit() {
+            match sidechain {
+                Some([a, b]) if a.len() >= n && b.len() >= n => {
+                    while start < n && l[start] == 0.0 && r[start] == 0.0 && a[start] == 0.0 && b[start] == 0.0 {
+                        start += 1;
+                    }
+                }
+                _ => {
+                    while start < n && l[start] == 0.0 && r[start] == 0.0 {
+                        start += 1;
+                    }
+                }
+            }
+            if start > 0 {
+                self.stille_vorruecken(start, sidechain.is_some(), anzeige);
+            }
+            if start == n {
+                return;
+            }
+            self.hat_signal = true;
+            self.stille_proben = 0;
+        } else if !self.hat_signal {
+            self.hat_signal = true;
+            self.stille_proben = 0;
+        }
+        for i in start..n {
             self.l[i] = if l[i].is_finite() { l[i] as f64 } else { 0.0 };
             self.r[i] = if r[i].is_finite() { r[i] as f64 } else { 0.0 };
         }
@@ -538,17 +673,17 @@ impl KanalEq {
             }
         }
         if mit_eigen {
-            self.eigen[0][..n].copy_from_slice(&self.l[..n]);
-            self.eigen[1][..n].copy_from_slice(&self.r[..n]);
+            self.eigen[0][start..n].copy_from_slice(&self.l[start..n]);
+            self.eigen[1][start..n].copy_from_slice(&self.r[start..n]);
         }
         if let (true, Some([a, b])) = (mit_sidechain, sidechain) {
-            for i in 0..n.min(a.len()).min(b.len()) {
+            for i in start..n.min(a.len()).min(b.len()) {
                 self.sidechain[0][i] = if a[i].is_finite() { a[i] as f64 } else { 0.0 };
                 self.sidechain[1][i] = if b[i].is_finite() { b[i] as f64 } else { 0.0 };
             }
         }
         let linear = self.modus == Rechenmodus::LinearePhase;
-        let mut pos = 0;
+        let mut pos = start;
         while pos < n {
             if self.takt_rest == 0 {
                 self.takt(anzeige);
@@ -596,7 +731,12 @@ impl KanalEq {
             pos = bis;
         }
         let mut sauber = true;
-        for i in 0..n {
+        for i in start..n {
+            let in_null = l[i] == 0.0 && r[i] == 0.0;
+            let sc_null = match sidechain {
+                Some([a, b]) if i < a.len() && i < b.len() => a[i] == 0.0 && b[i] == 0.0,
+                _ => true,
+            };
             let vl = self.l[i] as f32;
             let vr = self.r[i] as f32;
             if !(vl.is_finite() && vr.is_finite()) {
@@ -604,11 +744,26 @@ impl KanalEq {
             }
             l[i] = vl;
             r[i] = vr;
+            if in_null && sc_null && vl == 0.0 && vr == 0.0 {
+                self.stille_proben = self.stille_proben.saturating_add(1);
+            } else {
+                self.stille_proben = 0;
+            }
         }
         if !sauber {
             self.zuruecksetzen();
             l[..n].fill(0.0);
             r[..n].fill(0.0);
+            return;
+        }
+        let schwelle = (self.latenz()
+            + self.phase.as_ref().map_or(0, |p| p.kern_laenge())
+            + self.spektral.latenz()) as u32
+            + (0.040 * self.abtastrate).ceil() as u32;
+        if self.stille_proben >= schwelle && self.stille_bereit() && self.zustand_still() {
+            self.leise_leeren();
+            self.hat_signal = false;
+            self.stille_proben = 0;
         }
     }
 }
@@ -619,6 +774,7 @@ impl Geraet for KanalEq {
         if !wert.is_finite() {
             return;
         }
+        self.param_geaendert = true;
         if let Some((platz, k)) = zerlegen_ext(id) {
             // Q2: Dynamik-Modus, Zeiten in Prozent, Auslöser, Spektral
             if let Some(z) = self.regler.get_mut(platz as usize) {
@@ -731,6 +887,9 @@ impl Geraet for KanalEq {
         }
         // Q2: Verzug des Abhörens in der Länge der gemeldeten Latenz
         self.abhoerer.einrasten(self.latenz());
+        self.hat_signal = false;
+        self.stille_proben = 0;
+        self.param_geaendert = false;
     }
 
     fn prozess(&mut self, l: &mut [f32], r: &mut [f32], sidechain: Option<[&[f32]; 2]>, anzeige: &Anzeige) {
@@ -750,9 +909,13 @@ impl Geraet for KanalEq {
         }
         self.charakter.zuruecksetzen();
         self.abhoerer.zuruecksetzen();
+        self.hat_signal = false;
+        self.stille_proben = 0;
+        self.param_geaendert = false;
     }
 
     fn abhoeren(&mut self, code: u32) {
+        self.param_geaendert = true;
         self.abhoerer.wunsch(abhoeren_zerlegen(code));
     }
 

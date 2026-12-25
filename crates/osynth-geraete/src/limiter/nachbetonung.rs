@@ -50,6 +50,8 @@ pub struct Nachbetonung {
     halten: [GleitMaximum; 2],
     glatt: [Rechteck; 2],
     k: f64,
+    aktiv_rest: [usize; 2],
+    aktiv_voll: usize,
 }
 
 impl Nachbetonung {
@@ -57,7 +59,13 @@ impl Nachbetonung {
         let fs = abtastrate.max(1000.0);
         let halten = ((HALTEN_S * fs).round() as usize).max(1);
         let rampe = ((RAMPE_S * fs).round() as usize).max(1);
-        let mut n = Nachbetonung { halten: [GleitMaximum::neu(halten), GleitMaximum::neu(halten)], glatt: [Rechteck::neu(rampe), Rechteck::neu(rampe)], k: 0.0 };
+        let mut n = Nachbetonung {
+            halten: [GleitMaximum::neu(halten), GleitMaximum::neu(halten)],
+            glatt: [Rechteck::neu(rampe), Rechteck::neu(rampe)],
+            k: 0.0,
+            aktiv_rest: [0; 2],
+            aktiv_voll: halten + rampe + 8,
+        };
         for k in 0..2 {
             n.halten[k].fenster(halten);
             n.glatt[k].fenster(rampe);
@@ -74,12 +82,28 @@ impl Nachbetonung {
         self.k > 0.0
     }
 
+    #[inline]
+    pub fn ruht(&self) -> bool {
+        self.aktiv_rest[0] == 0 && self.aktiv_rest[1] == 0
+    }
+
     /// Ein Sample für Kanal `kanal`: `r_db` ist, was die Transientenstufe gerade allein trägt
     /// (dB ≥ 0). Liefert die Anhebung in dB (≥ 0).
     #[inline]
     pub fn schritt(&mut self, kanal: usize, r_db: f64) -> f64 {
         let r = r_db.max(0.0);
+        if r > 0.0 {
+            self.aktiv_rest[kanal] = self.aktiv_voll;
+        } else if self.aktiv_rest[kanal] == 0 {
+            return 0.0;
+        } else {
+            self.aktiv_rest[kanal] -= 1;
+        }
         let gehalten = self.glatt[kanal].schritt(self.halten[kanal].schritt(r));
+        if self.aktiv_rest[kanal] == 0 {
+            self.halten[kanal].zuruecksetzen();
+            self.glatt[kanal].fuellen(0.0);
+        }
         (self.k * (gehalten - r)).max(0.0)
     }
 
@@ -88,6 +112,7 @@ impl Nachbetonung {
             self.halten[k].zuruecksetzen();
             self.glatt[k].fuellen(0.0);
         }
+        self.aktiv_rest = [0; 2];
     }
 }
 
