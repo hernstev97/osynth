@@ -839,6 +839,11 @@ impl Stufe {
         }
         if let Some(k) = &mut self.kern {
             k.breite_mal = if self.aufloesung == EqAufloesung::Niedrig { 2.0 } else { 1.0 };
+            for (platz, e) in self.einstellungen.iter().enumerate() {
+                if e.aktiv() {
+                    k.kurven(platz, e, self.abtastrate);
+                }
+            }
         }
     }
 
@@ -910,6 +915,76 @@ impl Stufe {
     pub fn zuruecksetzen(&mut self) {
         if let Some(k) = &mut self.kern {
             k.zuruecksetzen();
+        }
+    }
+
+    /// Darf der Stille-Schnellpfad die spektrale Stufe überspringen?
+    #[inline]
+    pub fn stille_bereit(&self) -> bool {
+        let Some(k) = &self.kern else {
+            return true;
+        };
+        for (b, e) in k.baender.iter().zip(&self.einstellungen) {
+            if b.regelt || b.anzeige_db != 0.0 {
+                return false;
+            }
+            if e.aktiv() && b.schluessel != Some(e.kurven_schluessel()) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Sind alle spektralen Bandregelungen abgeklungen (für Übergang in den Stille-Schnellpfad)?
+    pub fn zustand_still(&self) -> bool {
+        let Some(k) = &self.kern else {
+            return true;
+        };
+        k.baender.iter().all(|b| {
+            !b.regelt
+                && b.anzeige_db == 0.0
+                && (b.von > b.bis || b.betrag[b.von..=b.bis].iter().all(|&v| v == 0.0))
+        })
+    }
+
+    /// Leert die Signal- und Überlappungsringe in der Stille (bewahrt `pos`, `zaehler`, `auto`, Kurven).
+    pub fn leise_leeren(&mut self) {
+        let Some(k) = &mut self.kern else { return };
+        for ring in k.ein.iter_mut().chain(&mut k.eigen).chain(&mut k.seite).chain(&mut k.aus) {
+            ring.fill(0.0);
+        }
+    }
+
+    /// O(1)-Fortschritt über `n` stille Samples bei leeren Ringen und ruhender Regelung.
+    #[inline]
+    pub fn vorruecken_stille(&mut self, n: usize, seite_da: bool) {
+        let Some(k) = &mut self.kern else { return };
+        if n == 0 {
+            return;
+        }
+        k.seite_da = seite_da;
+        k.pos = (k.pos + n) % k.n;
+        let gesamt = k.zaehler + n;
+        let rahmen = gesamt / k.schritt;
+        k.zaehler = gesamt % k.schritt;
+        if rahmen > 0 {
+            let dt = k.schritt as f64 / self.abtastrate;
+            for (b, e) in k.baender.iter_mut().zip(&self.einstellungen) {
+                if !e.aktiv() || b.von > b.bis {
+                    continue;
+                }
+                if e.schwelle_auto {
+                    b.auto.vorruecken_stille(rahmen, dt, -200.0);
+                    b.schwelle_db = b.auto.schwelle_mit_boden_db(e.dynamik_db, AUTO_BODEN_DB);
+                } else {
+                    b.schwelle_db = e.schwelle_db;
+                }
+                b.pegel_db = -200.0;
+                if k.anzeigen {
+                    b.kurve.fill(0.0);
+                    b.kurve_neu = true;
+                }
+            }
         }
     }
 

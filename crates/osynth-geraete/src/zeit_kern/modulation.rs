@@ -167,6 +167,15 @@ impl EnsembleLfo {
         }
     }
 
+    /// Rückt beide Oszillatoren in O(1) um `n` Samples weiter (für Stille-Schnellpfad).
+    #[inline]
+    pub fn weiter_n(&mut self, langsam_hz: f64, schnell_hz: f64, abtastrate: f64, n: usize) {
+        let sr = abtastrate.max(1000.0);
+        let nf = n as f64;
+        self.phase_langsam = (self.phase_langsam + langsam_hz.clamp(0.0, sr * 0.25) / sr * nf).rem_euclid(1.0);
+        self.phase_schnell = (self.phase_schnell + schnell_hz.clamp(0.0, sr * 0.25) / sr * nf).rem_euclid(1.0);
+    }
+
     /// Liefert die 3 um 120° versetzten Ensemble-Werte in `[-1, 1]` (exakte 120°-Additionstheoreme:
     /// 2 `sin_cos()` statt 6 `sin()`).
     #[inline]
@@ -221,6 +230,11 @@ impl EinpolTiefpass {
         self.z
     }
 
+    #[inline]
+    pub fn still(&self) -> bool {
+        self.z.abs() < 1e-18
+    }
+
     pub fn zuruecksetzen(&mut self) {
         self.z = 0.0;
     }
@@ -246,6 +260,11 @@ impl EinpolHochpass {
     pub fn schritt(&mut self, x: f64) -> f64 {
         let x = bereinigen(x);
         bereinigen(x - self.lp.schritt(x))
+    }
+
+    #[inline]
+    pub fn still(&self) -> bool {
+        self.lp.still()
     }
 
     pub fn zuruecksetzen(&mut self) {
@@ -281,6 +300,11 @@ impl DcBlocker {
         self.x1 = x;
         self.y1 = y;
         y
+    }
+
+    #[inline]
+    pub fn still(&self) -> bool {
+        self.x1.abs() < 1e-18 && self.y1.abs() < 1e-18
     }
 
     pub fn zuruecksetzen(&mut self) {
@@ -370,6 +394,11 @@ impl TptSvf {
     pub fn glocke(&mut self, x: f64, gain_faktor: f64) -> f64 {
         let (_, bp, _) = self.schritt_alle(x);
         bereinigen(x + (gain_faktor - 1.0) * self.k * bp)
+    }
+
+    #[inline]
+    pub fn still(&self) -> bool {
+        self.ic1.abs() < 1e-18 && self.ic2.abs() < 1e-18
     }
 
     pub fn zuruecksetzen(&mut self) {
@@ -549,6 +578,11 @@ impl DuckingFolger {
     #[inline]
     pub fn minderung_db(&self) -> f64 {
         self.akt_gr_db
+    }
+
+    #[inline]
+    pub fn still(&self) -> bool {
+        self.huell.abs() < 1e-18 && self.akt_gr_db == 0.0
     }
 
     pub fn zuruecksetzen(&mut self) {

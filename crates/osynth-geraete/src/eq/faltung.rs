@@ -255,6 +255,11 @@ impl Faltung {
         self.k
     }
 
+    /// Gesamtlänge des Kerns `K·P`.
+    pub fn kern_laenge(&self) -> usize {
+        self.k * self.p
+    }
+
     /// Latenz in Samples: ein Block plus die Kernmitte.
     pub fn latenz(&self) -> usize {
         self.p + self.mitte
@@ -314,6 +319,40 @@ impl Faltung {
         self.teil_naechst = 1;
         self.blende_rest = 0;
         self.lese_blende = None;
+    }
+
+    /// Alle Signal- und Spektralpuffer leeren, aber Block-/Ringzeiger bewahren (für Stille-Schnellpfad).
+    pub fn leise_leeren(&mut self) {
+        for kanal in 0..2 {
+            self.ein[kanal].fill(0.0);
+            self.fdl_re[kanal].fill(0.0);
+            self.fdl_im[kanal].fill(0.0);
+            self.roh[kanal].fill(0.0);
+            for satz in 0..2 {
+                self.acc_re[satz][kanal].fill(0.0);
+                self.acc_im[satz][kanal].fill(0.0);
+                self.aus[satz][kanal].fill(0.0);
+            }
+        }
+        self.teil_naechst = 1;
+    }
+
+    /// O(1)-Fortschritt über `n` stille Samples bei leeren Puffern und ruhigem Kernsatz (`self.frei()`).
+    #[inline]
+    pub fn vorruecken_stille(&mut self, n: usize) {
+        if n == 0 {
+            return;
+        }
+        let p = self.p;
+        let len = self.roh[0].len();
+        self.roh_pos = (self.roh_pos + n) % len;
+        let gesamt = self.pos + n;
+        let bloecke = gesamt / p;
+        self.pos = gesamt % p;
+        if bloecke > 0 {
+            self.fdl_pos = (self.fdl_pos + bloecke) % self.k;
+            self.teil_naechst = 1;
+        }
     }
 
     /// Produkt des Kernteils `teil` mit dem Eingangsspektrum auf Platz `platz` zur Summe `ziel`

@@ -13,11 +13,18 @@
 //! einmal je Umlauf des Rings genau nachgerechnet; so sammelt sich kein Rundungsfehler an.
 
 /// Gleitendes Mittel über die letzten `fenster` Werte (Rechteckfenster).
+///
+/// Ein zweiter, subtraktionsfreier Akkumulator (`neu_summe`) sammelt alle `fenster` Samples die
+/// exakte Summe neu ein: streng O(1) je Sample ohne periodische O(L)-Neusummierung und ohne
+/// Rundungsdrift.
 #[derive(Clone, Debug)]
 pub struct Rechteck {
     ring: Box<[f64]>,
+    maske: usize,
     pos: usize,
     summe: f64,
+    neu_summe: f64,
+    neu_zaehler: usize,
     fenster: usize,
     inv_fenster: f64,
 }
@@ -25,7 +32,17 @@ pub struct Rechteck {
 impl Rechteck {
     /// `max_fenster`: größte Fensterlänge, die je eingestellt wird
     pub fn neu(max_fenster: usize) -> Rechteck {
-        Rechteck { ring: vec![0.0; max_fenster.max(1) + 1].into_boxed_slice(), pos: 0, summe: 0.0, fenster: 1, inv_fenster: 1.0 }
+        let cap = (max_fenster.max(1) + 1).next_power_of_two();
+        Rechteck {
+            ring: vec![0.0; cap].into_boxed_slice(),
+            maske: cap - 1,
+            pos: 0,
+            summe: 0.0,
+            neu_summe: 0.0,
+            neu_zaehler: 0,
+            fenster: 1,
+            inv_fenster: 1.0,
+        }
     }
 
     /// Fensterlänge in Samples (1 = kein Mitteln). Kostet einmal `fenster` Additionen.
@@ -42,30 +59,33 @@ impl Rechteck {
         self.fenster
     }
 
-    /// Summe der letzten `fenster` Werte genau neu bilden (der jüngste liegt vor `pos`).
+    /// Summe der letzten `fenster` Werte genau neu bilden (nur beim Fensterwechsel).
     fn nachrechnen(&mut self) {
-        let lang = self.ring.len();
+        let maske = self.maske;
         let mut s = 0.0;
         let mut k = self.pos;
         for _ in 0..self.fenster {
-            k = if k == 0 { lang - 1 } else { k - 1 };
+            k = k.wrapping_sub(1) & maske;
             s += self.ring[k];
         }
         self.summe = s;
+        self.neu_summe = 0.0;
+        self.neu_zaehler = 0;
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn schritt(&mut self, x: f64) -> f64 {
-        let lang = self.ring.len();
-        // der Wert, der aus dem Fenster fällt
-        let raus = self.pos + lang - self.fenster;
-        let raus = if raus >= lang { raus - lang } else { raus };
+        let maske = self.maske;
+        let raus = self.pos.wrapping_sub(self.fenster) & maske;
         self.summe += x - self.ring[raus];
         self.ring[self.pos] = x;
-        self.pos += 1;
-        if self.pos == lang {
-            self.pos = 0;
-            self.nachrechnen();
+        self.pos = (self.pos + 1) & maske;
+        self.neu_summe += x;
+        self.neu_zaehler += 1;
+        if self.neu_zaehler >= self.fenster {
+            self.summe = self.neu_summe;
+            self.neu_summe = 0.0;
+            self.neu_zaehler = 0;
         }
         self.summe * self.inv_fenster
     }
@@ -74,6 +94,123 @@ impl Rechteck {
     pub fn fuellen(&mut self, wert: f64) {
         self.ring.fill(wert);
         self.summe = wert * self.fenster as f64;
+        self.neu_summe = 0.0;
+        self.neu_zaehler = 0;
+    }
+}
+
+/// Stereo-gepaartes Rechteckfenster (`[L, R]` in einem Zweierpotenz-Ring: halbiert Index- &
+/// Cache-Last und vektorisiert L/R in SSE2).
+#[derive(Clone, Debug)]
+pub struct RechteckStereo {
+    ring: Box<[[f64; 2]]>,
+    maske: usize,
+    pos: usize,
+    summe: [f64; 2],
+    neu_summe: [f64; 2],
+    neu_zaehler: usize,
+    fenster: usize,
+    inv_fenster: f64,
+}
+
+impl RechteckStereo {
+    pub fn neu(max_fenster: usize) -> RechteckStereo {
+        let cap = (max_fenster.max(1) + 1).next_power_of_two();
+        RechteckStereo {
+            ring: vec![[0.0; 2]; cap].into_boxed_slice(),
+            maske: cap - 1,
+            pos: 0,
+            summe: [0.0; 2],
+            neu_summe: [0.0; 2],
+            neu_zaehler: 0,
+            fenster: 1,
+            inv_fenster: 1.0,
+        }
+    }
+
+    pub fn fenster(&mut self, samples: usize) {
+        let w = samples.clamp(1, self.ring.len() - 1);
+        if w != self.fenster {
+            self.fenster = w;
+            self.inv_fenster = 1.0 / w as f64;
+            let maske = self.maske;
+            let mut s = [0.0; 2];
+            let mut k = self.pos;
+            for _ in 0..self.fenster {
+                k = k.wrapping_sub(1) & maske;
+                let v = self.ring[k];
+                s[0] += v[0];
+                s[1] += v[1];
+            }
+            self.summe = s;
+            self.neu_summe = [0.0; 2];
+            self.neu_zaehler = 0;
+        }
+    }
+
+    pub fn fenster_laenge(&self) -> usize {
+        self.fenster
+    }
+
+    #[inline(always)]
+    pub fn schritt(&mut self, x: [f64; 2]) -> [f64; 2] {
+        let maske = self.maske;
+        let raus = self.pos.wrapping_sub(self.fenster) & maske;
+        let alt = self.ring[raus];
+        self.summe[0] += x[0] - alt[0];
+        self.summe[1] += x[1] - alt[1];
+        self.ring[self.pos] = x;
+        self.pos = (self.pos + 1) & maske;
+        self.neu_summe[0] += x[0];
+        self.neu_summe[1] += x[1];
+        self.neu_zaehler += 1;
+        if self.neu_zaehler >= self.fenster {
+            self.summe = self.neu_summe;
+            self.neu_summe = [0.0; 2];
+            self.neu_zaehler = 0;
+        }
+        [self.summe[0] * self.inv_fenster, self.summe[1] * self.inv_fenster]
+    }
+
+    pub fn fuellen(&mut self, wert: [f64; 2]) {
+        self.ring.fill(wert);
+        self.summe = [wert[0] * self.fenster as f64, wert[1] * self.fenster as f64];
+        self.neu_summe = [0.0; 2];
+        self.neu_zaehler = 0;
+    }
+}
+
+/// Stereo-gepaartes Dreieckfenster (zwei [`RechteckStereo`] hintereinander).
+#[derive(Clone, Debug)]
+pub struct DreieckStereo {
+    a: RechteckStereo,
+    b: RechteckStereo,
+}
+
+impl DreieckStereo {
+    pub fn neu(max_spanne: usize) -> DreieckStereo {
+        DreieckStereo { a: RechteckStereo::neu(max_spanne / 2 + 2), b: RechteckStereo::neu(max_spanne / 2 + 2) }
+    }
+
+    pub fn spanne(&mut self, samples: usize) {
+        let erste = (samples + 2) / 2;
+        self.a.fenster(erste);
+        self.b.fenster(samples + 2 - erste);
+    }
+
+    pub fn spanne_laenge(&self) -> usize {
+        self.a.fenster_laenge() + self.b.fenster_laenge() - 2
+    }
+
+    #[inline(always)]
+    pub fn schritt(&mut self, x: [f64; 2]) -> [f64; 2] {
+        let y = self.a.schritt(x);
+        self.b.schritt(y)
+    }
+
+    pub fn fuellen(&mut self, wert: [f64; 2]) {
+        self.a.fuellen(wert);
+        self.b.fuellen(wert);
     }
 }
 

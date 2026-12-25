@@ -458,6 +458,68 @@ impl Band {
         self.versatz_db = 0.0;
     }
 
+    /// Darf der Stille-Schnellpfad dieses Band überspringen (keine laufende Fahrt/Blende/Umbau/Dynamik)?
+    #[inline]
+    pub fn stille_bereit(&self, skalierung: f64) -> bool {
+        if self.ruht() {
+            return true;
+        }
+        let soll = self.soll_an();
+        if soll != self.soll_zuletzt || !soll || self.alt.is_some() {
+            return false;
+        }
+        let Some(a) = self.lauf else {
+            return false;
+        };
+        if a != self.aufbau()
+            || self.mix.wert() != 1.0
+            || self.mix.laeuft()
+            || self.ueber.laeuft()
+            || self.frequenz.laeuft()
+            || self.gain.laeuft()
+            || self.q.laeuft()
+            || self.dynamik_db.laeuft()
+            || self.kaskade.gleitet()
+            || self.kaskade_alt.gleitet()
+            || self.dyn_e.dynamik_db != self.dynamik_db.wert()
+            || self.versatz_db != 0.0
+        {
+            return false;
+        }
+        let (f, q) = (self.frequenz.wert(), self.q.wert());
+        let g = self.gain_wirksam(skalierung, 0.0);
+        if (f, g, q) != self.entworfen {
+            return false;
+        }
+        if self.dynamisch() {
+            self.dynamik_aktiv
+                && self.dynamik.still()
+                && self.dynamik.entworfen_aktuell(a.typ, f, q)
+                && (self.dyn_e.schwelle_auto || super::dynamik::anteil(-300.0, self.dyn_e.schwelle_db, self.dyn_e.dynamik_db) == 0.0)
+        } else {
+            !self.dynamik_aktiv
+        }
+    }
+
+    /// Sind alle internen Filter- und Detektorzustände unter `1e-18`?
+    #[inline]
+    pub fn zustand_still(&self) -> bool {
+        self.ruht()
+            || (self.kaskade.still()
+                && self.kaskade_alt.still()
+                && (!self.dynamik_aktiv || self.dynamik.still()))
+    }
+
+    /// Leert winzige Filter- und Detektorreste in der Stille (bewahrt gelernte Auto-Schwelle).
+    pub fn leise_leeren(&mut self) {
+        self.kaskade.zuruecksetzen();
+        self.kaskade_alt.zuruecksetzen();
+        if self.dynamik_aktiv {
+            self.dynamik.leise_leeren();
+        }
+        self.versatz_db = 0.0;
+    }
+
     /// Im Takt (alle [`TAKT`] Samples): Umbau, Glättung, Dynamik, Koeffizienten.
     pub fn takt(&mut self, e: &Entwerfer, detektor: &Entwerfer, skalierung: f64, abtastrate: f64) {
         let takt_rate = abtastrate / TAKT as f64;

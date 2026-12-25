@@ -51,7 +51,7 @@
 use crate::bausteine::denormal::Schutz;
 use crate::bausteine::glaettung::{Rampe, db_zu_faktor};
 use crate::bausteine::saettigung::{AdaaAusgleich, Kennlinie, KnieClip};
-use crate::bausteine::ueberabtastung::{KASKADE_FAKTOR, KASKADE_STUFEN, KaskadeHoch, KaskadeRunter, kaskade_auffuellen, kaskade_latenz};
+use crate::bausteine::ueberabtastung::{KASKADE_FAKTOR, KASKADE_STUFEN, KaskadeHochStereo, KaskadeRunterStereo, kaskade_auffuellen, kaskade_latenz};
 use crate::limiter::spitzen::Zwischenspitze;
 use crate::limiter::wache::{Wachart, Wache};
 use crate::{Anzeige, AtomF32, Geraet, LimiterVerlauf};
@@ -175,8 +175,8 @@ pub struct Clipper {
     decke: Rampe,
     weichheit: Rampe,
     ausgang: Rampe,
-    hoch: [KaskadeHoch; 2],
-    runter: [KaskadeRunter; 2],
+    hoch: KaskadeHochStereo,
+    runter: KaskadeRunterStereo,
     adaa: [Adaa; 2],
     ausgleich: [AdaaAusgleich; 2],
     auffuellen: [Auffuellen; 2],
@@ -195,6 +195,9 @@ pub struct Clipper {
     /// größter Eingangspegel der Spalte bezogen auf die Decke
     norm_max: f64,
     norm_weich: f64,
+    // O(1)-Stille-Schnellpfad (blockgrößen-invariant)
+    hat_signal: bool,
+    stille_proben: usize,
 }
 
 impl Clipper {
@@ -214,8 +217,8 @@ impl Clipper {
             decke: Rampe::neu(db_zu_faktor(d.decke_db), RAMPE_S, sr),
             weichheit: Rampe::neu(d.weichheit, RAMPE_S, sr),
             ausgang: Rampe::neu(db_zu_faktor(d.ausgang_db), RAMPE_S, sr),
-            hoch: [KaskadeHoch::neu(sr), KaskadeHoch::neu(sr)],
-            runter: [KaskadeRunter::neu(sr), KaskadeRunter::neu(sr)],
+            hoch: KaskadeHochStereo::neu(sr),
+            runter: KaskadeRunterStereo::neu(sr),
             adaa: [Adaa::default(); 2],
             ausgleich: [AdaaAusgleich::default(); 2],
             auffuellen: [Auffuellen::neu(kaskade_auffuellen(stufen, sr)); 2],
@@ -230,6 +233,8 @@ impl Clipper {
             ein_max: 0.0,
             norm_max: 0.0,
             norm_weich: 0.0,
+            hat_signal: false,
+            stille_proben: 0,
         }
     }
 
@@ -245,9 +250,9 @@ impl Clipper {
     }
 
     fn filter_leeren(&mut self) {
+        self.hoch.zuruecksetzen();
+        self.runter.zuruecksetzen();
         for k in 0..2 {
-            self.hoch[k].zuruecksetzen();
-            self.runter[k].zuruecksetzen();
             self.adaa[k] = Adaa::default();
             self.ausgleich[k].zuruecksetzen();
             self.auffuellen[k] = Auffuellen::neu(self.auffuellen[k].n);
@@ -257,24 +262,60 @@ impl Clipper {
         self.ein_pos = 0;
     }
 
-    /// Ein Sample eines Kanals, bezogen auf die Decke (Decke = ±1). Liefert das Sample und, mit
-    /// Überabtastung, die wahre Spitze des Stücks ab diesem Sample (sonst 0).
     #[inline]
-    fn kanal(&mut self, k: usize, x: f64, clip: &KnieClip) -> (f64, f64) {
+    fn rampen_ruhen(&self) -> bool {
+        !self.eingang.laeuft() && !self.decke.laeuft() && !self.weichheit.laeuft() && !self.ausgang.laeuft()
+    }
+
+    #[inline]
+    fn zustand_still(&self) -> bool {
+        self.adaa[0].x1 == 0.0
+            && self.adaa[1].x1 == 0.0
+            && self.ausgleich[0].still()
+            && self.ausgleich[1].still()
+            && self.wache[0].still()
+            && self.wache[1].still()
+    }
+
+    #[inline]
+    fn stille_vorruecken(&mut self, m: usize, az: &ClipAnzeige) {
+        if m == 0 {
+            return;
+        }
+        let decke = self.decke.wert();
+        let mut rest = m;
+        while self.spalte_i + rest >= self.spalte {
+            rest -= self.spalte - self.spalte_i;
+            self.spalte_i = 0;
+            let soll = KnieClip { knie: self.norm_weich }.f(self.norm_max);
+            let ab_db = if self.norm_max > soll && soll > 0.0 { 20.0 * (self.norm_max / soll).log10() } else { 0.0 };
+            az.verlauf.schieben(self.ein_max as f32, (soll * decke) as f32, ab_db as f32);
+            az.abgeschnitten_max_db.anheben(ab_db as f32);
+            az.decke.setzen(decke as f32);
+            self.ein_max = 0.0;
+            self.norm_max = 0.0;
+        }
+        self.spalte_i += rest;
+    }
+
+    /// Stereo-Sample, bezogen auf die Decke (Decke = ±1). Liefert `([yL, yR], [tpL, tpR])`.
+    #[inline]
+    fn stereo(&mut self, x: [f64; 2], clip: &KnieClip) -> ([f64; 2], [f64; 2]) {
         if self.stufen == 0 {
-            return (clip.f(x), 0.0);
+            return ([clip.f(x[0]), clip.f(x[1])], [0.0, 0.0]);
         }
         let n = 1usize << self.stufen;
-        let mut buf = [0.0f64; KASKADE_FAKTOR];
-        self.hoch[k].schritt(x, self.stufen, &mut buf);
+        let mut buf = [[0.0f64; 2]; KASKADE_FAKTOR];
+        self.hoch.schritt(x, self.stufen, &mut buf);
         for v in buf[..n].iter_mut() {
-            let y = self.ausgleich[k].schritt(self.adaa[k].schritt(clip, *v));
-            *v = self.auffuellen[k].schritt(y);
+            let y0 = self.ausgleich[0].schritt(self.adaa[0].schritt(clip, v[0]));
+            let y1 = self.ausgleich[1].schritt(self.adaa[1].schritt(clip, v[1]));
+            *v = [self.auffuellen[0].schritt(y0), self.auffuellen[1].schritt(y1)];
         }
-        // Das Filter schwingt an abgeschnittenen Kanten über: Die Wachstufe senkt dort kurz ab.
-        // Die Klammer dahinter fängt nur noch Rundungsreste (Millionstel).
-        let (y, tp) = self.wache[k].schritt(self.runter[k].schritt(&buf, self.stufen), Wachart::Sample, 1.0);
-        (y.clamp(-1.0, 1.0), tp)
+        let unten = self.runter.schritt(&buf, self.stufen);
+        let (y0, tp0) = self.wache[0].schritt(unten[0], Wachart::Sample, 1.0);
+        let (y1, tp1) = self.wache[1].schritt(unten[1], Wachart::Sample, 1.0);
+        ([y0.clamp(-1.0, 1.0), y1.clamp(-1.0, 1.0)], [tp0, tp1])
     }
 }
 
@@ -329,16 +370,45 @@ impl Geraet for Clipper {
         let az = &anzeige.clipper;
         let messen = anzeige.analyzer_an.load(Ordering::Relaxed);
         let n = l.len().min(r.len());
+        if n == 0 {
+            return;
+        }
+        // O(1)-Stille-Schnellpfad (blockgrößen-invariant)
+        let mut start = 0usize;
+        if !self.hat_signal && self.rampen_ruhen() {
+            let mut still_bis = n;
+            for i in 0..n {
+                if l[i] != 0.0 || r[i] != 0.0 {
+                    still_bis = i;
+                    break;
+                }
+            }
+            if still_bis > 0 {
+                self.stille_vorruecken(still_bis, az);
+                l[..still_bis].fill(0.0);
+                r[..still_bis].fill(0.0);
+                if still_bis == n {
+                    return;
+                }
+                start = still_bis;
+            }
+            self.hat_signal = true;
+            self.stille_proben = 0;
+        }
+
+        let schwelle = self.latenz + 64;
         let mut tp_max = 0.0f64;
-        for i in 0..n {
+        let mut i = start;
+        while i < n {
             // Selbstheilung gegen einseitiges wie beidseitiges NaN/Inf
-            let ein = [if l[i].is_finite() { l[i] as f64 } else { 0.0 }, if r[i].is_finite() { r[i] as f64 } else { 0.0 }];
+            let l_raw = l[i];
+            let r_raw = r[i];
+            let ein = [if l_raw.is_finite() { l_raw as f64 } else { 0.0 }, if r_raw.is_finite() { r_raw as f64 } else { 0.0 }];
             let g_ein = self.eingang.weiter();
             let decke = self.decke.weiter();
             let inv_decke = 1.0 / decke;
             let g_aus = self.ausgang.weiter();
             let clip = KnieClip { knie: self.weichheit.weiter() };
-            let mut aus = [0.0f64; 2];
             // Eingang für die Anzeige, zeitgleich zum Ausgang
             let jetzt = (ein[0].abs().max(ein[1].abs())) * g_ein;
             let betrag = if self.latenz == 0 {
@@ -355,10 +425,10 @@ impl Geraet for Clipper {
                 self.norm_max = norm;
                 self.norm_weich = clip.knie;
             }
+            let (y_raw, tp_raw) = self.stereo([ein[0] * g_ein * inv_decke, ein[1] * g_ein * inv_decke], &clip);
+            let mut aus = [0.0f64; 2];
             for k in 0..2 {
-                let x = ein[k] * g_ein;
-                let (y, tp) = self.kanal(k, x * inv_decke, &clip);
-                let (mut y, mut tp) = (y * decke, tp * decke * g_aus);
+                let (mut y, mut tp) = (y_raw[k] * decke, tp_raw[k] * decke * g_aus);
                 if !y.is_finite() || !tp.is_finite() {
                     self.filter_leeren();
                     y = 0.0;
@@ -373,14 +443,14 @@ impl Geraet for Clipper {
                     0.0
                 });
             }
-            l[i] = aus[0] as f32;
-            r[i] = aus[1] as f32;
+            let out_l = aus[0] as f32;
+            let out_r = aus[1] as f32;
+            l[i] = out_l;
+            r[i] = out_r;
             // Verlauf: ein Punkt je Spalte, unabhängig von der Blockgröße
             self.spalte_i += 1;
             if self.spalte_i >= self.spalte {
                 self.spalte_i = 0;
-                // abgeschnitten: so viel liegt die höchste Spitze der Spalte über dem, was die
-                // Kennlinie aus ihr macht
                 let soll = KnieClip { knie: self.norm_weich }.f(self.norm_max);
                 let ab_db = if self.norm_max > soll && soll > 0.0 { 20.0 * (self.norm_max / soll).log10() } else { 0.0 };
                 az.verlauf.schieben(self.ein_max as f32, (soll * decke) as f32, ab_db as f32);
@@ -389,6 +459,40 @@ impl Geraet for Clipper {
                 self.ein_max = 0.0;
                 self.norm_max = 0.0;
             }
+            if l_raw == 0.0 && r_raw == 0.0 && out_l == 0.0 && out_r == 0.0 {
+                self.stille_proben += 1;
+                if self.stille_proben >= schwelle && self.rampen_ruhen() && self.zustand_still() {
+                    self.filter_leeren();
+                    for t in self.tp.iter_mut() {
+                        t.zuruecksetzen();
+                    }
+                    self.hat_signal = false;
+                    self.stille_proben = 0;
+                    i += 1;
+                    if i < n {
+                        let mut still_bis = n;
+                        for j in i..n {
+                            if l[j] != 0.0 || r[j] != 0.0 {
+                                still_bis = j;
+                                break;
+                            }
+                        }
+                        if still_bis > i {
+                            self.stille_vorruecken(still_bis - i, az);
+                            l[i..still_bis].fill(0.0);
+                            r[i..still_bis].fill(0.0);
+                            i = still_bis;
+                        }
+                        if i < n {
+                            self.hat_signal = true;
+                        }
+                    }
+                    continue;
+                }
+            } else {
+                self.stille_proben = 0;
+            }
+            i += 1;
         }
         if tp_max > 0.0 {
             az.tp_db.anheben((20.0 * tp_max.max(1.0e-10).log10()) as f32);
@@ -403,6 +507,8 @@ impl Geraet for Clipper {
         self.spalte_i = 0;
         self.ein_max = 0.0;
         self.norm_max = 0.0;
+        self.hat_signal = false;
+        self.stille_proben = 0;
     }
 }
 

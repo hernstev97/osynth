@@ -272,6 +272,11 @@ impl Vierfach {
         self.runter_b.beruhigen();
         self.runter_a.beruhigen();
     }
+
+    #[inline]
+    fn still(&self) -> bool {
+        self.hoch_a.still() && self.hoch_b.still() && self.runter_b.still() && self.runter_a.still()
+    }
 }
 
 /// Zustände eines Kanals; die Filter um den Sättiger laufen bei vierfacher Rate.
@@ -327,6 +332,23 @@ impl Kanal {
             self.kerbe_nach = (0.0, 0.0);
             self.rueck_aktiv = false;
         }
+    }
+
+    #[inline]
+    fn still(&self) -> bool {
+        let paar = |p: (f64, f64)| p.0.abs() < 1e-18 && p.1.abs() < 1e-18;
+        self.vier.still()
+            && paar(self.kerbe_vor)
+            && paar(self.fluss)
+            && paar(self.hoehen_vor)
+            && self.adaa_dezent.still()
+            && self.adaa_warm.still()
+            && !self.rueck_aktiv
+            && paar(self.hoehen_nach)
+            && paar(self.rueck)
+            && paar(self.kerbe_nach)
+            && paar(self.bass)
+            && paar(self.dc)
     }
 }
 
@@ -415,6 +437,27 @@ impl Charakter {
     #[inline]
     pub fn ruht(&self) -> bool {
         !self.aktiv
+    }
+
+    /// Gleitet gerade die Blende zwischen „Dezent“ und „Warm“?
+    #[inline]
+    pub fn gleitet(&self) -> bool {
+        self.aktiv && self.warm.laeuft()
+    }
+
+    /// Sind alle internen Filter- und Überabtastungszustände unter `1e-18`?
+    #[inline]
+    pub fn still(&self) -> bool {
+        !self.aktiv
+            || (self.quadrat_tiefpass.still() && self.kanaele[0].still() && self.kanaele[1].still())
+    }
+
+    /// Leert alle Signalzustände (bewahrt Modus und Rampe).
+    pub fn leise_leeren(&mut self) {
+        if self.aktiv {
+            self.kanaele = [Kanal::neu(); 2];
+            self.quadrat_tiefpass.zuruecksetzen();
+        }
     }
 
     /// Zwei Kanäle an Ort und Stelle rechnen.

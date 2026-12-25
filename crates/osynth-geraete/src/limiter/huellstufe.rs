@@ -223,6 +223,11 @@ impl Huellstufe {
     pub fn zuruecksetzen(&mut self) {
         self.z = [[Zustand::default(); FOLGER]; 2];
     }
+
+    #[inline]
+    pub fn ruht(&self) -> bool {
+        self.z.iter().all(|ch| ch.iter().all(|z| z.s == 0.0 && z.vor == 0.0 && z.rest == 0.0 && z.vorrat == 0.0))
+    }
 }
 
 #[cfg(test)]

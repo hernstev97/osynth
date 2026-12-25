@@ -23,6 +23,8 @@ pub struct Verzoegerung {
     maske: usize,
     schreib: usize,
     max_verz: usize,
+    /// Zahl möglicherweise noch nicht mit `0.0` überschriebener Ringplätze (0 = komplett leer)
+    unrein: usize,
 }
 
 impl Verzoegerung {
@@ -46,6 +48,7 @@ impl Verzoegerung {
             maske: laenge - 1,
             schreib: 0,
             max_verz: laenge - 4,
+            unrein: 0,
         }
     }
 
@@ -60,6 +63,38 @@ impl Verzoegerung {
     pub fn schreiben(&mut self, x: f64) {
         self.puffer[self.schreib] = bereinigen(x);
         self.schreib = (self.schreib + 1) & self.maske;
+    }
+
+    /// Markiert den Ring als potenziell belegt (einmal je aktivem Block statt je Sample).
+    #[inline]
+    pub fn markieren_unrein(&mut self) {
+        self.unrein = self.puffer.len();
+    }
+
+    /// Bitgleich zu `n`-maligem `schreiben(0.0)`: bei bereits leerem Puffer (`unrein == 0`) O(1)
+    /// ohne Speicherzugriff; sonst werden höchstens `min(n, unrein)` Slots per `slice::fill(0.0)`
+    /// genullt (keine RT-Spitzen!).
+    #[inline]
+    pub fn stille_vorruecken(&mut self, n: usize) {
+        if self.unrein == 0 || n == 0 {
+            return;
+        }
+        let len = self.puffer.len();
+        let m = n.min(self.unrein);
+        if m >= len {
+            self.puffer.fill(0.0);
+            self.schreib = (self.schreib + n) & self.maske;
+            self.unrein = 0;
+            return;
+        }
+        let erster = m.min(len - self.schreib);
+        self.puffer[self.schreib..self.schreib + erster].fill(0.0);
+        let rest = m - erster;
+        if rest > 0 {
+            self.puffer[..rest].fill(0.0);
+        }
+        self.schreib = (self.schreib + m) & self.maske;
+        self.unrein -= m;
     }
 
     /// Liest das Sample `verzoegerung` Samples vor dem zuletzt geschriebenen (`1` = letztes Sample).
@@ -140,6 +175,7 @@ impl Verzoegerung {
     pub fn zuruecksetzen(&mut self) {
         self.puffer.fill(0.0);
         self.schreib = 0;
+        self.unrein = 0;
     }
 }
 
@@ -306,6 +342,26 @@ impl GleitVerzoegerung {
                 }
             }
         }
+    }
+
+    /// Steht die Verzögerung ruhig auf ihrem Ziel (kein Glide, kein aktiver Crossfade)?
+    #[inline]
+    pub fn ruht(&self) -> bool {
+        match self.modus {
+            ZeitWechselModus::BandRepitch => (self.ziel - self.band_pos).abs() <= 1.0e-5,
+            ZeitWechselModus::SanftCrossfade => !self.fade_aktiv && (self.ziel - self.tap_a).abs() <= 0.15,
+        }
+    }
+
+    /// O(1)-Stille-Fortschritt (blockgrößen-invariant, löscht ausklingende Ringplätze scheibenweise).
+    #[inline]
+    pub fn stille_vorruecken(&mut self, n: usize) {
+        self.verz.stille_vorruecken(n);
+    }
+
+    #[inline]
+    pub fn markieren_unrein(&mut self) {
+        self.verz.markieren_unrein();
     }
 
     /// Löscht den Pufferinhalt und rastet die Verzögerung ein.
