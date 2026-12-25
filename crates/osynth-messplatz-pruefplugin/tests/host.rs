@@ -198,7 +198,7 @@ fn sidechain_erreicht_das_geraet() {
     for start in (0..n).step_by(block) {
         let ende = (start + block).min(n);
         for (c, kanal) in [&neben.l, &neben.r].into_iter().enumerate() {
-            p.w.shm.neben_kanal(bus.erster as usize + c).unwrap()[..ende - start].copy_from_slice(&kanal[start..ende]);
+            unsafe { p.w.shm.neben_kanal(bus.erster as usize + c).unwrap()[..ende - start].copy_from_slice(&kanal[start..ende]) };
         }
         let (l, r_aus) = p.block_mit(&haupt.l[start..ende], &haupt.r[start..ende], &[], 1);
         aus.l.extend(l);

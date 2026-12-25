@@ -18,6 +18,8 @@ use vst3::{Class, ComPtr, ComWrapper, Interface};
 const MAX_EVENTS: usize = 512;
 const MAX_PARAM_QUEUES: usize = 64;
 const MAX_POINTS: usize = 32;
+/// Obergrenze für VST3-Stream- und Binär-Attribute (64 MiB): schützt vor OOM durch fehlerhafte Plugins.
+const MAX_STREAM_BYTES: usize = 64 * 1024 * 1024;
 
 fn guid_eq(a: *const c_char, b: &[u8; 16]) -> bool {
     if a.is_null() {
@@ -64,6 +66,9 @@ impl IRunLoopTrait for HostApp {
 }
 
 unsafe fn rl_register_fd(rl: &RunLoopRef, h: *mut IEventHandler, fd: FileDescriptor) -> tresult {
+    if h.is_null() || fd < 0 {
+        return kInvalidArgument;
+    }
     unsafe {
         vst3::com_scrape_types::Unknown::add_ref(h);
         if let Some(p) = ComPtr::from_raw(h) {
@@ -73,6 +78,9 @@ unsafe fn rl_register_fd(rl: &RunLoopRef, h: *mut IEventHandler, fd: FileDescrip
     kResultOk
 }
 unsafe fn rl_register_timer(rl: &RunLoopRef, h: *mut ITimerHandler, ms: TimerInterval) -> tresult {
+    if h.is_null() {
+        return kInvalidArgument;
+    }
     unsafe {
         vst3::com_scrape_types::Unknown::add_ref(h);
         if let Some(p) = ComPtr::from_raw(h) {
@@ -83,6 +91,9 @@ unsafe fn rl_register_timer(rl: &RunLoopRef, h: *mut ITimerHandler, ms: TimerInt
 }
 impl IHostApplicationTrait for HostApp {
     unsafe fn getName(&self, name: *mut String128) -> tresult {
+        if name.is_null() {
+            return kInvalidArgument;
+        }
         let n: Vec<u16> = "OSYNTH".encode_utf16().collect();
         let dst = unsafe { &mut *name };
         dst.fill(0);
@@ -90,6 +101,9 @@ impl IHostApplicationTrait for HostApp {
         kResultOk
     }
     unsafe fn createInstance(&self, cid: *mut TUID, _iid: *mut TUID, obj: *mut *mut c_void) -> tresult {
+        if obj.is_null() {
+            return kInvalidArgument;
+        }
         let cid = cid as *const c_char;
         unsafe {
             if guid_eq(cid, &IMessage::IID) {
@@ -144,16 +158,24 @@ struct AttrList {
 impl Class for AttrList {
     type Interfaces = (IAttributeList,);
 }
-fn key(id: *const c_char) -> Vec<u8> {
-    unsafe { CStr::from_ptr(id) }.to_bytes().to_vec()
+fn key(id: *const c_char) -> Option<Vec<u8>> {
+    if id.is_null() {
+        return None;
+    }
+    Some(unsafe { CStr::from_ptr(id) }.to_bytes().to_vec())
 }
 impl IAttributeListTrait for AttrList {
     unsafe fn setInt(&self, id: IAttributeList_::AttrID, value: int64) -> tresult {
-        self.m.borrow_mut().insert(key(id), AttrVal::Int(value));
+        let Some(k) = key(id) else { return kInvalidArgument };
+        self.m.borrow_mut().insert(k, AttrVal::Int(value));
         kResultOk
     }
     unsafe fn getInt(&self, id: IAttributeList_::AttrID, value: *mut int64) -> tresult {
-        match self.m.borrow().get(&key(id)) {
+        let Some(k) = key(id) else { return kInvalidArgument };
+        if value.is_null() {
+            return kInvalidArgument;
+        }
+        match self.m.borrow().get(&k) {
             Some(AttrVal::Int(v)) => {
                 unsafe { *value = *v };
                 kResultOk
@@ -162,11 +184,16 @@ impl IAttributeListTrait for AttrList {
         }
     }
     unsafe fn setFloat(&self, id: IAttributeList_::AttrID, value: f64) -> tresult {
-        self.m.borrow_mut().insert(key(id), AttrVal::Float(value));
+        let Some(k) = key(id) else { return kInvalidArgument };
+        self.m.borrow_mut().insert(k, AttrVal::Float(value));
         kResultOk
     }
     unsafe fn getFloat(&self, id: IAttributeList_::AttrID, value: *mut f64) -> tresult {
-        match self.m.borrow().get(&key(id)) {
+        let Some(k) = key(id) else { return kInvalidArgument };
+        if value.is_null() {
+            return kInvalidArgument;
+        }
+        match self.m.borrow().get(&k) {
             Some(AttrVal::Float(v)) => {
                 unsafe { *value = *v };
                 kResultOk
@@ -175,6 +202,10 @@ impl IAttributeListTrait for AttrList {
         }
     }
     unsafe fn setString(&self, id: IAttributeList_::AttrID, s: *const TChar) -> tresult {
+        let Some(k) = key(id) else { return kInvalidArgument };
+        if s.is_null() {
+            return kInvalidArgument;
+        }
         let mut v = Vec::new();
         let mut p = s;
         unsafe {
@@ -183,13 +214,17 @@ impl IAttributeListTrait for AttrList {
                 p = p.add(1);
             }
         }
-        self.m.borrow_mut().insert(key(id), AttrVal::Str(v));
+        self.m.borrow_mut().insert(k, AttrVal::Str(v));
         kResultOk
     }
     unsafe fn getString(&self, id: IAttributeList_::AttrID, s: *mut TChar, size: uint32) -> tresult {
-        match self.m.borrow().get(&key(id)) {
+        let Some(k) = key(id) else { return kInvalidArgument };
+        if s.is_null() || size < std::mem::size_of::<TChar>() as uint32 {
+            return kInvalidArgument;
+        }
+        match self.m.borrow().get(&k) {
             Some(AttrVal::Str(v)) => {
-                let max = (size as usize / 2).saturating_sub(1);
+                let max = (size as usize / std::mem::size_of::<TChar>()).saturating_sub(1);
                 let n = v.len().min(max);
                 unsafe {
                     for (i, c) in v[..n].iter().enumerate() {
@@ -203,13 +238,28 @@ impl IAttributeListTrait for AttrList {
         }
     }
     unsafe fn setBinary(&self, id: IAttributeList_::AttrID, data: *const c_void, size: uint32) -> tresult {
-        let v = unsafe { std::slice::from_raw_parts(data as *const u8, size as usize) }.to_vec();
-        self.m.borrow_mut().insert(key(id), AttrVal::Bin(v));
+        let Some(k) = key(id) else { return kInvalidArgument };
+        if size as usize > MAX_STREAM_BYTES {
+            return kOutOfMemory;
+        }
+        let v = if size == 0 {
+            Vec::new()
+        } else {
+            if data.is_null() {
+                return kInvalidArgument;
+            }
+            unsafe { std::slice::from_raw_parts(data as *const u8, size as usize) }.to_vec()
+        };
+        self.m.borrow_mut().insert(k, AttrVal::Bin(v));
         kResultOk
     }
     unsafe fn getBinary(&self, id: IAttributeList_::AttrID, data: *mut *const c_void, size: *mut uint32) -> tresult {
+        let Some(k) = key(id) else { return kInvalidArgument };
+        if data.is_null() || size.is_null() {
+            return kInvalidArgument;
+        }
         let m = self.m.borrow();
-        match m.get(&key(id)) {
+        match m.get(&k) {
             Some(AttrVal::Bin(v)) => {
                 unsafe {
                     *data = v.as_ptr() as *const c_void;
@@ -291,11 +341,16 @@ impl Class for Stream {
 }
 impl IBStreamTrait for Stream {
     unsafe fn read(&self, buf: *mut c_void, n: int32, nread: *mut int32) -> tresult {
+        if n < 0 || (n > 0 && buf.is_null()) {
+            return kInvalidArgument;
+        }
         let d = self.data.borrow();
         let p = self.pos.get();
-        let k = (n.max(0) as usize).min(d.len().saturating_sub(p));
+        let k = (n as usize).min(d.len().saturating_sub(p));
         unsafe {
-            std::ptr::copy_nonoverlapping(d.as_ptr().add(p), buf as *mut u8, k);
+            if k > 0 {
+                std::ptr::copy_nonoverlapping(d.as_ptr().add(p), buf as *mut u8, k);
+            }
             if !nread.is_null() {
                 *nread = k as i32;
             }
@@ -304,19 +359,28 @@ impl IBStreamTrait for Stream {
         kResultOk
     }
     unsafe fn write(&self, buf: *mut c_void, n: int32, nwritten: *mut int32) -> tresult {
+        if n < 0 || (n > 0 && buf.is_null()) {
+            return kInvalidArgument;
+        }
         let mut d = self.data.borrow_mut();
         let p = self.pos.get();
-        let n = n.max(0) as usize;
-        if d.len() < p + n {
-            d.resize(p + n, 0);
+        let n = n as usize;
+        let Some(ende) = p.checked_add(n) else { return kOutOfMemory };
+        if ende > MAX_STREAM_BYTES {
+            return kOutOfMemory;
+        }
+        if d.len() < ende {
+            d.resize(ende, 0);
         }
         unsafe {
-            std::ptr::copy_nonoverlapping(buf as *const u8, d.as_mut_ptr().add(p), n);
+            if n > 0 {
+                std::ptr::copy_nonoverlapping(buf as *const u8, d.as_mut_ptr().add(p), n);
+            }
             if !nwritten.is_null() {
                 *nwritten = n as i32;
             }
         }
-        self.pos.set(p + n);
+        self.pos.set(ende);
         kResultOk
     }
     unsafe fn seek(&self, pos: int64, mode: int32, result: *mut int64) -> tresult {
@@ -326,7 +390,7 @@ impl IBStreamTrait for Stream {
             x if x == IBStream_::IStreamSeekMode_::kIBSeekCur => self.pos.get() as i64,
             _ => len,
         };
-        let np = (base + pos).clamp(0, len);
+        let np = base.saturating_add(pos).clamp(0, len);
         self.pos.set(np as usize);
         if !result.is_null() {
             unsafe { *result = np };
@@ -354,9 +418,14 @@ impl Class for Frame {
 }
 impl IPlugFrameTrait for Frame {
     unsafe fn resizeView(&self, view: *mut IPlugView, r: *mut ViewRect) -> tresult {
+        if view.is_null() || r.is_null() {
+            return kInvalidArgument;
+        }
         let r = unsafe { &mut *r };
+        let breite = r.right.saturating_sub(r.left).max(1) as u32;
+        let hoehe = r.bottom.saturating_sub(r.top).max(1) as u32;
         if let Some(w) = self.win.borrow().as_ref() {
-            w.resize((r.right - r.left) as u32, (r.bottom - r.top) as u32);
+            w.resize(breite, hoehe);
         }
         unsafe { ((*(*view).vtbl).onSize)(view, r) };
         kResultOk
@@ -394,8 +463,11 @@ impl IEventListTrait for EventList {
         unsafe { (*self.ev.get()).len() as i32 }
     }
     unsafe fn getEvent(&self, i: int32, e: *mut Event) -> tresult {
+        if e.is_null() {
+            return kInvalidArgument;
+        }
         let v = unsafe { &*self.ev.get() };
-        match v.get(i as usize) {
+        match usize::try_from(i).ok().and_then(|idx| v.get(idx)) {
             Some(x) => {
                 unsafe { *e = *x };
                 kResultOk
@@ -404,6 +476,9 @@ impl IEventListTrait for EventList {
         }
     }
     unsafe fn addEvent(&self, e: *mut Event) -> tresult {
+        if e.is_null() {
+            return kInvalidArgument;
+        }
         let v = unsafe { &mut *self.ev.get() };
         if v.len() < v.capacity() {
             v.push(unsafe { *e });
@@ -431,7 +506,10 @@ impl IParamValueQueueTrait for Queue {
         unsafe { (*self.pts.get()).len() as i32 }
     }
     unsafe fn getPoint(&self, i: int32, off: *mut int32, v: *mut ParamValue) -> tresult {
-        match unsafe { (&*self.pts.get()).get(i as usize) } {
+        if off.is_null() || v.is_null() {
+            return kInvalidArgument;
+        }
+        match usize::try_from(i).ok().and_then(|idx| unsafe { (&*self.pts.get()).get(idx) }) {
             Some((o, x)) => {
                 unsafe {
                     *off = *o;
@@ -500,9 +578,12 @@ impl IParameterChangesTrait for ParamChanges {
         self.used.get() as i32
     }
     unsafe fn getParameterData(&self, i: int32) -> *mut IParamValueQueue {
-        if (i as usize) < self.used.get() { self.queue_ptr(i as usize) } else { std::ptr::null_mut() }
+        if i >= 0 && (i as usize) < self.used.get() { self.queue_ptr(i as usize) } else { std::ptr::null_mut() }
     }
     unsafe fn addParameterData(&self, id: *const ParamID, idx: *mut int32) -> *mut IParamValueQueue {
+        if id.is_null() {
+            return std::ptr::null_mut();
+        }
         match self.add(unsafe { *id }) {
             Some(i) => {
                 if !idx.is_null() {
@@ -568,27 +649,30 @@ const MIDI_CTRLS: usize = 130;
 const KEIN_PARAM: u32 = u32::MAX;
 
 pub struct Vst3Main {
-    _module: Rc<Module>,
-    _host: ComWrapper<HostApp>,
-    component: ComPtr<IComponent>,
+    // Drop-Reihenfolge (Deklarationsreihenfolge): erst View/Frame/Fenster, dann COM-Objekte des
+    // Plugins, dann Host/RunLoop, ganz zum Schluss `_module` (ruft `ModuleExit()` auf).
+    view: Option<ComPtr<IPlugView>>,
+    frame: Option<ComWrapper<Frame>>,
+    win: Rc<RefCell<Option<X11Window>>>,
     controller: Option<ComPtr<IEditController>>,
     processor_main: ComPtr<IAudioProcessor>,
+    component: ComPtr<IComponent>,
+    _handler_obj: ComWrapper<Handler>,
+    handler: std::sync::Arc<HandlerState>,
+    _host: ComWrapper<HostApp>,
+    rl: RunLoopRef,
     name: String,
     vendor: String,
     params: Vec<(u32, String)>,
-    view: Option<ComPtr<IPlugView>>,
-    frame: Option<ComWrapper<Frame>>,
-    rl: RunLoopRef,
-    win: Rc<RefCell<Option<X11Window>>>,
     latency: u32,
     in_buses: Vec<i32>,
     out_buses: Vec<i32>,
-    handler: std::sync::Arc<HandlerState>,
-    _handler_obj: ComWrapper<Handler>,
     /// Werte, die der Prozessor bekommen hat (Engine, MIDI-CC, eigene Ausgaben): an den Controller
     from_audio: rtrb::Consumer<(u32, f64)>,
     /// Einheiten je Parameter-ID, beim ersten `param_text` gelesen
     einheiten: Option<HashMap<u32, String>>,
+    /// MUSS letztes Feld bleiben, damit `ModuleExit()` erst nach dem Drop aller COM-Interfaces läuft.
+    _module: Rc<Module>,
 }
 
 pub struct Vst3Audio {
@@ -1025,7 +1109,10 @@ impl MainSide for Vst3Main {
             view.setFrame(frame.as_com_ref::<IPlugFrame>().unwrap().as_ptr());
             let mut r: ViewRect = std::mem::zeroed();
             view.getSize(&mut r);
-            let (w, h) = ((r.right - r.left).max(100) as u16, (r.bottom - r.top).max(100) as u16);
+            let (w, h) = (
+                r.right.saturating_sub(r.left).clamp(100, u16::MAX as i32) as u16,
+                r.bottom.saturating_sub(r.top).clamp(100, u16::MAX as i32) as u16,
+            );
             let resizable = view.canResize() == kResultOk;
             let win = X11Window::new(title, w, h, resizable)?;
             let wfd = win.fd();
@@ -1314,5 +1401,124 @@ impl AudioProc for Vst3Audio {
             self.ctx.projectTimeSamples += n as i64;
         }
         self.ctx.continousTimeSamples += n as i64;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attr_get_string_kleine_groesse_schreibt_nicht_oob() {
+        let attrs = AttrList::default();
+        let k = c"name";
+        let val: [u16; 3] = [b'O' as u16, b'K' as u16, 0];
+        unsafe {
+            assert_eq!(attrs.setString(k.as_ptr(), val.as_ptr() as *const TChar), kResultOk);
+            let mut canary: [TChar; 2] = [0x1234, 0x5678];
+            let r0 = attrs.getString(k.as_ptr(), canary.as_mut_ptr(), 0);
+            assert_eq!(r0, kInvalidArgument, "size == 0 muss kInvalidArgument liefern");
+            assert_eq!(canary, [0x1234, 0x5678], "size == 0 darf Puffer nicht überschreiben");
+            let r1 = attrs.getString(k.as_ptr(), canary.as_mut_ptr(), 1);
+            assert_eq!(r1, kInvalidArgument, "size == 1 muss kInvalidArgument liefern");
+            assert_eq!(canary, [0x1234, 0x5678], "size == 1 darf Puffer nicht überschreiben");
+        }
+    }
+
+    #[test]
+    fn stream_seek_ueberlauf_panict_nicht() {
+        let s = Stream { data: RefCell::new(vec![1, 2, 3, 4]), pos: Cell::new(2) };
+        let mut res: int64 = -1;
+        let r = unsafe { s.seek(i64::MAX, IBStream_::IStreamSeekMode_::kIBSeekCur as int32, &mut res) };
+        assert_eq!(r, kResultOk);
+        assert_eq!(res, 4);
+    }
+
+    #[test]
+    fn rl_register_fd_null_stuerzt_nicht_ab() {
+        // Im Kindprozess ausführen, damit ein Null-Dereferenz-SIGSEGV als Testfehler statt Prozessabbruch sichtbar wird
+        let pid = unsafe { libc::fork() };
+        assert!(pid >= 0);
+        if pid == 0 {
+            let rl = crate::runloop::RunLoop::new();
+            let r = unsafe { rl_register_fd(&rl, std::ptr::null_mut(), 0) };
+            let code = if r == kInvalidArgument { 0 } else { 1 };
+            unsafe { libc::_exit(code) };
+        }
+        let mut status = 0;
+        assert_eq!(unsafe { libc::waitpid(pid, &mut status, 0) }, pid);
+        assert!(
+            libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
+            "rl_register_fd(null) muss kInvalidArgument liefern statt abzustürzen (status={status}, sig={})",
+            if libc::WIFSIGNALED(status) { libc::WTERMSIG(status) } else { 0 }
+        );
+    }
+
+    #[test]
+    fn com_callbacks_weisen_nullzeiger_und_grenzen_sauber_ab() {
+        let rl = crate::runloop::RunLoop::new();
+        let host = HostApp { rl: rl.clone() };
+        let attrs = AttrList::default();
+        let stream = Stream { data: RefCell::new(vec![10, 20, 30]), pos: Cell::new(0) };
+        let frame = Frame { rl: rl.clone(), win: Rc::new(RefCell::new(None)) };
+        let evs = EventList { ev: UnsafeCell::new(Vec::with_capacity(4)) };
+        let queue = Queue { id: Cell::new(1), pts: UnsafeCell::new(Vec::with_capacity(4)) };
+        let pc = ParamChanges::new();
+        let k = c"test";
+        let mut out_i = 0i64;
+        let mut out_f = 0.0f64;
+        let mut out_p: *const c_void = std::ptr::null();
+        let mut out_sz = 0u32;
+        let mut out_n = -1i32;
+
+        unsafe {
+            // RunLoop & HostApp
+            assert_eq!(rl_register_fd(&rl, std::ptr::null_mut(), 0), kInvalidArgument);
+            assert_eq!(rl_register_timer(&rl, std::ptr::null_mut(), 10), kInvalidArgument);
+            assert_eq!(host.getName(std::ptr::null_mut()), kInvalidArgument);
+            assert_eq!(host.createInstance(std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()), kInvalidArgument);
+
+            // AttrList
+            assert_eq!(attrs.setInt(std::ptr::null(), 1), kInvalidArgument);
+            assert_eq!(attrs.getInt(std::ptr::null(), &mut out_i), kInvalidArgument);
+            assert_eq!(attrs.getInt(k.as_ptr(), std::ptr::null_mut()), kInvalidArgument);
+            assert_eq!(attrs.setFloat(std::ptr::null(), 1.0), kInvalidArgument);
+            assert_eq!(attrs.getFloat(std::ptr::null(), &mut out_f), kInvalidArgument);
+            assert_eq!(attrs.getFloat(k.as_ptr(), std::ptr::null_mut()), kInvalidArgument);
+            assert_eq!(attrs.setString(std::ptr::null(), std::ptr::null()), kInvalidArgument);
+            assert_eq!(attrs.setString(k.as_ptr(), std::ptr::null()), kInvalidArgument);
+            assert_eq!(attrs.getString(std::ptr::null(), std::ptr::null_mut(), 8), kInvalidArgument);
+            assert_eq!(attrs.getString(k.as_ptr(), std::ptr::null_mut(), 8), kInvalidArgument);
+            // setBinary mit size==0 und null-Pointer: erlaubt (leerer Puffer, kein from_raw_parts UB)
+            assert_eq!(attrs.setBinary(k.as_ptr(), std::ptr::null(), 0), kResultOk);
+            // setBinary mit size>0 und null-Pointer: abgelehnt
+            assert_eq!(attrs.setBinary(k.as_ptr(), std::ptr::null(), 4), kInvalidArgument);
+            assert_eq!(attrs.setBinary(k.as_ptr(), [1u8].as_ptr() as *const c_void, (MAX_STREAM_BYTES + 1) as u32), kOutOfMemory);
+            assert_eq!(attrs.getBinary(std::ptr::null(), &mut out_p, &mut out_sz), kInvalidArgument);
+            assert_eq!(attrs.getBinary(k.as_ptr(), std::ptr::null_mut(), &mut out_sz), kInvalidArgument);
+            assert_eq!(attrs.getBinary(k.as_ptr(), &mut out_p, std::ptr::null_mut()), kInvalidArgument);
+
+            // Stream: Nullzeiger, Länge 0, Obergrenze 64 MiB
+            assert_eq!(stream.read(std::ptr::null_mut(), 0, &mut out_n), kResultOk);
+            assert_eq!(out_n, 0);
+            assert_eq!(stream.read(std::ptr::null_mut(), 4, &mut out_n), kInvalidArgument);
+            assert_eq!(stream.read(&mut out_i as *mut _ as *mut c_void, -1, &mut out_n), kInvalidArgument);
+            assert_eq!(stream.write(std::ptr::null_mut(), 0, &mut out_n), kResultOk);
+            assert_eq!(out_n, 0);
+            assert_eq!(stream.write(std::ptr::null_mut(), 4, &mut out_n), kInvalidArgument);
+            assert_eq!(stream.write(&mut out_i as *mut _ as *mut c_void, -1, &mut out_n), kInvalidArgument);
+            assert_eq!(stream.write(&mut out_i as *mut _ as *mut c_void, (MAX_STREAM_BYTES + 1) as int32, &mut out_n), kOutOfMemory);
+
+            // Frame, EventList, Queue, ParamChanges
+            let mut rect = ViewRect { left: 100, top: 100, right: 50, bottom: 50 };
+            assert_eq!(frame.resizeView(std::ptr::null_mut(), &mut rect), kInvalidArgument);
+            assert_eq!(frame.resizeView(std::ptr::null_mut(), std::ptr::null_mut()), kInvalidArgument);
+            assert_eq!(evs.getEvent(0, std::ptr::null_mut()), kInvalidArgument);
+            assert_eq!(evs.addEvent(std::ptr::null_mut()), kInvalidArgument);
+            assert_eq!(queue.getPoint(0, std::ptr::null_mut(), &mut out_f), kInvalidArgument);
+            assert_eq!(queue.getPoint(0, &mut out_n, std::ptr::null_mut()), kInvalidArgument);
+            assert!(pc.addParameterData(std::ptr::null(), std::ptr::null_mut()).is_null());
+            assert!(pc.getParameterData(-1).is_null());
+        }
     }
 }

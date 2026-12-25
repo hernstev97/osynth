@@ -727,18 +727,14 @@ impl App {
                     midi_aufnahme_uebernehmen(&mut self.sitzung.projekt, &spur_id, noten, regler, position, &mut self.aufnahme_lauf);
                 }
                 Ereignis::ParameterGeaendert { plugin_id, param_id, wert } => {
+                    if !wert.is_finite() {
+                        continue;
+                    }
                     // Projektzeit (OSY-107): Drehen im Fenster eines fremden Plugins ist Arbeit
                     self.zeit_plugin_bedient = true;
                     // Automation (OSY-21): ein Dreh im Plugin-Fenster kann aufgezeichnet werden
                     self.automation.plugin_wert(&self.sitzung.projekt, self.status.position, &plugin_id, param_id, wert);
-                    for k in self.sitzung.projekt.kanaele_mut() {
-                        for g in k.geraete.iter_mut().filter(|g| g.id == plugin_id) {
-                            match g.parameter.iter_mut().find(|x| x.id == param_id) {
-                                Some(x) => x.wert = wert,
-                                None => g.parameter.push(osynth_modell::Parameter { id: param_id, name: String::new(), wert }),
-                            }
-                        }
-                    }
+                    plugin_parameter_uebernehmen(&mut self.sitzung.projekt, &plugin_id, param_id, wert);
                 }
                 Ereignis::PluginZustand { plugin_id, zustand } => {
                     match self.sitzung.zustand_ablegen(&plugin_id, &zustand) {
@@ -3021,6 +3017,23 @@ impl App {
     }
 }
 
+/// Übernimmt einen Plugin-Parameterwert ins Projektmodell. Verwirft nicht-endliche Werte
+/// (`NaN`/`Inf`), damit kein defektes Plugin `Projekt::als_json_geprueft()` dauerhaft blockiert.
+fn plugin_parameter_uebernehmen(projekt: &mut osynth_modell::Projekt, plugin_id: &str, param_id: u32, wert: f64) -> bool {
+    if !wert.is_finite() {
+        return false;
+    }
+    for k in projekt.kanaele_mut() {
+        for g in k.geraete.iter_mut().filter(|g| g.id == plugin_id) {
+            match g.parameter.iter_mut().find(|x| x.id == param_id) {
+                Some(x) => x.wert = wert,
+                None => g.parameter.push(osynth_modell::Parameter { id: param_id, name: String::new(), wert }),
+            }
+        }
+    }
+    true
+}
+
 /// Zeigen zwei Pfade auf denselben Ordner (auch über Verweise)?
 fn gleicher_ordner(a: &std::path::Path, b: &std::path::Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
@@ -3041,5 +3054,37 @@ mod tests_ordner {
         assert!(super::gleicher_ordner(&a, &b));
         assert!(super::gleicher_ordner(&a, &a.join(".")));
         assert!(!super::gleicher_ordner(&a, t.path()));
+    }
+
+    #[test]
+    fn plugin_parameter_uebernehmen_verwirft_nan_und_inf() {
+        let mut p = osynth_modell::Projekt::neu("Param-Guard", 120.0);
+        let sid = p.spur_hinzufuegen("S1", osynth_modell::SpurArt::Audio).id.clone();
+        p.spur_mut(&sid).unwrap().kanal.geraete.push(osynth_modell::Plugin {
+            id: "pl-1".into(),
+            format: osynth_modell::PluginFormat::Clap,
+            pfad: String::new(),
+            plugin_id: String::new(),
+            name: "Test".into(),
+            hersteller: String::new(),
+            instrument: false,
+            umgangen: false,
+            parameter: Vec::new(),
+            makros: Vec::new(),
+            zustand: None,
+            sidechain: Vec::new(),
+            eigen: None,
+        });
+        assert!(!super::plugin_parameter_uebernehmen(&mut p, "pl-1", 1, f64::NAN));
+        assert!(!super::plugin_parameter_uebernehmen(&mut p, "pl-1", 2, f64::INFINITY));
+        assert!(!super::plugin_parameter_uebernehmen(&mut p, "pl-1", 3, f64::NEG_INFINITY));
+        assert!(super::plugin_parameter_uebernehmen(&mut p, "pl-1", 4, 0.5));
+        // Nach gültigem Wert darf ein anschließendes NaN den gespeicherten Wert nicht überschreiben
+        assert!(!super::plugin_parameter_uebernehmen(&mut p, "pl-1", 4, f64::NAN));
+        assert!(p.als_json_geprueft().is_ok(), "Projekt muss speicherbar bleiben");
+        let params = &p.spur(&sid).unwrap().kanal.geraete[0].parameter;
+        assert_eq!(params.len(), 1);
+        assert_eq!(params[0].id, 4);
+        assert_eq!(params[0].wert, 0.5);
     }
 }

@@ -1633,6 +1633,9 @@ impl Steuerung {
         }
         // Meldungen der Plugin-Aufsicht
         for e in self.host.ereignisse() {
+            if matches!(e, HostEreignis::ParameterGeaendert { wert, .. } if !wert.is_finite()) {
+                continue;
+            }
             self.ereignisse.push(match e {
                 HostEreignis::Abgestuerzt { plugin_id, name } => Ereignis::PluginAbgestuerzt { plugin_id, name },
                 HostEreignis::NeuGestartet { plugin_id, name, ms } => Ereignis::PluginNeuGestartet { plugin_id, name, ms },

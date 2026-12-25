@@ -128,7 +128,7 @@ impl Worker {
         let reader = match ours.try_clone() {
             Ok(r) => r,
             Err(e) => {
-                let _ = child.kill();
+                let _ = pidfd_sigkill(&pidfd);
                 let _ = child.wait();
                 return Err(format!("Steuerkanal: {e}"));
             }
@@ -249,9 +249,24 @@ impl Worker {
     }
 
     pub fn kill(&mut self) {
-        let _ = self.child.kill();
+        let _ = pidfd_sigkill(&self.pidfd);
         let _ = self.child.wait();
     }
+}
+
+/// Sendet `SIGKILL` gezielt an den über `pidfd` referenzierten Prozess (verhindert
+/// PID-Wiederverwendungs-TOCTOU gegenüber `libc::kill(pid, SIGKILL)`).
+pub(crate) fn pidfd_sigkill(pidfd: &OwnedFd) -> std::io::Result<()> {
+    let r = unsafe {
+        libc::syscall(
+            libc::SYS_pidfd_send_signal,
+            pidfd.as_raw_fd(),
+            libc::SIGKILL,
+            std::ptr::null::<libc::siginfo_t>(),
+            0usize,
+        )
+    };
+    if r == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
 }
 
 /// Ein `Worker`, der verworfen wird, nimmt seinen Prozess mit (kein verwaister Prozess,
@@ -271,4 +286,26 @@ pub fn cpu_seconds(pid: u32) -> Option<f64> {
     let st: f64 = f.get(12)?.parse().ok()?;
     let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as f64;
     Some((ut + st) / hz)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt;
+
+    #[test]
+    fn pidfd_sigkill_beendet_zielprozess_und_trifft_nach_tod_niemanden() {
+        let mut child = Command::new("/bin/sh").arg("-c").arg("sleep 30").spawn().unwrap();
+        let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, child.id() as libc::pid_t, 0) } as i32;
+        assert!(raw >= 0, "pidfd_open fehlgeschlagen");
+        let pidfd = unsafe { OwnedFd::from_raw_fd(raw) };
+
+        pidfd_sigkill(&pidfd).expect("pidfd_sigkill muss laufendes Kind beenden");
+        let status = child.wait().unwrap();
+        assert_eq!(status.signal(), Some(libc::SIGKILL));
+
+        // Nach dem Einsammeln zeigt pidfd auf keinen lebenden Prozess mehr (kein PID-Reuse-Treffer)
+        let err = pidfd_sigkill(&pidfd).expect_err("nach wait() muss ESRCH kommen");
+        assert_eq!(err.raw_os_error(), Some(libc::ESRCH));
+    }
 }
