@@ -163,7 +163,7 @@ fn kachel(ui: &mut Ui, ctx: &egui::Context, lid: Id, r: Rect, inst: &Instanz, na
     kurve::flaeche(&pf, &pts, y0, deck(KURVE, 0.08 * dimm));
     kurve::linie(&pf, &pts, if selbst { 2.2 } else { 1.6 }, deck(KURVE, dimm));
     let punkt = if selbst { 4.5 } else { 3.0 };
-    for b in &inst.einstellung.baender {
+    for b in inst.einstellung.baender.iter().filter(|b| usize::from(b.platz) < osynth_modell::EQ_BAENDER) {
         let db = if b.typ.hat_gain() { soll::band_gain(&inst.einstellung, b) * super::punkt_anteil(b.typ) } else { 0.0 };
         let c = pos2(a.x_von(b.frequenz), a.y_von(db).clamp(feld.top() + 4.0, feld.bottom() - 4.0));
         pf.circle_filled(c, punkt + 1.0, hex(0x0d0d0f));
@@ -177,7 +177,7 @@ fn kachel(ui: &mut Ui, ctx: &egui::Context, lid: Id, r: Rect, inst: &Instanz, na
     if vorbild::symbolknopf(ui, &PAL, lid.with(("umgehen", inst.plugin_id.as_str())), ur, Symbol::Ein, &hilfe, Some(if inst.umgangen { PAL.rot_hell } else { PAL.zeichen }), false).clicked() {
         crate::eigen::auftrag(ctx, Auftrag::Umgehen(inst.plugin_id.clone()));
     }
-    p.text(pos2(r.right() - 10.0, r.top() + 14.0), Align2::RIGHT_CENTER, format!("{} dB", theme::zahl(inst.einstellung.bereich_db, 0)), theme::schrift_medium(theme::FS_KLEIN), deck(PAL.akzent, if inst.umgangen { 0.4 } else { 0.9 }));
+    p.text(pos2(r.right() - 10.0, r.top() + 14.0), Align2::RIGHT_CENTER, format!("{} dB", theme::zahl(a.bereich_db, 0)), theme::schrift_medium(theme::FS_KLEIN), deck(PAL.akzent, if inst.umgangen { 0.4 } else { 0.9 }));
 
     // Menü rechts in der Mitte (sichtbar, wenn die Maus über der Kachel ist)
     let mr = Rect::from_center_size(pos2(r.right() - 15.0, r.center().y), egui::Vec2::splat(20.0));

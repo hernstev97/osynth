@@ -10,7 +10,7 @@ use crate::theme;
 use crate::widgets;
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 use osynth_geraete::eq::soll;
-use osynth_modell::{EQ_FLANKEN, EqBand, EqEinstellung, EqPhasenmodus, EqTyp, eq_param};
+use osynth_modell::{EQ_BAENDER, EQ_FLANKEN, EqBand, EqEinstellung, EqPhasenmodus, EqTyp, eq_param};
 
 /// Farbe eines Bands in der Kurzfassung: die Reihe der Makrofarben aus `theme.rs`, nach Platz.
 pub fn bandfarbe(platz: u8) -> Color32 {
@@ -125,7 +125,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
     let a = achsen_klein(rect, e.bereich_db);
     let did = Id::unique(("osynth-eq-display", u.plugin_id, false));
     let mut z = zustand(&ctx, u);
-    z.gewaehlt.retain(|p| e.band(*p).is_some());
+    z.gewaehlt.retain(|p| usize::from(*p) < EQ_BAENDER && e.band(*p).is_some());
 
     // --- Fläche: Doppelklick öffnet das Fenster, Klick wählt ab
     let hinter = ui.interact(rect, did, Sense::click());
@@ -143,7 +143,8 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
         }
     };
     let mut bewegt = false;
-    let dyn_werte: Vec<f64> = g.baender.iter().map(|b| {
+    let gueltige_baender: Vec<&EqBand> = g.baender.iter().filter(|b| usize::from(b.platz) < EQ_BAENDER).collect();
+    let dyn_werte: Vec<f64> = gueltige_baender.iter().map(|b| {
         let dj = dyn_jetzt(b);
         bewegt |= dj.abs() > 0.02;
         dj
@@ -156,11 +157,11 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
     {
         Some(k) => k,
         None => {
-            let zusatz: Vec<f64> = g.baender.iter().map(|b| b.frequenz).collect();
+            let zusatz: Vec<f64> = gueltige_baender.iter().map(|b| b.frequenz).collect();
             let fr = kurve::stuetzen(&a, 1.0, &zusatz);
             let mut summe = vec![0.0f32; fr.len()];
-            let mut baender = Vec::with_capacity(g.baender.len());
-            for (b, &dj) in g.baender.iter().zip(&dyn_werte) {
+            let mut baender = Vec::with_capacity(gueltige_baender.len());
+            for (&b, &dj) in gueltige_baender.iter().zip(&dyn_werte) {
                 let gain = soll::band_gain(&g, b);
                 let db: Vec<f32> = fr.iter().map(|f| soll::band_db(b, gain, *f) as f32).collect();
                 if b.an {
@@ -199,7 +200,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
 
     // --- Punkte (das gewählte Band zuletzt, damit es oben liegt)
     let radius = 6.5;
-    let mut reihenfolge: Vec<u8> = g.baender.iter().map(|b| b.platz).collect();
+    let mut reihenfolge: Vec<u8> = gueltige_baender.iter().map(|b| b.platz).collect();
     if let Some(s) = erster {
         reihenfolge.retain(|p| *p != s);
         reihenfolge.push(s);
@@ -225,7 +226,8 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
         }
 
         let pr = ui.interact(Rect::from_center_size(lage, vec2(2.0 * radius + 4.0, 2.0 * radius + 4.0)), did.with(("punkt", platz)), Sense::click_and_drag());
-        let name = format!("Band {}", platz + 1);
+        let band_nr = usize::from(platz) + 1;
+        let name = format!("Band {band_nr}");
         pr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, &name));
         let aktiv = pr.hovered() || pr.dragged();
         let seite = if aktiv { 15.0 } else { 13.0 };
@@ -239,7 +241,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
         if sel {
             p.rect_stroke(nr.expand(2.0), theme::ecke_s(), Stroke::new(1.5, theme::OLED_TEXT), egui::StrokeKind::Inside);
         }
-        p.text(lage, Align2::CENTER_CENTER, format!("{}", platz + 1), theme::schrift_semibold(theme::FS_MIKRO), if b.an { theme::MAKRO_TEXT } else { kurve::mit_deckkraft(farbe, 0.85) });
+        p.text(lage, Align2::CENTER_CENTER, format!("{band_nr}"), theme::schrift_semibold(theme::FS_MIKRO), if b.an { theme::MAKRO_TEXT } else { kurve::mit_deckkraft(farbe, 0.85) });
         if aktiv {
             ctx.set_cursor_icon(if pr.dragged() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
         }
@@ -308,7 +310,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
                 aendern(&ctx, e, u, &pr, eq_param::band(platz, eq_param::Q), gueltig(q, 3));
             }
         }
-        let tipp = format!("Band {} · {}", platz + 1, b.typ.name());
+        let tipp = format!("Band {band_nr} · {}", b.typ.name());
         let pr = if pr.dragged() { pr } else { pr.on_hover_text(tipp) };
         pr.context_menu(|ui| {
             if let Some(t) = band_menue(ui, &b, false, false) {
@@ -339,9 +341,9 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
     }
     // 5×7 LED Dot-Matrix-Parameterzeile zwischen Kurve und A-Encodern
     if let Some(dm) = dm_r {
-        if let Some(platz) = z.gewaehlt.last().copied().and_then(|p| e.band(p).map(|b| (p, b))) {
+        if let Some(platz) = z.gewaehlt.last().copied().filter(|p| usize::from(*p) < EQ_BAENDER).and_then(|p| e.band(p).map(|b| (p, b))) {
             let (pl, b) = platz;
-            let b_tag = format!("B{}", pl + 1);
+            let b_tag = format!("B{}", usize::from(pl) + 1);
             let f_txt = if b.frequenz >= 1000.0 {
                 format!("{:.2}kHz", b.frequenz / 1000.0)
             } else {
@@ -362,7 +364,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
                 &[(&g_txt, crate::dotmatrix::LedFarbe::Orange), (&q_txt, crate::dotmatrix::LedFarbe::Gedimmt)],
             );
         } else {
-            let aktiv = e.baender.iter().filter(|b| b.an).count();
+            let aktiv = e.baender.iter().filter(|b| usize::from(b.platz) < EQ_BAENDER && b.an).count();
             let b_txt = format!("{aktiv} BAENDER");
             let out_txt = format!("OUT {:+.1}dB", e.ausgang_db);
             crate::dotmatrix::leiste(
@@ -379,9 +381,10 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
         let lid = Id::unique(("osynth-eq-kurz-leiste", u.plugin_id));
         let gap = theme::abstand::S;
         let feld_y = lr.center().y - bedien::FELD_H * 0.5;
-        let erster = z.gewaehlt.last().copied().filter(|p| e.band(*p).is_some());
-        if let Some(platz) = erster {
-            let b = e.band(platz).cloned().expect("geprüft");
+        let erster = z.gewaehlt.last().copied().filter(|p| usize::from(*p) < EQ_BAENDER && e.band(*p).is_some());
+        if let Some(platz) = erster
+            && let Some(b) = e.band(platz).cloned()
+        {
             let farbe = bandfarbe(platz);
             let mut x = lr.left();
             let typ_b = 92.0f32.min((lr.width() * 0.21).max(76.0));

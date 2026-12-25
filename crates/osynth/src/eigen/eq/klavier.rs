@@ -10,7 +10,7 @@ use crate::eigen::Umfeld;
 use crate::eigen::vorbild::{self, deck, heller, hex};
 use crate::theme;
 use eframe::egui::{self, Align2, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
-use osynth_modell::{EqEinstellung, eq_param};
+use osynth_modell::{EQ_BAENDER, EqEinstellung, eq_param};
 
 /// Höhe der Klaviatur in Punkten
 pub const HOEHE: f32 = 22.0;
@@ -153,14 +153,14 @@ pub(crate) fn leiste(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld
     }
     // Punkt je Band auf seiner Taste
     let pf = ui.painter().clone();
-    let plaetze: Vec<(u8, f64, bool)> = e.baender.iter().map(|b| (b.platz, b.frequenz, b.an)).collect();
+    let plaetze: Vec<(u8, f64, bool)> = e.baender.iter().filter(|b| usize::from(b.platz) < EQ_BAENDER).map(|b| (b.platz, b.frequenz, b.an)).collect();
     for (platz, f, an) in plaetze {
         let c = pos2(plan.a.x_von(f), r.center().y + 1.0);
         if c.x < r.left() - 4.0 || c.x > r.right() + 4.0 {
             continue;
         }
         let pr = ui.interact(Rect::from_center_size(c, vec2(14.0, HOEHE)), id.with(("band", platz)), Sense::click_and_drag());
-        let name = format!("Band {} Ton", platz + 1);
+        let name = format!("Band {} Ton", usize::from(platz) + 1);
         pr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, &name));
         let farbe = deck(bandfarbe(platz), if an { 1.0 } else { 0.4 });
         let sel = gewaehlt.contains(&platz);

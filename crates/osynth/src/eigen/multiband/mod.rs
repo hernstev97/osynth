@@ -350,6 +350,9 @@ pub(crate) fn gezeigt(ctx: &egui::Context, u: &Umfeld, m: &MbEinstellung) -> MbE
     g.mix = gezeigter_wert(ctx, u, MIX, m.mix);
     for b in &mut g.baender {
         let p = b.platz;
+        if usize::from(p) >= MB_BAENDER {
+            continue;
+        }
         b.von_hz = gezeigter_wert(ctx, u, band(p, VON), b.von_hz);
         b.bis_hz = gezeigter_wert(ctx, u, band(p, BIS), b.bis_hz);
         b.pegel_db = gezeigter_wert(ctx, u, band(p, PEGEL), b.pegel_db);
@@ -567,7 +570,7 @@ pub(crate) fn band_menue(ui: &mut Ui, m: &MbEinstellung, b: &MbBand) -> Option<T
     let l = logik::lagen(m);
     malen::menue_buendig(ui);
     ui.set_max_width(230.0);
-    malen::menue_titel(ui, &format!("Band {}", b.platz + 1));
+    malen::menue_titel(ui, &format!("Band {}", usize::from(b.platz) + 1));
     for (i, name) in MbArt::NAMEN.iter().enumerate() {
         if malen::menue_eintrag(ui, name, if b.art as usize == i { malen::HAKEN } else { "" }, true).clicked() {
             tat = Some(Tat::Param(mp::ART, i as f64));

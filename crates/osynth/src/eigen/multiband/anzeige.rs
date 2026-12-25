@@ -193,8 +193,8 @@ pub(crate) fn kurven_holen(ctx: &egui::Context, u: &Umfeld, g: &MbEinstellung, a
 pub(crate) fn regelung(m: &MbEinstellung, u: &Umfeld) -> [f64; MB_BAENDER] {
     let mut d = [0.0; MB_BAENDER];
     let Some(t) = u.geteilt.filter(|_| !u.umgangen) else { return d };
-    for b in m.baender.iter().filter(|b| b.an) {
-        let i = b.platz as usize % MB_BAENDER;
+    for b in m.baender.iter().filter(|b| b.an && usize::from(b.platz) < MB_BAENDER) {
+        let i = usize::from(b.platz);
         let a = &t.anzeige.multiband.band[i];
         if a.aktiv.load(Ordering::Relaxed) {
             d[i] = 0.5 * (a.gain_db[0].lesen() + a.gain_db[1].lesen()) as f64;
@@ -253,7 +253,11 @@ fn skalen(p: &egui::Painter, plan: &Plan) {
     let a = &plan.a;
     // gelbe Skala mit Vorzeichen; der oberste Wert steht nicht da (dort sitzt der Bereichsknopf)
     let schritt = kurve::db_schritt(a.bereich_db);
-    let n = (a.bereich_db / schritt).floor() as i32;
+    let n = if a.bereich_db.is_finite() && schritt.is_finite() && schritt > 0.0 {
+        (a.bereich_db / schritt).floor().clamp(0.0, 64.0) as i32
+    } else {
+        0
+    };
     let gelb = theme::schrift_medium(theme::FS_KLEIN);
     for i in -n..n {
         p.text(pos2(plan.skala_gelb(), a.y_von(i as f64 * schritt)), Align2::RIGHT_CENTER, kurve::db_kurz(i as f64 * schritt), gelb.clone(), SKALA_GELB);
@@ -410,13 +414,19 @@ pub(crate) fn zieh_schritt(ctx: &egui::Context, m: &mut MbEinstellung, u: &Umfel
         }
         ZiehArt::ScVon | ZiehArt::ScBis | ZiehArt::ScBeide => {
             zi.d_okt += delta.x as f64 * okt_px;
-            let (mut von, mut bis) = zi.start;
             let (lo, hi) = (logik::unten(), logik::oben());
+            let mut von = if zi.start.0.is_finite() { zi.start.0.clamp(lo, hi) } else { lo };
+            let mut bis = if zi.start.1.is_finite() { zi.start.1.clamp(lo, hi) } else { hi };
+            if von > bis {
+                std::mem::swap(&mut von, &mut bis);
+            }
             match zi.art {
-                ZiehArt::ScVon => von = (von + zi.d_okt).clamp(lo, bis - 0.1),
-                ZiehArt::ScBis => bis = (bis + zi.d_okt).clamp(von + 0.1, hi),
+                ZiehArt::ScVon => von = (von + zi.d_okt).clamp(lo, (bis - 0.1).max(lo)),
+                ZiehArt::ScBis => bis = (bis + zi.d_okt).clamp((von + 0.1).min(hi), hi),
                 _ => {
-                    let d = zi.d_okt.clamp(lo - von, hi - bis);
+                    let min_d = lo - von;
+                    let max_d = (hi - bis).max(min_d);
+                    let d = zi.d_okt.clamp(min_d, max_d);
                     von += d;
                     bis += d;
                 }
@@ -473,7 +483,7 @@ fn flanken_zug(obere: bool, db_okt: f64) -> Vec<(f32, f32)> {
 pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfeld) {
     let ctx = ui.ctx().clone();
     let mut z = zustand(&ctx, u);
-    z.gewaehlt.retain(|p| m.band(*p).is_some());
+    z.gewaehlt.retain(|p| usize::from(*p) < MB_BAENDER && m.band(*p).is_some());
     let display = plan.display;
     let a = plan.a;
     let did = Id::unique(("osynth-mb-display", u.plugin_id));
@@ -580,7 +590,7 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfe
 
     // --- Grenzen ziehen (über die ganze Höhe; alles Spätere liegt darüber)
     for (i, b) in l.iter().enumerate() {
-        let n = b.platz + 1;
+        let n = usize::from(b.platz) + 1;
         let unten_geteilt = i > 0 && logik::geteilt(&l, i - 1);
         for obere in [false, true] {
             if !obere && unten_geteilt {
@@ -635,7 +645,7 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfe
     let mut ueber_knopf = false;
     for (i, b) in l.iter().enumerate() {
         let Some(band) = g.band(b.platz).cloned() else { continue };
-        let n = b.platz + 1;
+        let n = usize::from(b.platz) + 1;
         let (x0, x1) = (plan.x_grenze(b.von), plan.x_grenze(b.bis));
         let farbe = bandfarbe(b.platz);
         let gewaehlt = z.gewaehlt.contains(&b.platz);
@@ -678,15 +688,16 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfe
                 waehlen(&mut z, &l, b.platz, mods);
             }
             let tid = tipp_id(u, b.platz, Tipp::Bereich);
-            let bb = mp::bereich(mp::band(b.platz, mp::BEREICH)).expect("Bereich");
-            if resp.double_clicked() {
-                bedien::eingabe_starten(&ctx, tid, &bedien::eingabe_text(band.bereich_db, &bb));
-            }
-            if bedien::eingabe_bei(&ctx, tid) {
-                let fr = Rect::from_center_size(pos2(r.center().x, y_bereich + 18.0), vec2(60.0, 20.0));
-                if let Some(w) = bedien::zahlenfeld(ui, fr, tid, &name, "", band.bereich_db, &bb, PAL.text_hell).wert {
-                    aendern(&ctx, m, u, &resp, mp::band(b.platz, mp::BEREICH), w);
-                    geaendert_resp = Some(resp.clone());
+            if let Some(bb) = mp::bereich(mp::band(b.platz, mp::BEREICH)) {
+                if resp.double_clicked() {
+                    bedien::eingabe_starten(&ctx, tid, &bedien::eingabe_text(band.bereich_db, &bb));
+                }
+                if bedien::eingabe_bei(&ctx, tid) {
+                    let fr = Rect::from_center_size(pos2(r.center().x, y_bereich + 18.0), vec2(60.0, 20.0));
+                    if let Some(w) = bedien::zahlenfeld(ui, fr, tid, &name, "", band.bereich_db, &bb, PAL.text_hell).wert {
+                        aendern(&ctx, m, u, &resp, mp::band(b.platz, mp::BEREICH), w);
+                        geaendert_resp = Some(resp.clone());
+                    }
                 }
             }
         }
@@ -767,14 +778,15 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfe
                     flanke_setzen(&ctx, m, u, &resp, b.platz, obere, ziel);
                 }
                 let tid = tipp_id(u, b.platz, if obere { Tipp::FlankeOben } else { Tipp::FlankeUnten });
-                let fb = mp::bereich(mp::band(b.platz, mp::FLANKE_OBEN)).expect("Flanke");
-                if resp.double_clicked() {
-                    bedien::eingabe_starten(&ctx, tid, &bedien::eingabe_text(wert, &fb));
-                }
-                if bedien::eingabe_bei(&ctx, tid) {
-                    let fr = Rect::from_center_size(pos2(x.clamp(display.left() + 40.0, display.right() - 40.0), y_pegel + 22.0), vec2(56.0, 20.0));
-                    if let Some(w) = bedien::zahlenfeld(ui, fr, tid, &name, "", wert, &fb, PAL.text_hell).wert {
-                        flanke_setzen(&ctx, m, u, &resp, b.platz, obere, w);
+                if let Some(fb) = mp::bereich(mp::band(b.platz, mp::FLANKE_OBEN)) {
+                    if resp.double_clicked() {
+                        bedien::eingabe_starten(&ctx, tid, &bedien::eingabe_text(wert, &fb));
+                    }
+                    if bedien::eingabe_bei(&ctx, tid) {
+                        let fr = Rect::from_center_size(pos2(x.clamp(display.left() + 40.0, display.right() - 40.0), y_pegel + 22.0), vec2(56.0, 20.0));
+                        if let Some(w) = bedien::zahlenfeld(ui, fr, tid, &name, "", wert, &fb, PAL.text_hell).wert {
+                            flanke_setzen(&ctx, m, u, &resp, b.platz, obere, w);
+                        }
                     }
                 }
             }
@@ -867,26 +879,27 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfe
             }
             // Doppelklick: Pegel eintippen, mit Tab weiter zur Mittenfrequenz
             let eben_neu = z.neu.is_some_and(|(pl, t)| pl == b.platz && jetzt - t < 0.6);
-            let pb = mp::bereich(mp::band(b.platz, mp::PEGEL)).expect("Pegel");
-            if resp.double_clicked() && !eben_neu {
-                bedien::eingabe_starten(&ctx, tid_pegel, &bedien::eingabe_text(band.pegel_db, &pb));
-            }
-            let fr = Rect::from_center_size(pos2(lage.x.clamp(display.left() + 40.0, display.right() - 40.0), lage.y + 24.0), vec2(68.0, 20.0));
-            if bedien::eingabe_bei(&ctx, tid_pegel) {
-                let fa = bedien::zahlenfeld(ui, fr, tid_pegel, &format!("{name} Pegel"), "", band.pegel_db, &pb, PAL.text_hell);
-                if let Some(w) = fa.wert {
-                    aendern(&ctx, m, u, &resp, mp::band(b.platz, mp::PEGEL), w);
-                    geaendert_resp = Some(resp.clone());
+            if let Some(pb) = mp::bereich(mp::band(b.platz, mp::PEGEL)) {
+                if resp.double_clicked() && !eben_neu {
+                    bedien::eingabe_starten(&ctx, tid_pegel, &bedien::eingabe_text(band.pegel_db, &pb));
                 }
-                if fa.tab {
-                    bedien::eingabe_starten(&ctx, tid_mitte, &bedien::eingabe_text(2f64.powf(b.mitte()), &frequenz_bereich()));
-                }
-            } else if bedien::eingabe_bei(&ctx, tid_mitte) {
-                let fa = bedien::zahlenfeld(ui, fr, tid_mitte, &format!("{name} Mitte"), "", 2f64.powf(b.mitte()), &frequenz_bereich(), PAL.text_hell);
-                if let Some(w) = fa.wert {
-                    let jetzt_l = logik::lagen(m);
-                    if let Some(x) = jetzt_l.iter().find(|x| x.platz == b.platz) {
-                        lagen_schreiben(&ctx, m, u, &resp, &logik::verschieben(&jetzt_l, &[b.platz], w.log2() - x.mitte(), 0.0));
+                let fr = Rect::from_center_size(pos2(lage.x.clamp(display.left() + 40.0, display.right() - 40.0), lage.y + 24.0), vec2(68.0, 20.0));
+                if bedien::eingabe_bei(&ctx, tid_pegel) {
+                    let fa = bedien::zahlenfeld(ui, fr, tid_pegel, &format!("{name} Pegel"), "", band.pegel_db, &pb, PAL.text_hell);
+                    if let Some(w) = fa.wert {
+                        aendern(&ctx, m, u, &resp, mp::band(b.platz, mp::PEGEL), w);
+                        geaendert_resp = Some(resp.clone());
+                    }
+                    if fa.tab {
+                        bedien::eingabe_starten(&ctx, tid_mitte, &bedien::eingabe_text(2f64.powf(b.mitte()), &frequenz_bereich()));
+                    }
+                } else if bedien::eingabe_bei(&ctx, tid_mitte) {
+                    let fa = bedien::zahlenfeld(ui, fr, tid_mitte, &format!("{name} Mitte"), "", 2f64.powf(b.mitte()), &frequenz_bereich(), PAL.text_hell);
+                    if let Some(w) = fa.wert {
+                        let jetzt_l = logik::lagen(m);
+                        if let Some(x) = jetzt_l.iter().find(|x| x.platz == b.platz) {
+                            lagen_schreiben(&ctx, m, u, &resp, &logik::verschieben(&jetzt_l, &[b.platz], w.log2() - x.mitte(), 0.0));
+                        }
                     }
                 }
             }
@@ -898,7 +911,7 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfe
 
         // Teilen und Lösen an der gemeinsamen Grenze zum nächsten Band, wenn die Maus dort ist
         if logik::geteilt(&l, i) && z.zieh.is_none() && maus.is_some_and(|q| (q.x - x1).abs() < 16.0) {
-            let oben_n = l[i + 1].platz + 1;
+            let oben_n = usize::from(l[i + 1].platz) + 1;
             let teilbar = m.freier_platz().is_some() && logik::teilen_zwischen(&l, i).is_some();
             let rt = Rect::from_center_size(pos2(x1, oben_y + 14.0), Vec2::splat(16.0));
             let rl = Rect::from_center_size(pos2(x1, oben_y + 33.0), Vec2::splat(16.0));
@@ -935,7 +948,7 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfe
     // ihrer Stelle. Klick wählt (Bedienfeld, Entf), Ziehen oder Doppelklick schafft Platz.
     for o in logik::ohne_platz(&g) {
         let Some(band) = g.band(o.platz).cloned() else { continue };
-        let n = o.platz + 1;
+        let n = usize::from(o.platz) + 1;
         let farbe = bandfarbe(o.platz);
         let gewaehlt = z.gewaehlt.contains(&o.platz);
         let lage = pos2(plan.x_mitte(&o).clamp(display.left() + 14.0, display.right() - 14.0), a.y_von(band.pegel_db).clamp(oben_y + 12.0, unten_y - 12.0));
