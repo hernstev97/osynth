@@ -170,7 +170,8 @@ fn inhalt(ui: &mut Ui, gesamt: Rect, e: &mut ClipEinstellung, u: &Umfeld, salz: 
     let anzeige_bot = (innen.bottom() - unten_h - gap - poti_h - gap).max(anzeige_top + 42.0);
     let anzeige = Rect::from_min_max(pos2(innen.left(), anzeige_top), pos2(innen.right(), anzeige_bot));
 
-    let kenn_b = (anzeige.height() * 1.15).clamp(64.0, anzeige.width() * 0.30);
+    let max_b = (anzeige.width() * 0.30).max(0.0);
+    let kenn_b = (anzeige.height() * 1.15).clamp(64.0f32.min(max_b), max_b);
     let kenn = Rect::from_min_max(pos2(anzeige.right() - kenn_b, anzeige.top()), anzeige.max);
     let verlauf = Rect::from_min_max(anzeige.min, pos2(kenn.left() - theme::abstand::S, anzeige.bottom()));
 

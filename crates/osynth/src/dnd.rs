@@ -19,6 +19,18 @@ use wayland_client::protocol::wl_seat::WlSeat;
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, event_created_child};
 
 const URI_LISTE: &str = "text/uri-list";
+/// Obergrenze beim Lesen aus der Wayland-DnD-Pipe (1 MiB) gegen OOM-DoS.
+const MAX_DND_BYTES: u64 = 1024 * 1024;
+
+#[inline]
+fn hex_wert(c: u8) -> Option<u8> {
+    match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        b'A'..=b'F' => Some(c - b'A' + 10),
+        _ => None,
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum DndEreignis {
@@ -42,11 +54,12 @@ pub fn uri_liste(text: &str) -> Vec<PathBuf> {
             let mut i = 0;
             while i < b.len() {
                 if b[i] == b'%' && i + 2 < b.len()
-                    && let Ok(v) = u8::from_str_radix(&pfad[i + 1..i + 3], 16) {
-                        bytes.push(v);
-                        i += 3;
-                        continue;
-                    }
+                    && let (Some(hi), Some(lo)) = (hex_wert(b[i + 1]), hex_wert(b[i + 2]))
+                {
+                    bytes.push((hi << 4) | lo);
+                    i += 3;
+                    continue;
+                }
                 bytes.push(b[i]);
                 i += 1;
             }
@@ -167,6 +180,12 @@ impl Dispatch<WlDataDevice, ()> for Zustand {
     ]);
 }
 
+fn lesen_aus(r: impl Read) -> Option<Vec<PathBuf>> {
+    let mut text = String::new();
+    r.take(MAX_DND_BYTES).read_to_string(&mut text).ok()?;
+    Some(uri_liste(&text))
+}
+
 fn lesen(conn: &Connection, o: &WlDataOffer) -> Option<Vec<PathBuf>> {
     let mut fds = [0i32; 2];
     // SAFETY: pipe2 schreibt zwei gültige Deskriptoren in `fds`
@@ -178,10 +197,8 @@ fn lesen(conn: &Connection, o: &WlDataOffer) -> Option<Vec<PathBuf>> {
     o.receive(URI_LISTE.into(), schreiben.as_fd());
     conn.flush().ok()?;
     drop(schreiben);
-    let mut f = std::fs::File::from(lesen);
-    let mut text = String::new();
-    f.read_to_string(&mut text).ok()?;
-    Some(uri_liste(&text))
+    let f = std::fs::File::from(lesen);
+    lesen_aus(f)
 }
 
 /// Startet den DnD-Empfang auf der Wayland-Verbindung des Fensters.
@@ -224,5 +241,18 @@ mod tests {
         let t = "file:///home/s/Musik/Kick%20128.wav\r\n# Kommentar\r\nfile://rechner/tmp/a.wav\r\nhttps://x/y\r\n";
         assert_eq!(uri_liste(t), vec![PathBuf::from("/home/s/Musik/Kick 128.wav"), PathBuf::from("/tmp/a.wav")]);
         assert_eq!(uri_liste("file:///a/%C3%A4.wav"), vec![PathBuf::from("/a/ä.wav")]);
+        assert_eq!(uri_liste("file:///tmp/%aä.wav"), vec![PathBuf::from("/tmp/%aä.wav")]);
+        assert_eq!(uri_liste("file:///tmp/%€.wav"), vec![PathBuf::from("/tmp/%€.wav")]);
+        assert_eq!(uri_liste("file:///tmp/%+1.wav"), vec![PathBuf::from("/tmp/%+1.wav")]);
+    }
+
+    #[test]
+    fn lesen_begrenzt_auf_ein_mib() {
+        // Endloser Strom wird nach MAX_DND_BYTES sauber beendet (kein OOM / Hänger)
+        let aus = lesen_aus(std::io::repeat(b'a'));
+        assert_eq!(aus, Some(Vec::new()));
+        // Normale URI-Liste funktioniert weiter
+        let ok = lesen_aus(std::io::Cursor::new(b"file:///tmp/Kick%201.wav\n"));
+        assert_eq!(ok, Some(vec![PathBuf::from("/tmp/Kick 1.wav")]));
     }
 }

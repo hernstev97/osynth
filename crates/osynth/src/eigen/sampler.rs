@@ -1390,43 +1390,49 @@ fn wellenform_zeichnen(
         }
     }
 
+    let start_roh = if e.start.is_finite() { e.start.clamp(0.0, 1.0) } else { 0.0 };
+    let ende_roh = if e.ende.is_finite() { e.ende.clamp(0.0, 1.0) } else { 1.0 };
+    let (s0, s1) = if start_roh <= ende_roh { (start_roh, ende_roh) } else { (ende_roh, start_roh) };
+
     if resp.dragged() && let (Some(g), Some(pos)) = (stand.wellen_zieh, ctx.pointer_latest_pos()) {
         ctx.set_cursor_icon(if g == WellenZieh::Pan { CursorIcon::Grabbing } else { CursorIcon::ResizeHorizontal });
         let t = snap_t(t_von(pos.x));
         match g {
             WellenZieh::Start => {
                 let alt = e.start;
-                e.start = t.min((e.ende - 0.002).max(0.0));
+                e.start = t.min((s1 - 0.002).max(0.0));
                 bedient(&ctx, &resp, u.plugin_id, sampler_param::START, alt, e.start);
             }
             WellenZieh::Ende => {
                 let alt = e.ende;
-                e.ende = t.max((e.start + 0.002).min(1.0));
+                e.ende = t.max((s0 + 0.002).min(1.0));
                 bedient(&ctx, &resp, u.plugin_id, sampler_param::ENDE, alt, e.ende);
             }
             WellenZieh::FadeIn => {
                 let alt = e.fade_in;
-                e.fade_in = (t - e.start).clamp(0.0, (e.ende - e.start).min(0.5));
+                e.fade_in = (t - s0).clamp(0.0, (s1 - s0).clamp(0.0, 0.5));
                 bedient(&ctx, &resp, u.plugin_id, sampler_param::FADE_IN, alt * 2.0, e.fade_in * 2.0);
             }
             WellenZieh::FadeOut => {
                 let alt = e.fade_out;
-                e.fade_out = (e.ende - t).clamp(0.0, (e.ende - e.start).min(0.5));
+                e.fade_out = (s1 - t).clamp(0.0, (s1 - s0).clamp(0.0, 0.5));
                 bedient(&ctx, &resp, u.plugin_id, sampler_param::FADE_OUT, alt * 2.0, e.fade_out * 2.0);
             }
             WellenZieh::LoopStart => {
                 let alt = e.loop_start;
-                e.loop_start = t.clamp(e.start, (e.loop_ende - 0.002).max(e.start));
+                let le = if e.loop_ende.is_finite() { e.loop_ende.clamp(s0, s1) } else { s1 };
+                e.loop_start = t.clamp(s0, (le - 0.002).max(s0));
                 bedient(&ctx, &resp, u.plugin_id, sampler_param::LOOP_START, alt, e.loop_start);
             }
             WellenZieh::LoopEnde => {
                 let alt = e.loop_ende;
-                e.loop_ende = t.clamp((e.loop_start + 0.002).min(e.ende), e.ende);
+                let ls = if e.loop_start.is_finite() { e.loop_start.clamp(s0, s1) } else { s0 };
+                e.loop_ende = t.clamp((ls + 0.002).min(s1), s1);
                 bedient(&ctx, &resp, u.plugin_id, sampler_param::LOOP_ENDE, alt, e.loop_ende);
             }
             WellenZieh::Slice(idx) => {
                 if let Some(slot) = e.slices.get_mut(idx) {
-                    *slot = t.clamp(e.start, e.ende);
+                    *slot = t.clamp(s0, s1);
                     e.slices.sort_by(|a, b| a.total_cmp(b));
                     e.slice_art = SliceArt::Manuell;
                 }
@@ -1444,7 +1450,7 @@ fn wellenform_zeichnen(
     // Slice-Modus: Doppelklick fügt manuellen Slice ein, Rechtsklick entfernt Slice, Klick auf Slice-Badge hört vor
     if e.modus == SamplerModus::Slice {
         if resp.double_clicked() && let Some(pos) = resp.interact_pointer_pos() {
-            let t = t_von(pos.x).clamp(e.start, e.ende);
+            let t = t_von(pos.x).clamp(s0, s1);
             if !e.slices.iter().any(|&s| (s - t).abs() < 0.004) {
                 e.slices.push(t);
                 e.slices.sort_by(|a, b| a.total_cmp(b));
@@ -1785,10 +1791,11 @@ fn recorder_bereich(
         e.rec_start = AufnahmeStart::aus_index(w);
     }
 
+    let schwelle_db = if e.rec_schwelle_db.is_finite() { e.rec_schwelle_db.clamp(-60.0, 0.0) } else { -30.0 };
     // Status-Text rechts
     let status_txt = match rec_zustand {
         0 => "Bereit · Eingang geschlossen".to_string(),
-        1 => format!("Wartet auf Pegel über {} dB …", theme::zahl(e.rec_schwelle_db, 0)),
+        1 => format!("Wartet auf Pegel über {} dB …", theme::zahl(schwelle_db, 0)),
         _ => format!("Aufnahme läuft · {} s", theme::zahl(rec_frames as f64 / e.sample_rate.max(1) as f64, 2)),
     };
     let status_farbe = match rec_zustand {
@@ -1839,11 +1846,13 @@ fn recorder_bereich(
     let inter_r = skala_r.union(meter_r);
     let schwelle_resp = ui.interact(inter_r, id.with("schwelle"), Sense::click_and_drag());
     if e.rec_start == AufnahmeStart::Schwellwert {
-        let sx = theme::snap(db_zu_x(e.rec_schwelle_db), ppp);
+        let sx = theme::snap(db_zu_x(schwelle_db), ppp);
         p.line_segment([pos2(sx, meter_r.top()), pos2(sx, meter_r.bottom())], theme::strich_stark(ppp, theme::akzent()));
-        let lbl = format!("Schwelle {} dB", theme::zahl(e.rec_schwelle_db, 0));
+        let lbl = format!("Schwelle {} dB", theme::zahl(schwelle_db, 0));
         let lb = widgets::textbreite(ui, &lbl, theme::schrift_semibold(theme::FS_KLEIN)) + theme::abstand::M;
-        let lx = (sx - lb * 0.5).clamp(skala_r.left(), skala_r.right() - lb);
+        let lo = skala_r.left();
+        let hi = (skala_r.right() - lb).max(lo);
+        let lx = (sx - lb * 0.5).clamp(lo, hi);
         let lr = Rect::from_min_size(pos2(lx, skala_r.top()), vec2(lb, skala_r.height()));
         p.rect_filled(lr, theme::ecke_s(), theme::akzent());
         p.text(lr.center(), Align2::CENTER_CENTER, lbl, theme::schrift_semibold(theme::FS_KLEIN), theme::akzent_text());

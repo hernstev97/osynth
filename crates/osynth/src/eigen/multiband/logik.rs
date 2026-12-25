@@ -13,7 +13,7 @@
 //!   schließlich vor sich her.
 //! * Bandgrenzen liegen zwischen 30 Hz und 30 kHz; ein Band am Rand ist dort offen.
 use osynth_geraete::multiband::geordnet;
-use osynth_modell::{MbEinstellung, multiband_param as mp};
+use osynth_modell::{MB_BAENDER, MbEinstellung, multiband_param as mp};
 
 /// Kleinste Breite eines Bands in Oktaven: knapp über den 0,8 Oktaven des Rechenkerns, damit
 /// das Runden der Frequenzen sie nicht unterschreitet.
@@ -72,9 +72,11 @@ pub fn ohne_platz(m: &MbEinstellung) -> Vec<Lage> {
     let ordnung = geordnet(m);
     m.baender
         .iter()
-        .filter(|b| ordnung.get(b.platz as usize).copied().flatten().is_none())
+        .filter(|b| usize::from(b.platz) < MB_BAENDER && ordnung[usize::from(b.platz)].is_none())
         .map(|b| {
-            let (lo, hi) = (b.von_hz.min(b.bis_hz).max(mp::FREQ_MIN).log2(), b.von_hz.max(b.bis_hz).min(mp::FREQ_MAX).log2());
+            let f0 = if b.von_hz.is_finite() { b.von_hz.clamp(mp::FREQ_MIN, mp::FREQ_MAX) } else { mp::FREQ_MIN };
+            let f1 = if b.bis_hz.is_finite() { b.bis_hz.clamp(mp::FREQ_MIN, mp::FREQ_MAX) } else { mp::FREQ_MAX };
+            let (lo, hi) = (f0.min(f1).log2(), f0.max(f1).log2());
             let von = lo.clamp(unten(), oben() - MIN_OKT);
             Lage { platz: b.platz, von, bis: hi.clamp(von + MIN_OKT, oben()) }
         })

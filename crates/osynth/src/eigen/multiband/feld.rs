@@ -23,7 +23,7 @@ use crate::malen;
 use crate::theme;
 use crate::widgets;
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2, pos2, vec2};
-use osynth_modell::{DynQuelle, EigenGeraet, MbArt, MbBand, MbEinstellung, MbKanal, multiband_param as mp};
+use osynth_modell::{DynQuelle, EigenGeraet, MB_BAENDER, MbArt, MbBand, MbEinstellung, MbKanal, multiband_param as mp};
 
 /// Maße des Felds in Punkten (fest, wachsen nicht mit dem Fenster)
 pub(crate) const BREITE: f32 = 450.0;
@@ -46,6 +46,9 @@ fn feld_id(u: &Umfeld) -> Id {
 /// Fläche des Felds und x des Pfeils für die gewählten Bänder (für Bilder und Tests: Wo liegt es?).
 pub(crate) fn lage(plan: &Plan, m: &MbEinstellung, z: &Zustand) -> Option<(Rect, f32)> {
     let platz = *z.gewaehlt.last()?;
+    if usize::from(platz) >= MB_BAENDER {
+        return None;
+    }
     m.band(platz)?;
     // auch ein Band ohne Platz hat ein Bedienfeld (unter seiner Stelle im Modell)
     let l = logik::lagen(m);
@@ -92,7 +95,11 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) {
     let ctx = ui.ctx().clone();
     let mut z = zustand(&ctx, u);
     let Some(EigenGeraet::Multiband(m)) = &mut d.pl.eigen else { return };
-    let Some(platz) = z.gewaehlt.last().copied() else { return };
+    z.gewaehlt.retain(|p| usize::from(*p) < MB_BAENDER && m.band(*p).is_some());
+    let Some(platz) = z.gewaehlt.last().copied() else {
+        zustand_setzen(&ctx, u, z);
+        return;
+    };
     let Some(b) = m.band(platz).cloned() else { return };
     let Some((rect, pfeil_x)) = lage(plan, m, &z) else { return };
     // der Expertenteil ist Ansicht und steht im Projekt
@@ -101,7 +108,7 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) {
     let mehrere = z.gewaehlt.len() > 1;
     let ziele = z.gewaehlt.clone();
     let kid = feld_id(u);
-    let n = platz + 1;
+    let n = usize::from(platz) + 1;
     let (mods, jetzt) = ctx.input(|i| (i.modifiers, i.time));
     let farbe = if mehrere { MEHRERE } else { bandfarbe(platz) };
     let p = ui.painter().clone();
@@ -171,9 +178,9 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) {
 
     // --- Regler der oberen Reihe
     let wertfeld_anker = pos2(rect.center().x, rect.bottom() + 6.0);
-    let regler = |ui: &mut Ui, m: &mut MbEinstellung, k: u32, mitte: Pos2, durchmesser: f32, ring_d: f32| -> Response {
+    let regler = |ui: &mut Ui, m: &mut MbEinstellung, k: u32, mitte: Pos2, durchmesser: f32, ring_d: f32| -> Option<Response> {
         let pid = mp::band(platz, k);
-        let bereich = mp::bereich(pid).expect("Band-Parameter");
+        let bereich = mp::bereich(pid)?;
         let modell = lesen(m, pid);
         let gez = crate::eigen::zeigen(&ctx, u.plugin_id, pid, bereich.normiert(modell));
         let name = mp::name(pid).unwrap_or_default();
@@ -208,13 +215,12 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) {
         } else if resp.hovered() || resp.dragged() {
             vorbild::wertfeld(ui, &PAL, wertfeld_anker, &[&name, &bereich.text(lesen(m, pid))]);
         }
-        resp
+        Some(resp)
     };
 
     // Schwelle: statt des grauen Rings der Pegel am Detektor als Bogen von Grün über Gelb nach Orange
-    {
+    if let Some(sb) = mp::bereich(mp::band(platz, mp::SCHWELLE)) {
         let mitte = at(REGLER_X[0], REGLER_Y);
-        let sb = mp::bereich(mp::band(platz, mp::SCHWELLE)).expect("Schwelle");
         widgets::bogen(&p, mitte, 30.5, -135.0, 135.0, 7.5, PAL.bahn_rand);
         widgets::bogen(&p, mitte, 30.5, -135.0, 135.0, 6.0, hex(0x2c2c2c));
         let i = platz as usize % z.detektor_db.len();
@@ -241,10 +247,9 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) {
         name_text(&p, at(x, 95.0), name, hex(0xb8b8b8));
     }
     // Pegel des Bands: kleine Kappe, darum der Ring für die Balance zwischen Mitte und Seite
-    {
+    if let Some(bb) = mp::bereich(mp::band(platz, mp::BALANCE)) {
         let mitte = at(REGLER_X[4], REGLER_Y);
         let bid = mp::band(platz, mp::BALANCE);
-        let bb = mp::bereich(bid).expect("Balance");
         let bmodell = lesen(m, bid);
         let bgez = crate::eigen::zeigen(&ctx, u.plugin_id, bid, bb.normiert(bmodell));
         let bname = mp::name(bid).unwrap_or_default();
@@ -262,16 +267,20 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) {
         let resp = regler(ui, m, mp::PEGEL, mitte, 38.0, 0.0);
         // Alt: Die Balance folgt dem Pegel, sodass bei „nur Mitte“ bzw. „nur Seite“ der andere
         // Anteil unverändert bleibt (wie Alt am OUTPUT-Regler des Vorbilds)
-        if resp.changed() && mods.alt {
+        if let Some(resp) = &resp
+            && resp.changed()
+            && mods.alt
+        {
             for zp in &ziele {
                 if let Some(x) = m.band(*zp).cloned() {
-                    aendern(&ctx, m, u, &resp, mp::band(*zp, mp::BALANCE), hundertstel(balance_gekoppelt(x.pegel_db, x.kopplung, x.kanal)));
+                    aendern(&ctx, m, u, resp, mp::band(*zp, mp::BALANCE), hundertstel(balance_gekoppelt(x.pegel_db, x.kopplung, x.kanal)));
                 }
             }
         }
         // der Ring ist rund: In den Ecken seiner Klickfläche (dort sitzt die Band-Vorlage) zeigt er nichts
         let am_ring = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|q| (q - mitte).length() <= 34.0) && !egui::Popup::is_any_open(&ctx);
-        if ((bresp.hovered() && am_ring) || bresp.dragged()) && !resp.hovered() && !resp.dragged() {
+        let pegel_aktiv = resp.as_ref().is_some_and(|r| r.hovered() || r.dragged());
+        if ((bresp.hovered() && am_ring) || bresp.dragged()) && !pegel_aktiv {
             let wert = lesen(m, bid);
             let text = if wert.abs() < 0.005 { "Mitte und Seite gleich".to_string() } else { format!("{} {} %", if wert < 0.0 { "Mitte" } else { "Seite" }, theme::zahl(wert.abs() * 100.0, 0)) };
             vorbild::wertfeld(ui, &PAL, wertfeld_anker, &[&bname, &text]);
@@ -297,9 +306,9 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) {
     }
 
     // --- Schieber
-    let schieber = |ui: &mut Ui, m: &mut MbEinstellung, k: u32, r: Rect, gedimmt: bool| -> Response {
+    let schieber = |ui: &mut Ui, m: &mut MbEinstellung, k: u32, r: Rect, gedimmt: bool| -> Option<Response> {
         let pid = mp::band(platz, k);
-        let bereich = mp::bereich(pid).expect("Band-Parameter");
+        let bereich = mp::bereich(pid)?;
         let modell = lesen(m, pid);
         let gez = crate::eigen::zeigen(&ctx, u.plugin_id, pid, bereich.normiert(modell));
         let name = mp::name(pid).unwrap_or_default();
@@ -340,7 +349,7 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) {
             };
             vorbild::wertfeld(ui, &PAL, wertfeld_anker, &[&name, &text]);
         }
-        resp
+        Some(resp)
     };
     for (k, x0, x1, name, links, rechts, gedimmt) in [
         (mp::RATIO, 178.0, 254.0, "RATIO", "1:1", "100:1", false),
@@ -348,8 +357,7 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) {
         (mp::LOOKAHEAD, 362.0, 437.0, "LOOKAHEAD", "0 ms", "20 ms", !m.lookahead_an),
     ] {
         let r = Rect::from_min_max(at(x0, 112.0), at(x1, 128.0));
-        let resp = schieber(ui, m, k, r, gedimmt);
-        if gedimmt {
+        if let Some(resp) = schieber(ui, m, k, r, gedimmt) && gedimmt {
             resp.on_hover_text("Der Lookahead ist für alle Bänder ausgeschaltet (Fußleiste)");
         }
         ende_text(&p, at(x0 + 2.0, 136.0), Align2::LEFT_CENTER, links);
@@ -570,7 +578,7 @@ fn freie_linie(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfeld, z: &
     let (von, bis) = (bg.sc_von_hz.min(bg.sc_bis_hz), bg.sc_von_hz.max(bg.sc_bis_hz));
     let (xa, xb) = (plan.a.x_von(von), plan.a.x_von(bis));
     let farbe = bandfarbe(b.platz);
-    let n = b.platz + 1;
+    let n = usize::from(b.platz) + 1;
     let mods = ctx.input(|i| i.modifiers);
     p.line_segment([pos2(plan.display.left() + 20.0, y), pos2(plan.display.right() - 13.0, y)], Stroke::new(2.0, hex(0x525252)));
     // dünner Strich hinunter zum Schalter Band/Frei

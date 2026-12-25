@@ -579,23 +579,23 @@ impl App {
             Some(v @ ("export-laeuft" | "export-fertig" | "export-stems-fertig" | "export-fehler")) => {
                 use osynth_engine::ExportStand;
                 self.export.oeffnen(&self.sitzung.projekt, self.sitzung.ordner());
-                let ziel = PathBuf::from("/home/steven/Musik/OSYNTH/Nachtfahrt/Bounces");
+                let ziel = PathBuf::from("~/Musik/OSYNTH/Nachtfahrt/Bounces");
                 self.export.stand_vorgeben(match v {
                     "export-laeuft" => ExportStand::Laeuft(0.42),
                     "export-fertig" => ExportStand::Fertig { datei: ziel.join("Nachtfahrt.wav"), spitze_db: -0.3 },
                     "export-stems-fertig" => ExportStand::FertigMehrere { ordner: ziel.join("Nachtfahrt Stems"), dateien: (0..12).map(|i| (ziel.join(format!("{i}.wav")), -3.0)).collect() },
-                    _ => ExportStand::Fehler("Zieldatei /home/steven/Musik/OSYNTH/Nachtfahrt/Bounces/Nachtfahrt.wav lässt sich nicht schreiben: Keine Berechtigung (os error 13)".into()),
+                    _ => ExportStand::Fehler("Zieldatei ~/Musik/OSYNTH/Nachtfahrt/Bounces/Nachtfahrt.wav lässt sich nicht schreiben: Keine Berechtigung (os error 13)".into()),
                 });
             }
             Some("tempo-frage") => self.tempo_frage = Some((128.0, "Drums 128bpm.wav".into())),
             Some("oeffnen-gesperrt") => {
                 self.oeffnen_fehler = Some((
-                    PathBuf::from("/home/steven/Musik/OSYNTH/Nachtfahrt"),
+                    PathBuf::from("~/Musik/OSYNTH/Nachtfahrt"),
                     "Das Projekt ist gerade in „OSYNTH“ geöffnet (Prozess 48211, seit heute 21:14) – dort speichern oder das Programm schließen".into(),
                 ));
             }
             Some("oeffnen-fehler") => {
-                self.oeffnen_fehler = Some((PathBuf::from("/home/steven/Musik/OSYNTH/Alte Skizze"), "projekt.json ist beschädigt (Zeile 212: unerwartetes Dateiende) und es gibt keine gesicherte Version".into()));
+                self.oeffnen_fehler = Some((PathBuf::from("~/Musik/OSYNTH/Alte Skizze"), "projekt.json ist beschädigt (Zeile 212: unerwartetes Dateiende) und es gibt keine gesicherte Version".into()));
             }
             Some("meldungen") => {
                 self.melden("v15 gesichert", false);

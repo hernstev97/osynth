@@ -21,7 +21,7 @@ use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Response, Sense, Strok
 use osynth_geraete::Geteilt;
 use osynth_geraete::eq::anzeige::{SPEKTRAL_PUNKTE, SpektralKurve};
 use osynth_geraete::eq::soll;
-use osynth_modell::{DynModus, EqBand, EqEinstellung, EqKanal, EqTyp, eq_param};
+use osynth_modell::{DynModus, EQ_BAENDER, EqBand, EqEinstellung, EqKanal, EqTyp, eq_param};
 use std::sync::Arc;
 
 /// Aufteilung des Fensters (alle Maße in Punkten, siehe `aussehen-eq.md`, Abschnitt 1).
@@ -112,7 +112,7 @@ fn spektral_stand(g: &EqEinstellung, t: Option<&Geteilt>) -> Vec<(u8, u32)> {
     let Some(t) = t else { return Vec::new() };
     g.baender
         .iter()
-        .filter(|b| b.an && b.dynamisch() && !b.dyn_umgehen && b.dyn_modus == DynModus::Spektral)
+        .filter(|b| usize::from(b.platz) < EQ_BAENDER && b.an && b.dynamisch() && !b.dyn_umgehen && b.dyn_modus == DynModus::Spektral)
         .filter_map(|b| {
             let k = t.anzeige.eq.spektral(b.platz)?;
             (k.bereich_hz().0 > 0.0).then(|| (b.platz, k.stand.load(std::sync::atomic::Ordering::Relaxed)))
@@ -144,11 +144,11 @@ pub(crate) fn spektral_regelung(k: &SpektralKurve, fr: &[f64]) -> Vec<f32> {
 }
 
 fn kurven_rechnen(g: &EqEinstellung, a: &Achsen, dyn_jetzt: &[(u8, f64)], spektral: &[(u8, u32)], t: Option<&Geteilt>) -> Kurven {
-    let zusatz: Vec<f64> = g.baender.iter().map(|b| b.frequenz).collect();
+    let zusatz: Vec<f64> = g.baender.iter().filter(|b| usize::from(b.platz) < EQ_BAENDER).map(|b| b.frequenz).collect();
     let fr = kurve::stuetzen(a, 1.0, &zusatz);
     let mut baender = Vec::with_capacity(g.baender.len());
     let mut summen_db: Vec<(EqKanal, Vec<f32>)> = Vec::new();
-    for b in &g.baender {
+    for b in g.baender.iter().filter(|b| usize::from(b.platz) < EQ_BAENDER) {
         let gain = soll::band_gain(g, b);
         let db: Vec<f32> = fr.iter().map(|f| soll::band_db(b, gain, *f) as f32).collect();
         let bereich = b.dynamisch().then(|| {
@@ -278,7 +278,11 @@ pub(crate) fn skalen(p: &egui::Painter, plan: &Plan, e: &EqEinstellung, maus_x: 
     let a = &plan.a;
     // gelbe Skala: Vorzeichen, die Null ohne
     let schritt = kurve::db_schritt(a.bereich_db);
-    let n = (a.bereich_db / schritt).floor() as i32;
+    let n = if a.bereich_db.is_finite() && schritt.is_finite() && schritt > 0.0 {
+        (a.bereich_db / schritt).floor().clamp(0.0, 64.0) as i32
+    } else {
+        0
+    };
     let gelb = theme::schrift_medium(theme::FS_NEBEN);
     for i in -n..n {
         // der oberste Wert steht nicht da: dort sitzt der Bereichsknopf
@@ -455,8 +459,8 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
     let display = plan.display;
     let did = Id::unique(("osynth-eq-display", u.plugin_id, true));
     let mut z = zustand(&ctx, u);
-    z.gewaehlt.retain(|p| e.band(*p).is_some());
-    if z.anzeige.is_some_and(|p| e.band(p).is_none()) {
+    z.gewaehlt.retain(|p| usize::from(*p) < EQ_BAENDER && e.band(*p).is_some());
+    if z.anzeige.is_some_and(|p| usize::from(p) >= EQ_BAENDER || e.band(p).is_none()) {
         z.anzeige = None;
     }
     let p_alle = kurve::beschnitten(ui, display);
@@ -474,9 +478,10 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
     if display.width() >= 520.0 {
         let dm_r = Rect::from_min_size(pos2(display.left() + 14.0, display.top() + 48.0), vec2(292.0, 24.0));
         if let Some(platz) = z.gewaehlt.last().copied().or(z.anzeige)
+            && usize::from(platz) < EQ_BAENDER
             && let Some(b) = e.band(platz)
         {
-            let b_tag = format!("B{}", platz + 1);
+            let b_tag = format!("B{}", usize::from(platz) + 1);
             let f_txt = if b.frequenz >= 1000.0 {
                 format!("{:.2}kHz", b.frequenz / 1000.0)
             } else {
@@ -497,7 +502,7 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
                 &[(&g_txt, crate::dotmatrix::LedFarbe::Orange), (&q_txt, crate::dotmatrix::LedFarbe::Gedimmt)],
             );
         } else {
-            let n_txt = format!("{} BAENDER", e.baender.iter().filter(|b| b.an).count());
+            let n_txt = format!("{} BAENDER", e.baender.iter().filter(|b| usize::from(b.platz) < EQ_BAENDER && b.an).count());
             let out_txt = format!("OUT {:+.1}dB", e.ausgang_db);
             crate::dotmatrix::leiste(
                 &p_alle,
@@ -522,7 +527,7 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
     // --- Kurven aus den gezeigten Werten
     let g = gezeigt(&ctx, u, e);
     let dyn_jetzt: Vec<(u8, f64)> = match u.geteilt {
-        Some(t) => g.baender.iter().filter(|b| b.dynamisch()).map(|b| (b.platz, t.anzeige.band_dyn_db[b.platz as usize % t.anzeige.band_dyn_db.len()].lesen() as f64)).collect(),
+        Some(t) => g.baender.iter().filter(|b| usize::from(b.platz) < EQ_BAENDER && b.dynamisch()).map(|b| (b.platz, t.anzeige.band_dyn_db[b.platz as usize % t.anzeige.band_dyn_db.len()].lesen() as f64)).collect(),
         None => Vec::new(),
     };
     if dyn_jetzt.iter().any(|(_, d)| d.abs() > 0.02) {
@@ -532,7 +537,7 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
     let y0 = a.y_von(0.0);
     let dimm = if stand.gefroren { 0.22 } else if u.umgangen { 0.45 } else { 1.0 };
     let erster = z.gewaehlt.last().copied();
-    let mut reihenfolge: Vec<u8> = g.baender.iter().map(|b| b.platz).filter(|p| !z.gewaehlt.contains(p)).collect();
+    let mut reihenfolge: Vec<u8> = g.baender.iter().filter(|b| usize::from(b.platz) < EQ_BAENDER).map(|b| b.platz).filter(|p| !z.gewaehlt.contains(p)).collect();
     reihenfolge.extend(z.gewaehlt.iter().copied());
     // wird ein Band abgehört, treten die anderen und die Summenkurve zurück
     let solo = osynth_geraete::eq::abhoeren_zerlegen(z.abhoert).map(|(platz, _)| platz);
@@ -628,7 +633,7 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
             dynamik_marke(&p, ziel, deck(farbe, dimm * if b.an { 1.0 } else { 0.4 }));
             if !stand.gefroren && (ziel.y - lage.y).abs() > 13.0 {
                 let mr = ui.interact(Rect::from_center_size(ziel, vec2(16.0, 14.0)), did.with(("marke", platz)), Sense::drag());
-                let name = format!("Band {} Dynamik-Bereich", platz + 1);
+                let name = format!("Band {} Dynamik-Bereich", usize::from(platz) + 1);
                 mr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, &name));
                 if mr.hovered() || mr.dragged() {
                     ctx.set_cursor_icon(egui::CursorIcon::ResizeVertical);
@@ -638,7 +643,7 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
         }
 
         let pr = ui.interact(Rect::from_center_size(lage, Vec2::splat(22.0)), did.with(("punkt", platz)), if stand.gefroren { Sense::hover() } else { Sense::click_and_drag() });
-        let name = format!("Band {}", platz + 1);
+        let name = format!("Band {}", usize::from(platz) + 1);
         pr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, &name));
         let aktiv = !stand.gefroren && (pr.hovered() || pr.dragged());
         bandpunkt(&p_alle, lage, farbe, sel, aktiv, b.an, dimm);
@@ -694,7 +699,7 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
                 // Reihe: alle Bänder zwischen dem zuletzt gewählten und diesem (nach Frequenz)
                 let f_a = erster.and_then(|p| g.band(p)).map(|x| x.frequenz).unwrap_or(b.frequenz);
                 let (lo, hi) = (f_a.min(b.frequenz), f_a.max(b.frequenz));
-                let mut reihe: Vec<(f64, u8)> = g.baender.iter().filter(|x| x.frequenz >= lo && x.frequenz <= hi).map(|x| (x.frequenz, x.platz)).collect();
+                let mut reihe: Vec<(f64, u8)> = g.baender.iter().filter(|x| usize::from(x.platz) < EQ_BAENDER && x.frequenz >= lo && x.frequenz <= hi).map(|x| (x.frequenz, x.platz)).collect();
                 reihe.sort_by(|x, y| x.0.total_cmp(&y.0));
                 z.gewaehlt = reihe.into_iter().map(|x| x.1).filter(|p| *p != platz).collect();
                 z.gewaehlt.push(platz);
@@ -809,7 +814,7 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
             } else if let (Some((anfang, _)), Some(m)) = (z.rahmen, hinter.interact_pointer_pos()) {
                 z.rahmen = Some((anfang, m));
                 let r = Rect::from_two_pos(anfang, m);
-                z.gewaehlt = g.baender.iter().filter(|b| r.contains(punkt_lage(&a, &g, b))).map(|b| b.platz).collect();
+                z.gewaehlt = g.baender.iter().filter(|b| usize::from(b.platz) < EQ_BAENDER && r.contains(punkt_lage(&a, &g, b))).map(|b| b.platz).collect();
             }
         }
         if hinter.drag_stopped() {
@@ -974,6 +979,9 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
 /// Werteingabe in der Parameteranzeige für den Band-Parameter `k` beginnen (Q in der
 /// gewählten Zählung).
 fn eingabe_beginnen(ctx: &egui::Context, u: &Umfeld, e: &EqEinstellung, platz: u8, k: u32) {
+    if usize::from(platz) >= EQ_BAENDER {
+        return;
+    }
     let pid = eq_param::band(platz, k);
     let wert = lesen(e, pid);
     let text = if k == eq_param::Q
@@ -982,7 +990,8 @@ fn eingabe_beginnen(ctx: &egui::Context, u: &Umfeld, e: &EqEinstellung, platz: u
         let z = guete_zaehlung(ctx);
         bedien::eingabe_text(guete_zeigen(z, b, wert), &guete_bereich(z, b))
     } else {
-        bedien::eingabe_text(wert, &eq_param::bereich(pid).expect("Band-Parameter"))
+        let Some(bereich) = eq_param::bereich(pid) else { return };
+        bedien::eingabe_text(wert, &bereich)
     };
     bedien::eingabe_starten(ctx, feld_id(u, k), &text);
 }
@@ -1008,7 +1017,9 @@ const ANZEIGE_H: f32 = 46.0;
 
 /// Fläche der Parameteranzeige zum Punkt bei `lage`: darüber, wenn Platz ist, sonst darunter.
 fn anzeige_rect(plan: &Plan, lage: Pos2) -> Rect {
-    let x = (lage.x - ANZEIGE_B * 0.5).clamp(plan.display.left() + 6.0, plan.kurven_rechts - ANZEIGE_B - 6.0);
+    let lo = plan.display.left() + 6.0;
+    let hi = (plan.kurven_rechts - ANZEIGE_B - 6.0).max(lo);
+    let x = (lage.x - ANZEIGE_B * 0.5).clamp(lo, hi);
     let oben = lage.y - 14.0 - ANZEIGE_H;
     let y = if oben < plan.display.top() + super::KOPF_ZONE_H + 4.0 { lage.y + 14.0 } else { oben };
     Rect::from_min_size(pos2(x, y), vec2(ANZEIGE_B, ANZEIGE_H))
@@ -1019,6 +1030,9 @@ fn anzeige_rect(plan: &Plan, lage: Pos2) -> Rect {
 #[allow(clippy::too_many_arguments)]
 fn parameteranzeige(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld, b: &EqBand, lage: Pos2, klaviatur: bool, formleiste: &mut bool) -> Option<Tat> {
     use eq_param::*;
+    if usize::from(b.platz) >= EQ_BAENDER {
+        return None;
+    }
     let ctx = ui.ctx().clone();
     let rect = anzeige_rect(plan, lage);
     let id = Id::unique(("osynth-eq-anzeige", u.plugin_id));
@@ -1101,7 +1115,7 @@ fn parameteranzeige(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld,
     for (i, (k, text, bedienbar)) in zeilen.into_iter().enumerate() {
         let zr = Rect::from_min_size(pos2(mitte.left(), mitte.top() + zh * i as f32), vec2(mitte.width(), zh));
         let pid = band(platz, k);
-        let bereich = eq_param::bereich(pid).expect("Band-Parameter");
+        let Some(bereich) = eq_param::bereich(pid) else { continue };
         let fid = feld_id(u, k);
         let wert = lesen(e, pid);
         if bedien::eingabe_bei(&ctx, fid) {
