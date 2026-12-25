@@ -10,11 +10,14 @@
 use crate::host::PluginInfo;
 use osynth_modell::PluginFormat;
 use std::io::Read;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const CACHE_VERSION: u32 = 1;
+/// Maximale stdout-Ausgabe eines Prüfprozesses (4 MiB): verhindert OOM durch fehlerhafte Plugins.
+const MAX_SCAN_STDOUT: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub struct SuchOptionen {
@@ -288,38 +291,77 @@ fn ohne_schlusskommas(s: &str) -> String {
 /// Bundle im eigenen Prozess untersuchen, mit Frist (yabridge: Wine-Start).
 fn im_prozess(p: &Path, f: PluginFormat, yabridge: bool) -> Result<Vec<serde_json::Value>, String> {
     let fmt = if f == PluginFormat::Clap { "clap" } else { "vst3" };
-    let mut child = Command::new(crate::worker::worker_binary())
-        .arg("scan")
-        .arg(fmt)
-        .arg(p)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("Start des Prüfprozesses: {e}"))?;
+    let mut cmd = Command::new(crate::worker::worker_binary());
+    cmd.arg("scan").arg(fmt).arg(p);
     let frist = Duration::from_secs(if yabridge { 90 } else { 20 });
-    let mut stdout = child.stdout.take().unwrap();
-    let leser = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = stdout.read_to_string(&mut s);
-        s
+    scan_prozess_ausfuehren(cmd, frist)
+}
+
+fn scan_prozess_ausfuehren(mut cmd: Command, frist: Duration) -> Result<Vec<serde_json::Value>, String> {
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    // Eigene Prozessgruppe, damit bei Zeitüberschreitung auch Enkelprozesse beendet werden,
+    // die sonst stdout offen halten und den Scanner dauerhaft blockieren könnten.
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::setpgid(0, 0) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("Start des Prüfprozesses: {e}"))?;
+    let pid = child.id() as libc::pid_t;
+    let kill_gruppe = || {
+        if pid > 0 {
+            unsafe { libc::kill(-pid, libc::SIGKILL) };
+        }
+    };
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _leser = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout.take((MAX_SCAN_STDOUT + 1) as u64).read_to_end(&mut buf);
+        let _ = tx.send(buf);
     });
     let t0 = Instant::now();
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break Some(s),
             Ok(None) if t0.elapsed() > frist => {
+                kill_gruppe();
                 let _ = child.kill();
                 let _ = child.wait();
                 break None;
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-            Err(_) => break None,
+            Err(_) => {
+                kill_gruppe();
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
         }
     };
-    let text = leser.join().unwrap_or_default();
-    let Some(status) = status else { return Err(format!("Zeitüberschreitung ({} s)", frist.as_secs())) };
-    let zeile = text.lines().find_map(|l| l.strip_prefix("OSYNTH-SCAN "));
+    let Some(status) = status else {
+        // Leser-Thread nicht unbegrenzt joinen (schützt auch gegen Enkel mit eigenem setsid).
+        return Err(format!("Zeitüberschreitung ({} s)", frist.as_secs()));
+    };
+    let rest = frist.saturating_sub(t0.elapsed()).min(Duration::from_secs(2)).max(Duration::from_millis(50));
+    let buf = match rx.recv_timeout(rest) {
+        Ok(b) => b,
+        Err(_) => {
+            kill_gruppe();
+            match rx.recv_timeout(Duration::from_millis(200)) {
+                Ok(b) => b,
+                Err(_) => return Err(format!("Zeitüberschreitung beim Lesen der Ausgabe ({} s)", frist.as_secs())),
+            }
+        }
+    };
+    if buf.len() > MAX_SCAN_STDOUT {
+        return Err(format!("Ausgabe des Prüfprozesses überschreitet {} MiB", MAX_SCAN_STDOUT / (1024 * 1024)));
+    }
+    let text = String::from_utf8_lossy(&buf);
+    let zeile = text.lines().rev().find_map(|l| l.strip_prefix("OSYNTH-SCAN "));
     match zeile {
         Some(j) => {
             let v: serde_json::Value = serde_json::from_str(j).map_err(|e| e.to_string())?;
@@ -341,5 +383,65 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&ohne_schlusskommas(s)).unwrap();
         assert_eq!(v["b"], "x,}");
         assert_eq!(v["a"][1], 2);
+    }
+
+    #[test]
+    fn scan_prozess_nimmt_letzte_zeile_gegen_spoofing() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg("-c").arg(
+            "echo 'OSYNTH-SCAN {\"plugins\":[{\"name\":\"Gefaelscht\"}]}'; \
+             echo 'OSYNTH-SCAN {\"plugins\":[{\"name\":\"Echt\"}]}'",
+        );
+        let res = scan_prozess_ausfuehren(cmd, Duration::from_secs(5)).unwrap();
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0]["name"], "Echt");
+    }
+
+    #[test]
+    fn scan_prozess_begrenzt_stdout_gegen_oom() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg("-c").arg(
+            "echo 'OSYNTH-SCAN {\"plugins\":[{\"name\":\"Gefaelscht\"}]}'; \
+             head -c 5242880 /dev/zero | tr '\\0' 'A'; \
+             echo ''; \
+             echo 'OSYNTH-SCAN {\"plugins\":[]}'",
+        );
+        let res = scan_prozess_ausfuehren(cmd, Duration::from_secs(5));
+        assert!(res.is_err(), "Ausgabe > 4 MiB muss abgelehnt werden: {res:?}");
+    }
+
+    #[test]
+    fn scan_prozess_beendet_enkel_bei_zeitueberschreitung_ohne_deadlock() {
+        let pid_datei = std::env::temp_dir().join(format!("osynth-scan-enkel-{}.pid", std::process::id()));
+        let _ = std::fs::remove_file(&pid_datei);
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg("-c").arg(format!("(sleep 30) & echo $! > '{}'; sleep 30", pid_datei.display()));
+        let t0 = Instant::now();
+        let res = scan_prozess_ausfuehren(cmd, Duration::from_millis(250));
+        let dauer = t0.elapsed();
+        assert!(res.is_err(), "Zeitüberschreitung muss Fehler liefern");
+        assert!(dauer < Duration::from_secs(2), "Scanner darf nicht am Enkel-stdout hängen: {dauer:?}");
+        if let Ok(s) = std::fs::read_to_string(&pid_datei)
+            && let Ok(enkel_pid) = s.trim().parse::<libc::pid_t>()
+        {
+            std::thread::sleep(Duration::from_millis(50));
+            let lebt = unsafe { libc::kill(enkel_pid, 0) } == 0;
+            if lebt {
+                unsafe { libc::kill(enkel_pid, libc::SIGKILL) };
+            }
+            assert!(!lebt, "Enkelprozess {enkel_pid} muss über die Prozessgruppe beendet worden sein");
+        }
+        let _ = std::fs::remove_file(&pid_datei);
+    }
+
+    #[test]
+    fn scan_prozess_blockiert_nicht_wenn_enkel_nach_exit_stdout_haelt() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg("-c").arg("(sleep 30) & echo 'OSYNTH-SCAN {\"plugins\":[{\"name\":\"OK\"}]}'");
+        let t0 = Instant::now();
+        let res = scan_prozess_ausfuehren(cmd, Duration::from_millis(250));
+        let dauer = t0.elapsed();
+        assert!(dauer < Duration::from_secs(2), "Darf nach Kind-Exit nicht dauerhaft an Enkel-stdout hängen: {dauer:?}");
+        assert_eq!(res.unwrap()[0]["name"], "OK");
     }
 }

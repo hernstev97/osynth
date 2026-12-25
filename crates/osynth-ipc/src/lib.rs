@@ -479,9 +479,8 @@ impl Shm {
         Ok(shm)
     }
 
-    /// Öffnet einen geerbten Block (Worker-Seite).
-    pub fn from_fd(fd: RawFd) -> std::io::Result<Self> {
-        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    /// Öffnet einen geerbten Block aus einem bereits besessenen Dateideskriptor (Worker-Seite).
+    pub fn from_owned_fd(fd: OwnedFd) -> std::io::Result<Self> {
         // Engine und Plugin-Prozess müssen dasselbe Layout haben. Ein veralteter Worker
         // (nach einer Änderung an `Header` nicht neu gebaut) scheitert hier laut statt still.
         let mut st: libc::stat = unsafe { std::mem::zeroed() };
@@ -494,17 +493,35 @@ impl Shm {
                 format!("{LAYOUT_FEHLER}: Speicherblock hat {} Bytes, dieser Plugin-Prozess erwartet {erwartet}", st.st_size),
             )
         };
-        let groesse = st.st_size as usize;
+        let Ok(groesse) = usize::try_from(st.st_size) else {
+            return Err(falsch(block_groesse(NEBEN_VORRAT_STANDARD)));
+        };
         if groesse < std::mem::size_of::<Header>() {
             return Err(falsch(block_groesse(NEBEN_VORRAT_STANDARD)));
         }
         let shm = Self::map(fd, groesse)?;
         let h = shm.header();
         // Der Vorrat steht im Header; Größe muss genau dazu passen (sonst anderes Layout)
-        if h.magic != MAGIC || block_groesse(h.neben_vorrat as usize) != groesse {
-            return Err(falsch(block_groesse(h.neben_vorrat as usize)));
+        let erwartet = (h.neben_vorrat as usize)
+            .checked_mul(MAX_FRAMES * std::mem::size_of::<f32>())
+            .and_then(|b| std::mem::size_of::<Header>().checked_add(b));
+        if h.magic != MAGIC || erwartet != Some(groesse) {
+            return Err(falsch(erwartet.unwrap_or(usize::MAX)));
         }
         Ok(shm)
+    }
+
+    /// Öffnet einen geerbten Block anhand eines rohen Dateideskriptors (Worker-Seite).
+    ///
+    /// # Safety
+    /// `fd` muss ein gültiger, offener Dateideskriptor sein, dessen alleiniges Eigentum an
+    /// diesen Aufruf übergeben wird (kein doppeltes Schließen, kein fremder FD).
+    pub unsafe fn from_fd(fd: RawFd) -> std::io::Result<Self> {
+        if fd < 0 {
+            return Err(std::io::Error::from_raw_os_error(libc::EBADF));
+        }
+        let owned = unsafe { OwnedFd::from_raw_fd(fd) };
+        Self::from_owned_fd(owned)
     }
 
     fn map(fd: OwnedFd, size: usize) -> std::io::Result<Self> {
@@ -533,10 +550,29 @@ impl Shm {
         self.vorrat
     }
 
+    /// Rohzeiger auf Kanal `i` des Vorrats für Neben-Busse (`None` außerhalb von `self.vorrat`).
+    /// Echtzeitfest; erzeugt keine `&mut`-Referenz (kein Aliasing-UB).
+    /// Prüft ausschließlich gegen die prozesslokale Mapping-Größe, niemals gegen `header.neben_vorrat` (K2).
+    #[inline]
+    pub fn neben_kanal_ptr(&self, i: usize) -> Option<*mut f32> {
+        if i >= self.vorrat {
+            return None;
+        }
+        unsafe {
+            let basis = (self.ptr as *mut u8).add(std::mem::size_of::<Header>()) as *mut [f32; MAX_FRAMES];
+            Some(basis.add(i) as *mut f32)
+        }
+    }
+
     /// Kanal `i` des Vorrats für Neben-Busse (`None` außerhalb von `self.vorrat`). Echtzeitfest.
     /// Prüft ausschließlich gegen die prozesslokale Mapping-Größe, niemals gegen `header.neben_vorrat` (K2).
+    ///
+    /// # Safety
+    /// Der Aufrufer muss sicherstellen, dass während der Lebensdauer der zurückgegebenen Referenz
+    /// keine weitere Referenz (`&` oder `&mut`) auf Kanal `i` im eigenen Prozess besteht und der
+    /// Partnerprozess nicht gleichzeitig auf Kanal `i` zugreift.
     #[allow(clippy::mut_from_ref)]
-    pub fn neben_kanal(&self, i: usize) -> Option<&mut [f32; MAX_FRAMES]> {
+    pub unsafe fn neben_kanal(&self, i: usize) -> Option<&mut [f32; MAX_FRAMES]> {
         if i >= self.vorrat {
             return None;
         }
@@ -548,7 +584,11 @@ impl Shm {
 
     /// Kanal `i` des Vorrats nur lesend (`None` außerhalb von `self.vorrat`). Echtzeitfest.
     /// Prüft ausschließlich gegen die prozesslokale Mapping-Größe, niemals gegen `header.neben_vorrat` (K2).
-    pub fn neben_kanal_lesen(&self, i: usize) -> Option<&[f32; MAX_FRAMES]> {
+    ///
+    /// # Safety
+    /// Der Aufrufer muss sicherstellen, dass während der Lebensdauer der zurückgegebenen Referenz
+    /// kein gleichzeitiger Schreiber (eigener Prozess oder Partnerprozess) auf Kanal `i` existiert.
+    pub unsafe fn neben_kanal_lesen(&self, i: usize) -> Option<&[f32; MAX_FRAMES]> {
         if i >= self.vorrat {
             return None;
         }
@@ -811,8 +851,14 @@ mod tests {
         let fd = unsafe { libc::memfd_create(name.as_ptr(), 0) };
         assert!(fd >= 0);
         assert_eq!(unsafe { libc::ftruncate(fd, 4096) }, 0);
-        let e = Shm::from_fd(fd).err().expect("muss scheitern");
+        let e = unsafe { Shm::from_fd(fd) }.err().expect("muss scheitern");
         assert!(e.to_string().contains("neu bauen"), "{e}");
+    }
+
+    #[test]
+    fn from_fd_weist_negativen_fd_ab() {
+        let e = unsafe { Shm::from_fd(-1) }.err().expect("negativer FD muss scheitern");
+        assert_eq!(e.raw_os_error(), Some(libc::EBADF));
     }
 
     /// OSY-90: Ein Block meldet, ob `mlock` gelungen ist. Vorher wurde das Ergebnis verworfen
@@ -866,20 +912,22 @@ mod tests {
     fn vorrat_im_block() {
         let a = Shm::create_mit_vorrat("osynth-test", 48000, 4).unwrap();
         a.neben_beschreiben(&[2], &[2]);
-        a.neben_kanal(3).unwrap()[5] = 0.25;
-        assert!(a.neben_kanal(4).is_none());
+        unsafe { a.neben_kanal(3).unwrap()[5] = 0.25 };
+        assert!(unsafe { a.neben_kanal(4) }.is_none());
+        assert!(a.neben_kanal_ptr(3).is_some());
+        assert!(a.neben_kanal_ptr(4).is_none());
         let fd = unsafe { libc::dup(a.raw_fd()) };
-        let b = Shm::from_fd(fd).unwrap();
+        let b = unsafe { Shm::from_fd(fd) }.unwrap();
         assert_eq!(b.neben_eingaenge().len(), 1);
         assert_eq!(b.neben_ausgaenge()[0].erster, 2);
-        assert_eq!(b.neben_kanal(3).unwrap()[5], 0.25);
+        assert_eq!(unsafe { b.neben_kanal_lesen(3).unwrap()[5] }, 0.25);
     }
 
     #[test]
     fn passendes_layout_geht() {
         let a = Shm::create("osynth-test", 48000).unwrap();
         let fd = unsafe { libc::dup(a.raw_fd()) };
-        let b = Shm::from_fd(fd).unwrap();
+        let b = Shm::from_owned_fd(unsafe { OwnedFd::from_raw_fd(fd) }).unwrap();
         assert_eq!(b.header().sample_rate, 48000);
     }
 
@@ -889,14 +937,18 @@ mod tests {
         // Der Host darf diesem Feld nicht vertrauen und muss weiterhin gegen `self.vorrat` prüfen.
         let shm = Shm::create_mit_vorrat("osynth-test-k2", 48000, 1).unwrap();
         assert_eq!(shm.neben_vorrat(), 1);
-        assert!(shm.neben_kanal(0).is_some());
-        assert!(shm.neben_kanal(1).is_none());
+        assert!(unsafe { shm.neben_kanal(0) }.is_some());
+        assert!(unsafe { shm.neben_kanal(1) }.is_none());
+        assert!(shm.neben_kanal_ptr(0).is_some());
+        assert!(shm.neben_kanal_ptr(1).is_none());
         unsafe {
             let p = shm.header() as *const Header as *mut Header;
             (*p).neben_vorrat = 4096;
         }
-        assert!(shm.neben_kanal(1).is_none());
-        assert!(shm.neben_kanal(2048).is_none());
+        assert!(unsafe { shm.neben_kanal(1) }.is_none());
+        assert!(unsafe { shm.neben_kanal(2048) }.is_none());
+        assert!(shm.neben_kanal_ptr(1).is_none());
+        assert!(shm.neben_kanal_ptr(2048).is_none());
     }
 
     #[test]

@@ -808,7 +808,7 @@ impl Instanz {
             Err(e) => {
                 if w.is_alive() {
                     // Antwort käme zu spät und brächte das Zeilenprotokoll durcheinander
-                    unsafe { libc::kill(w.pid() as i32, libc::SIGKILL) };
+                    let _ = crate::worker::pidfd_sigkill(&w.pidfd);
                 }
                 Err(e)
             }
@@ -862,10 +862,11 @@ impl Instanz {
                 for _ in 0..osynth_ipc::RING_SLOTS {
                     let Some(e) = ring.pop_lokal(&mut ring_lies[ri]) else { break };
                     match e.art {
-                        OUT_PARAM => match params.iter_mut().find(|p| p.0 == e.id) {
+                        OUT_PARAM if e.wert.is_finite() => match params.iter_mut().find(|p| p.0 == e.id) {
                             Some(p) => p.1 = e.wert,
                             None => params.push((e.id, e.wert)),
                         },
+                        OUT_PARAM => {}
                         OUT_FENSTER_ZU => {
                             self.fenster_offen.store(false, Ordering::Release);
                             self.geteilt.melden(HostEreignis::FensterGeschlossen { plugin_id: self.id.clone() })
@@ -910,7 +911,7 @@ impl Instanz {
                     Some((r, t)) if r == req => {
                         if t.elapsed() > HAENGT_NACH {
                             self.geteilt.melden(HostEreignis::Fehler { plugin_id: self.id.clone(), text: format!("{} reagiert nicht, wird beendet", self.plugin.name) });
-                            unsafe { libc::kill(k.pid as i32, libc::SIGKILL) };
+                            let _ = crate::worker::pidfd_sigkill(&k.pidfd);
                             haengt_seit = None;
                         }
                     }
@@ -936,7 +937,9 @@ impl Instanz {
     /// Gesammelte Parameterwerte (je Parameter der letzte) melden und die Liste leeren.
     fn parameter_melden(&self, params: &mut Vec<(u32, f64)>) {
         for (id, wert) in params.drain(..) {
-            self.geteilt.melden(HostEreignis::ParameterGeaendert { plugin_id: self.id.clone(), param_id: id, wert });
+            if wert.is_finite() {
+                self.geteilt.melden(HostEreignis::ParameterGeaendert { plugin_id: self.id.clone(), param_id: id, wert });
+            }
         }
     }
 
@@ -1231,5 +1234,84 @@ mod tests {
     fn env_pfade_filtert_leere_relative_und_traversal_eintraege() {
         let parsed = env_pfade_parsen(OsStr::new(":/opt/clap:relative:.:/a/../b:/usr/lib/clap\n:/custom/clap"));
         assert_eq!(parsed, vec![PathBuf::from("/opt/clap"), PathBuf::from("/custom/clap")]);
+    }
+
+    #[test]
+    fn out_param_nicht_endlich_wird_verworfen() {
+        use osynth_ipc::OutEv;
+        use std::os::fd::FromRawFd;
+
+        let efd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC) };
+        assert!(efd >= 0);
+        let pidfd = Arc::new(unsafe { OwnedFd::from_raw_fd(efd) });
+        let shm = Arc::new(Shm::create_mit_vorrat("osynth-test-nan", 48000, 0).unwrap());
+        let plugin = Plugin {
+            id: "pl-1".into(),
+            name: "Test".into(),
+            hersteller: String::new(),
+            format: PluginFormat::Clap,
+            pfad: String::new(),
+            plugin_id: String::new(),
+            instrument: false,
+            umgangen: false,
+            zustand: None,
+            parameter: Vec::new(),
+            makros: Vec::new(),
+            sidechain: Vec::new(),
+            eigen: None,
+        };
+        let geteilt = Arc::new(Geteilt::default());
+        let inst = Arc::new(Instanz {
+            id: plugin.id.clone(),
+            spec: spec_fuer(&plugin, String::new()),
+            plugin,
+            abtastrate: 48000,
+            platz: Arc::new(PluginPlatz::neu(false)),
+            worker: Mutex::new(None),
+            kanal: Mutex::new(Some(Kanal { pidfd, shm: shm.clone(), pid: 999_999 })),
+            zustand: Mutex::new(InstanzZustand::Laeuft),
+            start_sperre: Mutex::new(()),
+            gesichert: Mutex::new(None),
+            gesichert_um: Mutex::new(Instant::now()),
+            ende: AtomicBool::new(false),
+            fenster_offen: AtomicBool::new(false),
+            abstuerze: Mutex::new(Vec::new()),
+            geteilt: geteilt.clone(),
+        });
+
+        let h = shm.header();
+        assert!(h.ring_rt.push(OutEv { art: OUT_PARAM, id: 1, wert: f64::NAN }));
+        assert!(h.ring_rt.push(OutEv { art: OUT_PARAM, id: 2, wert: f64::INFINITY }));
+        assert!(h.ring_main.push(OutEv { art: OUT_PARAM, id: 3, wert: f64::NEG_INFINITY }));
+        assert!(h.ring_main.push(OutEv { art: OUT_PARAM, id: 4, wert: 0.75 }));
+        // Gültiger Wert zuerst, dann NaN für denselben Parameter: NaN darf nicht überschreiben
+        assert!(h.ring_rt.push(OutEv { art: OUT_PARAM, id: 5, wert: 0.25 }));
+        assert!(h.ring_rt.push(OutEv { art: OUT_PARAM, id: 5, wert: f64::NAN }));
+
+        let i2 = inst.clone();
+        let t = std::thread::spawn(move || i2.aufsicht());
+        std::thread::sleep(Duration::from_millis(40));
+        inst.ende.store(true, Ordering::Release);
+        t.join().unwrap();
+
+        let evs = std::mem::take(&mut *lock(&geteilt.ereignisse));
+        let mut projekt = osynth_modell::Projekt::neu("NaN-Test", 120.0);
+        let spur = projekt.spur_hinzufuegen("S1", osynth_modell::SpurArt::Audio);
+        let sid = spur.id.clone();
+        projekt.spur_mut(&sid).unwrap().kanal.geraete.push(inst.plugin.clone());
+
+        for ev in &evs {
+            if let HostEreignis::ParameterGeaendert { plugin_id, param_id, wert } = ev {
+                assert!(wert.is_finite(), "Nicht-endlicher Parameterwert durchgelassen: {ev:?}");
+                for k in projekt.kanaele_mut() {
+                    for g in k.geraete.iter_mut().filter(|g| g.id == *plugin_id) {
+                        g.parameter.push(osynth_modell::Parameter { id: *param_id, name: String::new(), wert: *wert });
+                    }
+                }
+            }
+        }
+        assert!(projekt.als_json_geprueft().is_ok(), "Projekt-JSON durch OUT_PARAM vergiftet");
+        assert!(evs.iter().any(|e| matches!(e, HostEreignis::ParameterGeaendert { param_id: 4, wert, .. } if (*wert - 0.75).abs() < 1e-12)));
+        assert!(evs.iter().any(|e| matches!(e, HostEreignis::ParameterGeaendert { param_id: 5, wert, .. } if (*wert - 0.25).abs() < 1e-12)));
     }
 }
