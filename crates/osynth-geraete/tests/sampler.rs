@@ -368,3 +368,102 @@ fn akustik_aliasing_filter_und_selbstheilung() {
     assert!(unterdrueckung24 > 65.0, "+24 st Aliasing-Unterdrückung zu gering: {unterdrueckung24:.1} dB");
     assert!(sperr_db < -60.0, "LP24 Sperrdämpfung 3 Oktaven über Cutoff zu gering: {sperr_db:.1} dB");
 }
+
+/// Polyphone Blockgrößen-Invarianz (1 vs 7 vs 64 vs 256) für Stereo & Mono im 4-Kanal-Batch-Pfad
+/// mit Lp24Warm + Drive + Filter-Env + LFO + gekrümmten ADSR (k = ±0,3) sowie 64-Stimmen Zero-Alloc.
+#[test]
+fn polyphonie_batch_blockgroesse_mono_paritaet_und_64_stimmen_zero_alloc() {
+    let mut e = SamplerEinstellung::default();
+    e.amp_polyphonie = PolyphonieWahl::Stimmen64;
+    e.loop_modus = LoopModus::Vorwaerts;
+    e.loop_start = 0.1;
+    e.loop_ende = 0.9;
+    e.filter_an = true;
+    e.filter_typ = SamplerFilterTyp::Lp24Warm;
+    e.filter_cutoff_hz = 1600.0;
+    e.filter_reso = 0.45;
+    e.filter_drive = 0.35;
+    e.filter_env_tiefe = 0.45;
+    e.amp_pan = 0.35;
+    e.amp_env.attack_ms = 5.0;
+    e.amp_env.decay_ms = 200.0;
+    e.amp_env.sustain = 0.5;
+    e.amp_env.attack_kurve = 0.3;
+    e.amp_env.decay_kurve = -0.3;
+    e.amp_env.release_kurve = 0.3;
+    e.filter_env.attack_ms = 5.0;
+    e.filter_env.decay_ms = 300.0;
+    e.filter_env.sustain = 0.3;
+    e.filter_env.attack_kurve = 0.3;
+    e.filter_env.decay_kurve = -0.3;
+    e.lfo[0].an = true;
+    e.lfo[0].rate_hz = 4.0;
+    e.lfo[0].ziel = ModZiel::FilterCutoff;
+    e.lfo[0].tiefe = 0.25;
+
+    let frames = 24_000usize;
+    let sl: Vec<f32> = (0..frames).map(|i| (TAU * 220.0 * i as f64 / SR).sin() as f32 * 0.4).collect();
+    let sr_diff: Vec<f32> = (0..frames).map(|i| (TAU * 223.0 * i as f64 / SR).sin() as f32 * 0.4).collect();
+    let audio_mono = Arc::new(SamplerAudio::neu(&sl, &sl, SR as u32));
+    let audio_stereo = Arc::new(SamplerAudio::neu(&sl, &sr_diff, SR as u32));
+    assert!(audio_mono.mono);
+    assert!(!audio_stereo.mono);
+
+    // 1. Blockgrößen-Invarianz (1, 7, 64 vs 256) für 9 Stimmen (trifft 4er-/2er-Batches UND Reststimme!)
+    for (name, audio) in [("mono", audio_mono.clone()), ("stereo", audio_stereo.clone())] {
+        let run = |blk: usize| {
+            let (_, mut inst) = sampler_mit(e.clone(), audio.clone(), &[]);
+            for k in 0..9u8 {
+                inst.midi([0x90, 48 + k * 2, 105]);
+            }
+            rendern(&mut inst, 1024, blk)
+        };
+        let (l256, r256) = run(256);
+        assert!(rms(&l256) > 0.05 && rms(&r256) > 0.05, "{name}: kein Signal");
+        for &blk in &[1usize, 7, 64] {
+            let (lb, rb) = run(blk);
+            let mut max_diff = 0.0f32;
+            for i in 0..1024 {
+                max_diff = max_diff.max((lb[i] - l256[i]).abs()).max((rb[i] - r256[i]).abs());
+            }
+            assert!(max_diff < 1e-5, "{name} Blockgröße {blk} vs 256 weicht ab: {max_diff}");
+        }
+    }
+
+    // 2. Mono-Schnellpfad-Parität: Stereo-Sample mit 1e-7 Unterschied am letzten Sample vs echtes Mono
+    let mut sl_fast_gleich = sl.clone();
+    sl_fast_gleich[frames - 1] += 1e-4; // zwingt stereo = true, beeinflusst ersten 1024 Samples nicht
+    let audio_erzwungen_stereo = Arc::new(SamplerAudio::neu(&sl, &sl_fast_gleich, SR as u32));
+    assert!(!audio_erzwungen_stereo.mono);
+    let (_, mut i_mono) = sampler_mit(e.clone(), audio_mono.clone(), &[]);
+    let (_, mut i_ster) = sampler_mit(e.clone(), audio_erzwungen_stereo, &[]);
+    for k in 0..8u8 {
+        i_mono.midi([0x90, 50 + k, 110]);
+        i_ster.midi([0x90, 50 + k, 110]);
+    }
+    let (ml, mr) = rendern(&mut i_mono, 1024, 256);
+    let (stl, str_) = rendern(&mut i_ster, 1024, 256);
+    let mut mono_diff = 0.0f32;
+    for i in 0..1024 {
+        mono_diff = mono_diff.max((ml[i] - stl[i]).abs()).max((mr[i] - str_[i]).abs());
+    }
+    assert!(mono_diff < 1e-5, "Mono-Schnellpfad weicht vom Stereo-Pfad ab: {mono_diff}");
+
+    // 3. 64 Stimmen Stereo & Mono streng Zero-Alloc
+    for audio in [audio_mono, audio_stereo] {
+        let (_, mut inst) = sampler_mit(e.clone(), audio, &[]);
+        let mut l = vec![0.0f32; 256];
+        let mut r = vec![0.0f32; 256];
+        inst.prozess(&mut l, &mut r, None);
+        assert_no_alloc(|| {
+            for v in 0..64u8 {
+                inst.midi([0x90, 36 + (v % 48), 110]);
+            }
+            for _ in 0..8 {
+                inst.prozess(&mut l, &mut r, None);
+            }
+        });
+        assert!(l.iter().chain(&r).all(|v| v.is_finite()));
+        assert!(rms(&l) > 0.05);
+    }
+}

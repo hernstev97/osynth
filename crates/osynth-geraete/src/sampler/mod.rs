@@ -28,8 +28,11 @@ pub mod resampler;
 pub use analyse::{OptimierungErgebnis, loop_suchen, nulldurchgang_suchen, optimieren, pegel_optimieren, slices_berechnen, stille_abschneiden, tempo_aus_loop_laenge, tonhoehe_erkennen};
 pub use resampler::SamplerAudio;
 
-use filter::StereoFilter;
-use mod_gen::{EnvParam, Huellkurve, LfoParam, LfoZustand, ModQuellenWerte, ModSlotParam, mod_auswerten};
+use filter::{BatchFc, StereoFilter};
+use mod_gen::{
+    EnvParam, Huellkurve, LfoParam, LfoZustand, MOD_ZIEL_AMP, MOD_ZIEL_CUTOFF, MOD_ZIEL_DRIVE, MOD_ZIEL_LOOP, MOD_ZIEL_PAN,
+    MOD_ZIEL_PITCH, MOD_ZIEL_RESO, ModQuellenWerte, ModSlotParam, exp2_schnell, fc_aus_oktaven_stueck, mod_auswerten, mod_ziel_bit,
+};
 
 /// Anzahl sichtbarer Abspielköpfe für die Wellenform-Anzeige in der Oberfläche.
 pub const SAMPLER_KOEPFE_N: usize = 16;
@@ -388,6 +391,8 @@ pub struct Sampler {
     bpm: f64,
     /// Vorberechnetes Flag: ist mindestens ein Mod-Matrix-Slot belegt?
     hat_mod_matrix: bool,
+    /// Bitmaske aller aktiven Modulationsziele (LFO 1/2 Direktziele + Mod-Matrix-Slots)
+    mod_ziele: u32,
 }
 
 impl Sampler {
@@ -421,6 +426,7 @@ impl Sampler {
             rng: 0x9e37_79b9_7f4a_7c15,
             bpm: 120.0,
             hat_mod_matrix: false,
+            mod_ziele: 0,
         }
     }
 
@@ -474,8 +480,21 @@ impl Sampler {
         self.pegel_ziel = if self.param.amp_pegel_db <= -59.9 { 0.0 } else { 10.0f64.powf(gesamt_db / 20.0) };
     }
 
-    fn mod_matrix_flag(&mut self) {
-        self.hat_mod_matrix = self.param.mod_slots.iter().any(|s| s.quelle != ModQuelle::Aus && s.ziel != ModZiel::Aus);
+    fn mod_flags_aktualisieren(&mut self) {
+        self.hat_mod_matrix = false;
+        let mut ziele = 0u32;
+        for s in &self.param.mod_slots {
+            if s.quelle != ModQuelle::Aus && s.ziel != ModZiel::Aus {
+                self.hat_mod_matrix = true;
+                ziele |= mod_ziel_bit(s.ziel);
+            }
+        }
+        for lp in &self.param.lfo {
+            if lp.an && lp.ziel != ModZiel::Aus {
+                ziele |= mod_ziel_bit(lp.ziel);
+            }
+        }
+        self.mod_ziele = ziele;
     }
 
     fn note_an(&mut self, note: u8, velocity: u8) {
@@ -666,19 +685,6 @@ impl Sampler {
     }
 }
 
-/// Schnelle `2^x`-Approximation für `x ∈ [-16, 16]` (max. relativer Fehler < 3e-7 ≈ 0,0005 Cent).
-#[inline]
-fn exp2_schnell(x: f64) -> f64 {
-    let x = x.clamp(-16.0, 16.0);
-    let fl = x.floor();
-    let n = fl as i64;
-    let f = x - fl;
-    // Minimax-Polynom Grad 5 auf [0, 1)
-    let p = 1.0 + f * (0.693_147_180_56 + f * (0.240_226_506_96 + f * (0.055_504_108_66 + f * (0.009_618_129_11 + f * 0.001_333_355_81))));
-    let pow2_n = f64::from_bits(((n + 1023) as u64) << 52);
-    pow2_n * p
-}
-
 /// Equal-Power-Überblendung (gleiche Leistung: cos² + sin² = 1).
 #[inline]
 fn gleichleistung(t: f64) -> (f64, f64) {
@@ -763,9 +769,9 @@ impl Geraet for Sampler {
                     ENV_SUSTAIN => e.sustain = w.clamp(0.0, 1.0),
                     ENV_RELEASE => e.release_ms = w.clamp(0.0, 10_000.0),
                     ENV_VEL => e.vel = if nr == 2 { w.clamp(0.0, 48.0) } else { w.clamp(0.0, 1.0) },
-                    ENV_ATTACK_KURVE => e.attack_kurve = w.clamp(-1.0, 1.0),
-                    ENV_DECAY_KURVE => e.decay_kurve = w.clamp(-1.0, 1.0),
-                    ENV_RELEASE_KURVE => e.release_kurve = w.clamp(-1.0, 1.0),
+                    ENV_ATTACK_KURVE => e.set_attack_kurve(w),
+                    ENV_DECAY_KURVE => e.set_decay_kurve(w),
+                    ENV_RELEASE_KURVE => e.set_release_kurve(w),
                     _ => {}
                 }
             }
@@ -789,6 +795,7 @@ impl Geraet for Sampler {
                     LFO_ZIEL => l.ziel = ModZiel::aus_index(idx),
                     _ => {}
                 }
+                self.mod_flags_aktualisieren();
             }
             id if (MOD_BASIS..MOD_BASIS + (SAMPLER_MOD_SLOTS as u32) * MOD_SCHRITT).contains(&id) => {
                 let nr = ((id - MOD_BASIS) / MOD_SCHRITT) as usize;
@@ -802,7 +809,7 @@ impl Geraet for Sampler {
                     MOD_VIA_MIN => m.via_min = w.clamp(-1.0, 1.0),
                     _ => {}
                 }
-                self.mod_matrix_flag();
+                self.mod_flags_aktualisieren();
             }
             _ => {}
         }
@@ -813,7 +820,7 @@ impl Geraet for Sampler {
         self.pegel_lin = self.pegel_ziel;
         self.pan_akt = self.param.amp_pan;
         self.cutoff_akt = self.param.filter_cutoff_hz;
-        self.mod_matrix_flag();
+        self.mod_flags_aktualisieren();
     }
 
     fn midi(&mut self, d: [u8; 3]) {
@@ -958,9 +965,18 @@ impl Geraet for Sampler {
         let lfo_an = [self.param.lfo[0].an, self.param.lfo[1].an];
         let lfo_hat_mod = (lfo_an[0] && self.param.lfo[0].ziel != ModZiel::Aus) || (lfo_an[1] && self.param.lfo[1].ziel != ModZiel::Aus);
         let mod_aktiv = self.hat_mod_matrix || lfo_hat_mod;
+        let mod_ziele = self.mod_ziele;
+        // Direkt-LFO-Schnellpfad: keine Mod-Matrix-Slots aktiv und kein zeitvariantes LFO-Via
+        let lfo_via_einfach = |lp: &LfoParam| -> bool {
+            !matches!(
+                lp.via,
+                ModQuelle::Lfo1 | ModQuelle::Lfo2 | ModQuelle::PitchEnv | ModQuelle::FilterEnv | ModQuelle::AmpEnv
+            )
+        };
+        let nur_direkt_lfo = !self.hat_mod_matrix && lfo_hat_mod && lfo_via_einfach(&self.param.lfo[0]) && lfo_via_einfach(&self.param.lfo[1]);
 
-        // In 64-Sample-Stücken rechnen: globale Glättung/Mono-LFOs einmal auf den Stack,
-        // danach jede aktive Stimme am Stück (L1-Cache-freundlich, null Heap, exakt blockgrößen-invariant).
+        // In 64-Sample-Stücken rechnen: gestufte Stack-Puffer (streng null Heap, L1-Cache-freundlich,
+        // exakt blockgrößen-invariant bis Blockgröße 1).
         const STUECK: usize = 64;
         let mut g_pegel = [0.0f64; STUECK];
         let mut g_pan = [0.0f64; STUECK];
@@ -972,47 +988,86 @@ impl Geraet for Sampler {
         let mut akk_l = [0.0f64; STUECK];
         let mut akk_r = [0.0f64; STUECK];
 
+        // Wiederverwendete Stimmen-Stack-Puffer (bleiben im L1-Cache; Batch von bis zu 4 Mono- bzw. 2 Stereo-Stimmen)
+        let mut f_env_buf = [0.0f64; STUECK];
+        let mut p_env_buf = [0.0f64; STUECK];
+        let mut lfo0_buf = [0.0f64; STUECK];
+        let mut lfo1_buf = [0.0f64; STUECK];
+        let mut okt_buf = [0.0f64; STUECK];
+        let mut reso_buf = [0.0f64; STUECK];
+        let mut drive_buf = [0.0f64; STUECK];
+        let mut mod_pitch = [0.0f64; STUECK];
+        let mut mod_cutoff = [0.0f64; STUECK];
+        let mut mod_reso = [0.0f64; STUECK];
+        let mut mod_drive = [0.0f64; STUECK];
+        let mut mod_amp = [0.0f64; STUECK];
+        let mut mod_pan = [0.0f64; STUECK];
+        let mut mod_ls = [0.0f64; STUECK];
+        let mut mod_llen = [0.0f64; STUECK];
+        let mut mod_lpos = [0.0f64; STUECK];
+
+        let mut b_a_env = [[0.0f64; STUECK]; 4];
+        let mut b_sig_l = [[0.0f64; STUECK]; 4];
+        let mut b_sig_r = [[0.0f64; STUECK]; 2];
+        let mut b_fc_buf = [[0.0f64; STUECK]; 4];
+        let mut b_fc_konst = [false; 4];
+        let mut b_fc_val = [0.0f64; 4];
+        let mut b_amp = [1.0f64; 4];
+        let mut b_idx = [0usize; 4];
+        let mut b_beendet = [false; 4];
+
         let mut offset = 0usize;
         while offset < n {
             let m = (n - offset).min(STUECK);
 
             // 1. Globale Parameter & Mono-LFOs für dieses Stück vorrechnen
-            let mut last_pan = f64::NAN;
-            let mut last_pl = 1.0f64;
-            let mut last_pr = 1.0f64;
-            for i in 0..m {
-                self.pegel_lin += (self.pegel_ziel - self.pegel_lin) * self.glaett_a;
-                self.pan_akt += (self.param.amp_pan - self.pan_akt) * self.glaett_a;
-                self.cutoff_akt += (self.param.filter_cutoff_hz - self.cutoff_akt) * self.glaett_a;
-                g_pegel[i] = self.pegel_lin;
-                g_pan[i] = self.pan_akt;
-                if !last_pan.is_finite() || (self.pan_akt - last_pan).abs() > 1e-9 {
-                    last_pan = self.pan_akt;
-                    let w = (self.pan_akt.clamp(-1.0, 1.0) + 1.0) * 0.5 * FRAC_PI_2;
-                    last_pl = w.cos() * std::f64::consts::SQRT_2;
-                    last_pr = w.sin() * std::f64::consts::SQRT_2;
+            if self.pegel_lin == self.pegel_ziel && self.pan_akt == self.param.amp_pan && self.cutoff_akt == self.param.filter_cutoff_hz {
+                g_pegel[..m].fill(self.pegel_lin);
+                g_pan[..m].fill(self.pan_akt);
+                let w = (self.pan_akt.clamp(-1.0, 1.0) + 1.0) * 0.5 * FRAC_PI_2;
+                g_pan_l[..m].fill(w.cos() * std::f64::consts::SQRT_2);
+                g_pan_r[..m].fill(w.sin() * std::f64::consts::SQRT_2);
+                g_cutoff[..m].fill(self.cutoff_akt);
+            } else {
+                let mut last_pan = f64::NAN;
+                let mut last_pl = 1.0f64;
+                let mut last_pr = 1.0f64;
+                for i in 0..m {
+                    self.pegel_lin += (self.pegel_ziel - self.pegel_lin) * self.glaett_a;
+                    self.pan_akt += (self.param.amp_pan - self.pan_akt) * self.glaett_a;
+                    self.cutoff_akt += (self.param.filter_cutoff_hz - self.cutoff_akt) * self.glaett_a;
+                    g_pegel[i] = self.pegel_lin;
+                    g_pan[i] = self.pan_akt;
+                    if !last_pan.is_finite() || (self.pan_akt - last_pan).abs() > 1e-9 {
+                        last_pan = self.pan_akt;
+                        let w = (self.pan_akt.clamp(-1.0, 1.0) + 1.0) * 0.5 * FRAC_PI_2;
+                        last_pl = w.cos() * std::f64::consts::SQRT_2;
+                        last_pr = w.sin() * std::f64::consts::SQRT_2;
+                    }
+                    g_pan_l[i] = last_pl;
+                    g_pan_r[i] = last_pr;
+                    g_cutoff[i] = self.cutoff_akt;
                 }
-                g_pan_l[i] = last_pl;
-                g_pan_r[i] = last_pr;
-                g_cutoff[i] = self.cutoff_akt;
-                g_mono0[i] = if lfo_an[0] && self.param.lfo[0].modus == LfoModus::Mono {
-                    self.mono_lfo[0].schritt(&self.param.lfo[0], sr, bpm, 0.0)
-                } else {
-                    0.0
-                };
-                g_mono1[i] = if lfo_an[1] && self.param.lfo[1].modus == LfoModus::Mono {
-                    self.mono_lfo[1].schritt(&self.param.lfo[1], sr, bpm, 0.0)
-                } else {
-                    0.0
-                };
-                akk_l[i] = 0.0;
-                akk_r[i] = 0.0;
             }
+            let g_cutoff_konst = g_cutoff[0] == g_cutoff[m - 1];
+            if lfo_an[0] && self.param.lfo[0].modus == LfoModus::Mono {
+                self.mono_lfo[0].schritt_stueck(&self.param.lfo[0], sr, bpm, &mut g_mono0[..m]);
+            } else {
+                g_mono0[..m].fill(0.0);
+            }
+            if lfo_an[1] && self.param.lfo[1].modus == LfoModus::Mono {
+                self.mono_lfo[1].schritt_stueck(&self.param.lfo[1], sr, bpm, &mut g_mono1[..m]);
+            } else {
+                g_mono1[..m].fill(0.0);
+            }
+            akk_l[..m].fill(0.0);
+            akk_r[..m].fill(0.0);
 
-            // 2. Aktive Stimmen nacheinander über das Stück rechnen (L1-Cache!)
+            // 2. Aktive Stimmen gestuft über das Stück rechnen (L1-Cache & echte Mono-Spur!)
             if hat_audio {
                 let daten = self.daten.as_ref().expect("geprüft");
                 let audio = &*daten.audio;
+                let ist_mono = audio.mono;
                 let frames_f = audio.frames as f64;
                 let sr_ratio = audio.rate as f64 / sr;
                 let rate_basis_mul = sr_ratio * speed_faktor;
@@ -1022,95 +1077,259 @@ impl Geraet for Sampler {
                 let filter_an = self.param.filter_an;
                 let filter_typ = self.param.filter_typ;
                 let hat_pitch_env = self.param.pitch_env_tiefe.abs() > 1e-6;
+                let hat_filter_env = self.param.filter_env_tiefe.abs() > 1e-6;
                 let loop_moeglich = self.param.modus == SamplerModus::Classic && self.param.loop_modus != LoopModus::Aus;
+                let hat_mod_cut = (mod_ziele & MOD_ZIEL_CUTOFF) != 0;
+                let hat_mod_reso = (mod_ziele & MOD_ZIEL_RESO) != 0;
+                let hat_mod_drv = (mod_ziele & MOD_ZIEL_DRIVE) != 0;
+                let hat_mod_amp = (mod_ziele & MOD_ZIEL_AMP) != 0;
+                let hat_mod_pan = (mod_ziele & MOD_ZIEL_PAN) != 0;
+                let kann_batchen = filter_an && !hat_mod_reso && !hat_mod_drv && !hat_mod_amp && !hat_mod_pan;
+                let batch_ziel = if ist_mono { 4usize } else { 2usize };
+                let mut b_len = 0usize;
 
-                for st in self.stimmen[..max_st].iter_mut() {
-                    if !st.aktiv {
+                let reso_p = self.param.filter_reso;
+                let drive_p = self.param.filter_drive;
+
+                for st_idx in 0..max_st {
+                    if !self.stimmen[st_idx].aktiv {
                         continue;
                     }
-                    let s_anf = (st.bereich_start * frames_f).clamp(0.0, (frames_f - 1.0).max(0.0));
-                    let s_end = (st.bereich_ende * frames_f).clamp(s_anf + 1.0, frames_f);
-                    let spanne = (s_end - s_anf).max(1.0);
-                    let fade_in_f = (self.param.fade_in * frames_f).max(12.0).min(spanne * 0.5);
-                    let fade_out_f = (self.param.fade_out * frames_f).max(12.0).min(spanne * 0.5);
-                    let pitch_vel = 1.0 - self.param.env[0].vel * (1.0 - st.anschlag);
-                    let f_vel = 1.0 - self.param.env[1].vel * (1.0 - st.anschlag);
-                    let key_okt = (st.note as f64 - 60.0) / 12.0 * self.param.filter_keyscale;
-                    let vel_db = -self.param.env[2].vel * (1.0 - st.anschlag);
-                    let tonhoehe_norm = (st.note as f64 - 60.0) / 60.0;
-                    let loop_aktiv = loop_moeglich && !(self.param.loop_modus == LoopModus::Ausklang && st.losgelassen);
+                    let slot = if kann_batchen { b_len } else { 0 };
 
-                    for i in 0..m {
-                        let p_env = if hat_pitch_env || mod_aktiv {
-                            st.pitch_env.schritt(&self.param.env[0], sr, None)
+                    // --- Stufe 1: Hüllkurven & Modulatoren für `0..m_eff` ---
+                    let m_eff = self.stimmen[st_idx].amp_env.schritt_stueck_amp(&self.param.env[2], sr, &mut b_a_env[slot][..m]);
+                    if m_eff == 0 {
+                        let st = &mut self.stimmen[st_idx];
+                        st.aktiv = false;
+                        st.letztes_l = 0.0;
+                        st.letztes_r = 0.0;
+                        continue;
+                    }
+                    let amp_beendet = m_eff < m;
+
+                    let p_env_konst = if hat_pitch_env || (mod_aktiv && !nur_direkt_lfo) {
+                        self.stimmen[st_idx].pitch_env.schritt_stueck(&self.param.env[0], sr, &mut p_env_buf[..m_eff])
+                    } else {
+                        true
+                    };
+                    let f_env_konst = if (filter_an && hat_filter_env) || (mod_aktiv && !nur_direkt_lfo) {
+                        self.stimmen[st_idx].filter_env.schritt_stueck(&self.param.env[1], sr, &mut f_env_buf[..m_eff])
+                    } else {
+                        true
+                    };
+
+                    let (s_anf, s_end, fade_in_f, fade_out_f, pitch_vel, f_vel, key_okt, vel_db, tonhoehe_norm, loop_aktiv) = {
+                        let st = &self.stimmen[st_idx];
+                        let s_anf = (st.bereich_start * frames_f).clamp(0.0, (frames_f - 1.0).max(0.0));
+                        let s_end = (st.bereich_ende * frames_f).clamp(s_anf + 1.0, frames_f);
+                        let spanne = (s_end - s_anf).max(1.0);
+                        let fade_in_f = (self.param.fade_in * frames_f).max(12.0).min(spanne * 0.5);
+                        let fade_out_f = (self.param.fade_out * frames_f).max(12.0).min(spanne * 0.5);
+                        let pitch_vel = 1.0 - self.param.env[0].vel * (1.0 - st.anschlag);
+                        let f_vel = 1.0 - self.param.env[1].vel * (1.0 - st.anschlag);
+                        let key_okt = (st.note as f64 - 60.0) / 12.0 * self.param.filter_keyscale;
+                        let vel_db = -self.param.env[2].vel * (1.0 - st.anschlag);
+                        let tonhoehe_norm = (st.note as f64 - 60.0) / 60.0;
+                        let loop_aktiv = loop_moeglich && !(self.param.loop_modus == LoopModus::Ausklang && st.losgelassen);
+                        (s_anf, s_end, fade_in_f, fade_out_f, pitch_vel, f_vel, key_okt, vel_db, tonhoehe_norm, loop_aktiv)
+                    };
+
+                    // LFOs & aktive Modulations-Ziele füllen
+                    if mod_aktiv {
+                        if lfo_an[0] {
+                            if self.param.lfo[0].modus == LfoModus::Mono {
+                                lfo0_buf[..m_eff].copy_from_slice(&g_mono0[..m_eff]);
+                            } else {
+                                self.stimmen[st_idx].lfo[0].schritt_stueck(&self.param.lfo[0], sr, bpm, &mut lfo0_buf[..m_eff]);
+                            }
                         } else {
-                            0.0
-                        };
-                        let f_env = if filter_an || mod_aktiv {
-                            st.filter_env.schritt(&self.param.env[1], sr, None)
+                            lfo0_buf[..m_eff].fill(0.0);
+                        }
+                        if lfo_an[1] {
+                            if self.param.lfo[1].modus == LfoModus::Mono {
+                                lfo1_buf[..m_eff].copy_from_slice(&g_mono1[..m_eff]);
+                            } else {
+                                self.stimmen[st_idx].lfo[1].schritt_stueck(&self.param.lfo[1], sr, bpm, &mut lfo1_buf[..m_eff]);
+                            }
                         } else {
-                            0.0
-                        };
-                        let a_env = st.amp_env.schritt(&self.param.env[2], sr, None);
-                        if st.amp_env.ist_aus() {
-                            st.aktiv = false;
-                            st.letztes_l = 0.0;
-                            st.letztes_r = 0.0;
-                            break;
+                            lfo1_buf[..m_eff].fill(0.0);
                         }
 
-                        // LFOs & Modulation
-                        let mods = if mod_aktiv {
-                            let lfo0 = if lfo_an[0] {
-                                if self.param.lfo[0].modus == LfoModus::Mono {
-                                    g_mono0[i]
-                                } else {
-                                    st.lfo[0].schritt(&self.param.lfo[0], sr, bpm, 0.0)
-                                }
-                            } else {
-                                0.0
-                            };
-                            let lfo1 = if lfo_an[1] {
-                                if self.param.lfo[1].modus == LfoModus::Mono {
-                                    g_mono1[i]
-                                } else {
-                                    st.lfo[1].schritt(&self.param.lfo[1], sr, bpm, 0.0)
-                                }
-                            } else {
-                                0.0
-                            };
-                            let q = ModQuellenWerte {
-                                lfo1: lfo0,
-                                lfo2: lfo1,
-                                pitch_env: p_env,
-                                filter_env: f_env,
-                                amp_env: a_env,
-                                anschlag: st.anschlag,
+                        if nur_direkt_lfo {
+                            if (mod_ziele & MOD_ZIEL_PITCH) != 0 {
+                                mod_pitch[..m_eff].fill(0.0);
+                            }
+                            if hat_mod_cut {
+                                mod_cutoff[..m_eff].fill(0.0);
+                            }
+                            if hat_mod_reso {
+                                mod_reso[..m_eff].fill(0.0);
+                            }
+                            if hat_mod_drv {
+                                mod_drive[..m_eff].fill(0.0);
+                            }
+                            if hat_mod_amp {
+                                mod_amp[..m_eff].fill(0.0);
+                            }
+                            if hat_mod_pan {
+                                mod_pan[..m_eff].fill(0.0);
+                            }
+                            if (mod_ziele & MOD_ZIEL_LOOP) != 0 {
+                                mod_ls[..m_eff].fill(0.0);
+                                mod_llen[..m_eff].fill(0.0);
+                                mod_lpos[..m_eff].fill(0.0);
+                            }
+                            let konst_q = ModQuellenWerte {
+                                anschlag: self.stimmen[st_idx].anschlag,
                                 tonhoehe: tonhoehe_norm,
                                 pitchbend: self.pitchbend,
                                 modwheel: self.modwheel,
                                 aftertouch: self.aftertouch,
                                 expression: self.expression,
-                                zufall: st.zufall,
+                                zufall: self.stimmen[st_idx].zufall,
+                                ..Default::default()
                             };
-                            mod_auswerten(&q, &self.param.lfo, &self.param.mod_slots)
+                            for k in 0..2 {
+                                let lp = &self.param.lfo[k];
+                                if !lp.an || lp.ziel == ModZiel::Aus {
+                                    continue;
+                                }
+                                let via_f = if lp.via == ModQuelle::Aus { 1.0 } else { konst_q.wert(lp.via).clamp(0.0, 1.0) };
+                                let tiefe = lp.tiefe * via_f;
+                                if tiefe.abs() <= 1e-6 {
+                                    continue;
+                                }
+                                let src = if k == 0 { &lfo0_buf[..m_eff] } else { &lfo1_buf[..m_eff] };
+                                match lp.ziel {
+                                    ModZiel::Pitch => {
+                                        let sc = tiefe * 24.0;
+                                        for i in 0..m_eff {
+                                            mod_pitch[i] += src[i] * sc;
+                                        }
+                                    }
+                                    ModZiel::PitchFein => {
+                                        for i in 0..m_eff {
+                                            mod_pitch[i] += src[i] * tiefe;
+                                        }
+                                    }
+                                    ModZiel::FilterCutoff => {
+                                        let sc = tiefe * 5.0;
+                                        for i in 0..m_eff {
+                                            mod_cutoff[i] += src[i] * sc;
+                                        }
+                                    }
+                                    ModZiel::FilterReso => {
+                                        for i in 0..m_eff {
+                                            mod_reso[i] += src[i] * tiefe;
+                                        }
+                                    }
+                                    ModZiel::FilterDrive => {
+                                        for i in 0..m_eff {
+                                            mod_drive[i] += src[i] * tiefe;
+                                        }
+                                    }
+                                    ModZiel::AmpPegel => {
+                                        let sc = tiefe * 24.0;
+                                        for i in 0..m_eff {
+                                            mod_amp[i] += src[i] * sc;
+                                        }
+                                    }
+                                    ModZiel::AmpPan => {
+                                        for i in 0..m_eff {
+                                            mod_pan[i] += src[i] * tiefe;
+                                        }
+                                    }
+                                    ModZiel::LoopStart => {
+                                        for i in 0..m_eff {
+                                            mod_ls[i] += src[i] * tiefe;
+                                        }
+                                    }
+                                    ModZiel::LoopLaenge => {
+                                        for i in 0..m_eff {
+                                            mod_llen[i] += src[i] * tiefe;
+                                        }
+                                    }
+                                    ModZiel::LoopPosition => {
+                                        for i in 0..m_eff {
+                                            mod_lpos[i] += src[i] * tiefe;
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
                         } else {
-                            Default::default()
-                        };
+                            let st_anschlag = self.stimmen[st_idx].anschlag;
+                            let st_zufall = self.stimmen[st_idx].zufall;
+                            for i in 0..m_eff {
+                                let q = ModQuellenWerte {
+                                    lfo1: lfo0_buf[i],
+                                    lfo2: lfo1_buf[i],
+                                    pitch_env: p_env_buf[i],
+                                    filter_env: f_env_buf[i],
+                                    amp_env: b_a_env[slot][i],
+                                    anschlag: st_anschlag,
+                                    tonhoehe: tonhoehe_norm,
+                                    pitchbend: self.pitchbend,
+                                    modwheel: self.modwheel,
+                                    aftertouch: self.aftertouch,
+                                    expression: self.expression,
+                                    zufall: st_zufall,
+                                };
+                                let mods = mod_auswerten(&q, &self.param.lfo, &self.param.mod_slots);
+                                if (mod_ziele & MOD_ZIEL_PITCH) != 0 {
+                                    mod_pitch[i] = mods.pitch_ht;
+                                }
+                                if hat_mod_cut {
+                                    mod_cutoff[i] = mods.filter_cutoff_okt;
+                                }
+                                if hat_mod_reso {
+                                    mod_reso[i] = mods.filter_reso;
+                                }
+                                if hat_mod_drv {
+                                    mod_drive[i] = mods.filter_drive;
+                                }
+                                if hat_mod_amp {
+                                    mod_amp[i] = mods.amp_db;
+                                }
+                                if hat_mod_pan {
+                                    mod_pan[i] = mods.amp_pan;
+                                }
+                                if (mod_ziele & MOD_ZIEL_LOOP) != 0 {
+                                    mod_ls[i] = mods.loop_start;
+                                    mod_llen[i] = mods.loop_laenge;
+                                    mod_lpos[i] = mods.loop_pos;
+                                }
+                            }
+                        }
+                    }
 
-                        // Portamento / Glide & gecachte Pitch-Rate
-                        st.pitch_aktuell += (st.pitch_ziel - st.pitch_aktuell) * glide_coeff;
-                        let gesamt_ht = (st.pitch_aktuell + pitch_global + p_env * self.param.pitch_env_tiefe * pitch_vel + mods.pitch_ht).clamp(-72.0, 72.0);
+                    // --- Stufe 2: Resampling, Loop & Kantenblenden (`0..m_play`) ---
+                    let st = &mut self.stimmen[st_idx];
+                    let hat_mod_pitch = (mod_ziele & MOD_ZIEL_PITCH) != 0;
+                    let hat_mod_loop = (mod_ziele & MOD_ZIEL_LOOP) != 0;
+                    let pitch_konst = (!hat_pitch_env || p_env_konst)
+                        && !hat_mod_pitch
+                        && (glide_coeff == 1.0 || (st.pitch_ziel - st.pitch_aktuell).abs() == 0.0);
+
+                    let mut m_play = m_eff;
+                    let mut sample_beendet = false;
+                    let mut innen_schnell = false;
+
+                    if pitch_konst && !hat_mod_loop {
+                        st.pitch_aktuell = st.pitch_ziel;
+                        let p_val = if hat_pitch_env { p_env_buf[0] * self.param.pitch_env_tiefe * pitch_vel } else { 0.0 };
+                        let gesamt_ht = (st.pitch_aktuell + pitch_global + p_val).clamp(-72.0, 72.0);
                         if !st.cache_ht.is_finite() || (gesamt_ht - st.cache_ht).abs() > 1e-7 {
                             st.cache_ht = gesamt_ht;
                             st.cache_rate_rel = exp2_schnell(gesamt_ht * (1.0 / 12.0));
                         }
                         let rate = st.cache_rate_rel * rate_basis_mul;
+                        let step = st.dir * rate;
 
-                        // Loop-Grenzen
                         let (ls_f, le_f) = if loop_aktiv {
-                            let base_ls = (self.param.loop_start + mods.loop_start + mods.loop_pos).clamp(st.bereich_start, st.bereich_ende);
-                            let base_len = (self.param.loop_ende - self.param.loop_start).max(0.002) * (1.0 + mods.loop_laenge).clamp(0.05, 4.0);
+                            let base_ls = self.param.loop_start.clamp(st.bereich_start, st.bereich_ende);
+                            let base_len = (self.param.loop_ende - self.param.loop_start).max(0.002);
                             let ls = (base_ls * frames_f).clamp(s_anf, (s_end - 4.0).max(s_anf));
                             let le = ((base_ls + base_len) * frames_f).clamp(ls + 4.0, s_end);
                             (ls, le)
@@ -1118,121 +1337,565 @@ impl Geraet for Sampler {
                             (s_anf, s_end)
                         };
 
-                        // Sample lesen (mit Equal-Power Loop-Crossfade, vorab geholte Sinc-Tabelle)
-                        let (mut sl, mut sr_ch) = audio.lesen_mit(st.pos, rate, sinc_tab);
-                        if loop_aktiv && self.param.loop_xfade > 1e-4 {
-                            let xf = ((le_f - ls_f) * self.param.loop_xfade).clamp(0.0, (le_f - ls_f) * 0.5);
-                            if xf >= 2.0 {
-                                match self.param.loop_modus {
-                                    LoopModus::Vorwaerts | LoopModus::Ausklang if st.dir > 0.0 && st.pos >= le_f - xf && st.pos < le_f => {
-                                        let t = (st.pos - (le_f - xf)) / xf;
-                                        let in_pos = if ls_f >= xf { ls_f - xf + (st.pos - (le_f - xf)) } else { ls_f + (st.pos - (le_f - xf)) };
-                                        let (il, ir) = audio.lesen_mit(in_pos, rate, sinc_tab);
-                                        let (go, gi) = gleichleistung(t);
-                                        sl = sl * go + il * gi;
-                                        sr_ch = sr_ch * go + ir * gi;
+                        let pos_last_read = st.pos + step * (m_eff - 1) as f64;
+                        let pos_after = st.pos + step * m_eff as f64;
+                        let lo_read = st.pos.min(pos_last_read);
+                        let hi_read = st.pos.max(pos_last_read);
+                        let lo_all = lo_read.min(pos_after);
+                        let hi_all = hi_read.max(pos_after);
+
+                        let sauber = if lo_read >= s_anf + fade_in_f + 1e-6 {
+                            if loop_aktiv {
+                                let xf = if self.param.loop_xfade > 1e-4 {
+                                    let x = ((le_f - ls_f) * self.param.loop_xfade).clamp(0.0, (le_f - ls_f) * 0.5);
+                                    if x >= 2.0 { x } else { 0.0 }
+                                } else {
+                                    0.0
+                                };
+                                let lo_grenze = ls_f + if self.param.loop_modus == LoopModus::Rueckwaerts { xf } else { 0.0 } + 1e-6;
+                                let hi_grenze = le_f
+                                    - if matches!(self.param.loop_modus, LoopModus::Vorwaerts | LoopModus::Ausklang) { xf } else { 0.0 }
+                                    - 1e-6;
+                                lo_all > lo_grenze && hi_all < hi_grenze
+                            } else {
+                                hi_read <= s_end - fade_out_f - 1e-6 && lo_all >= s_anf + 1e-6 && hi_all < s_end - 1e-6
+                            }
+                        } else {
+                            false
+                        };
+
+                        if sauber {
+                            innen_schnell = true;
+                            if ist_mono {
+                                st.pos = audio.lesen_stueck_mono(st.pos, step, rate, &mut b_sig_l[slot][..m_eff], sinc_tab);
+                            } else {
+                                st.pos = audio.lesen_stueck_stereo(st.pos, step, rate, &mut b_sig_l[slot][..m_eff], &mut b_sig_r[slot][..m_eff], sinc_tab);
+                            }
+                        }
+                    }
+
+                    if !innen_schnell {
+                        for i in 0..m_eff {
+                            st.pitch_aktuell += (st.pitch_ziel - st.pitch_aktuell) * glide_coeff;
+                            let p_val = if hat_pitch_env { p_env_buf[i] * self.param.pitch_env_tiefe * pitch_vel } else { 0.0 };
+                            let m_ht = if hat_mod_pitch { mod_pitch[i] } else { 0.0 };
+                            let gesamt_ht = (st.pitch_aktuell + pitch_global + p_val + m_ht).clamp(-72.0, 72.0);
+                            if !st.cache_ht.is_finite() || (gesamt_ht - st.cache_ht).abs() > 1e-7 {
+                                st.cache_ht = gesamt_ht;
+                                st.cache_rate_rel = exp2_schnell(gesamt_ht * (1.0 / 12.0));
+                            }
+                            let rate = st.cache_rate_rel * rate_basis_mul;
+
+                            let (ls_f, le_f) = if loop_aktiv {
+                                let (mls, mllen, mlpos) = if hat_mod_loop { (mod_ls[i], mod_llen[i], mod_lpos[i]) } else { (0.0, 0.0, 0.0) };
+                                let base_ls = (self.param.loop_start + mls + mlpos).clamp(st.bereich_start, st.bereich_ende);
+                                let base_len = (self.param.loop_ende - self.param.loop_start).max(0.002) * (1.0 + mllen).clamp(0.05, 4.0);
+                                let ls = (base_ls * frames_f).clamp(s_anf, (s_end - 4.0).max(s_anf));
+                                let le = ((base_ls + base_len) * frames_f).clamp(ls + 4.0, s_end);
+                                (ls, le)
+                            } else {
+                                (s_anf, s_end)
+                            };
+
+                            if ist_mono {
+                                let mut sl = audio.lesen_mono_mit(st.pos, rate, sinc_tab);
+                                if loop_aktiv && self.param.loop_xfade > 1e-4 {
+                                    let xf = ((le_f - ls_f) * self.param.loop_xfade).clamp(0.0, (le_f - ls_f) * 0.5);
+                                    if xf >= 2.0 {
+                                        match self.param.loop_modus {
+                                            LoopModus::Vorwaerts | LoopModus::Ausklang if st.dir > 0.0 && st.pos >= le_f - xf && st.pos < le_f => {
+                                                let t = (st.pos - (le_f - xf)) / xf;
+                                                let in_pos = if ls_f >= xf { ls_f - xf + (st.pos - (le_f - xf)) } else { ls_f + (st.pos - (le_f - xf)) };
+                                                let il = audio.lesen_mono_mit(in_pos, rate, sinc_tab);
+                                                let (go, gi) = gleichleistung(t);
+                                                sl = sl * go + il * gi;
+                                            }
+                                            LoopModus::Rueckwaerts if st.dir < 0.0 && st.pos <= ls_f + xf && st.pos > ls_f => {
+                                                let t = (ls_f + xf - st.pos) / xf;
+                                                let in_pos = (le_f + xf - (ls_f + xf - st.pos)).min(frames_f - 1.0);
+                                                let il = audio.lesen_mono_mit(in_pos, rate, sinc_tab);
+                                                let (go, gi) = gleichleistung(t);
+                                                sl = sl * go + il * gi;
+                                            }
+                                            _ => {}
+                                        }
                                     }
-                                    LoopModus::Rueckwaerts if st.dir < 0.0 && st.pos <= ls_f + xf && st.pos > ls_f => {
-                                        let t = (ls_f + xf - st.pos) / xf;
-                                        let in_pos = (le_f + xf - (ls_f + xf - st.pos)).min(frames_f - 1.0);
-                                        let (il, ir) = audio.lesen_mit(in_pos, rate, sinc_tab);
-                                        let (go, gi) = gleichleistung(t);
-                                        sl = sl * go + il * gi;
-                                        sr_ch = sr_ch * go + ir * gi;
-                                    }
-                                    _ => {}
                                 }
+                                let rel_a = st.pos - s_anf;
+                                if rel_a < fade_in_f {
+                                    sl *= (rel_a / fade_in_f).clamp(0.0, 1.0);
+                                }
+                                if !loop_aktiv {
+                                    let rel_b = s_end - st.pos;
+                                    if rel_b < fade_out_f {
+                                        sl *= (rel_b / fade_out_f).clamp(0.0, 1.0);
+                                    }
+                                }
+                                b_sig_l[slot][i] = sl;
+                            } else {
+                                let (mut sl, mut sr_ch) = audio.lesen_mit(st.pos, rate, sinc_tab);
+                                if loop_aktiv && self.param.loop_xfade > 1e-4 {
+                                    let xf = ((le_f - ls_f) * self.param.loop_xfade).clamp(0.0, (le_f - ls_f) * 0.5);
+                                    if xf >= 2.0 {
+                                        match self.param.loop_modus {
+                                            LoopModus::Vorwaerts | LoopModus::Ausklang if st.dir > 0.0 && st.pos >= le_f - xf && st.pos < le_f => {
+                                                let t = (st.pos - (le_f - xf)) / xf;
+                                                let in_pos = if ls_f >= xf { ls_f - xf + (st.pos - (le_f - xf)) } else { ls_f + (st.pos - (le_f - xf)) };
+                                                let (il, ir) = audio.lesen_mit(in_pos, rate, sinc_tab);
+                                                let (go, gi) = gleichleistung(t);
+                                                sl = sl * go + il * gi;
+                                                sr_ch = sr_ch * go + ir * gi;
+                                            }
+                                            LoopModus::Rueckwaerts if st.dir < 0.0 && st.pos <= ls_f + xf && st.pos > ls_f => {
+                                                let t = (ls_f + xf - st.pos) / xf;
+                                                let in_pos = (le_f + xf - (ls_f + xf - st.pos)).min(frames_f - 1.0);
+                                                let (il, ir) = audio.lesen_mit(in_pos, rate, sinc_tab);
+                                                let (go, gi) = gleichleistung(t);
+                                                sl = sl * go + il * gi;
+                                                sr_ch = sr_ch * go + ir * gi;
+                                            }
+                                            _ => {}
+                                        }
+                                    }
+                                }
+                                let rel_a = st.pos - s_anf;
+                                if rel_a < fade_in_f {
+                                    let k = (rel_a / fade_in_f).clamp(0.0, 1.0);
+                                    sl *= k;
+                                    sr_ch *= k;
+                                }
+                                if !loop_aktiv {
+                                    let rel_b = s_end - st.pos;
+                                    if rel_b < fade_out_f {
+                                        let k = (rel_b / fade_out_f).clamp(0.0, 1.0);
+                                        sl *= k;
+                                        sr_ch *= k;
+                                    }
+                                }
+                                b_sig_l[slot][i] = sl;
+                                b_sig_r[slot][i] = sr_ch;
+                            }
+
+                            // Position weiterschalten & Loop / Sample-Ende prüfen
+                            st.pos += st.dir * rate;
+                            if loop_aktiv {
+                                let loop_len = (le_f - ls_f).max(1.0);
+                                match self.param.loop_modus {
+                                    LoopModus::Vorwaerts | LoopModus::Ausklang => {
+                                        if st.dir > 0.0 && st.pos >= le_f {
+                                            st.pos = ls_f + (st.pos - le_f) % loop_len;
+                                        } else if st.dir < 0.0 && st.pos < ls_f {
+                                            st.pos = le_f - (ls_f - st.pos) % loop_len;
+                                        }
+                                    }
+                                    LoopModus::Rueckwaerts => {
+                                        if st.pos >= le_f {
+                                            st.dir = -1.0;
+                                            st.pos = le_f - (st.pos - le_f).min(loop_len - 1e-6);
+                                        } else if st.pos <= ls_f {
+                                            st.dir = -1.0;
+                                            st.pos = le_f - (ls_f - st.pos) % loop_len;
+                                        }
+                                    }
+                                    LoopModus::Wechselnd => {
+                                        if st.pos >= le_f {
+                                            st.dir = -1.0;
+                                            st.pos = (le_f - (st.pos - le_f)).clamp(ls_f, le_f);
+                                        } else if st.pos <= ls_f {
+                                            st.dir = 1.0;
+                                            st.pos = (ls_f + (ls_f - st.pos)).clamp(ls_f, le_f);
+                                        }
+                                    }
+                                    LoopModus::Aus => {}
+                                }
+                            } else if (st.dir > 0.0 && st.pos >= s_end) || (st.dir < 0.0 && st.pos < s_anf) {
+                                m_play = i + 1;
+                                sample_beendet = true;
+                                break;
                             }
                         }
+                    }
 
-                        // Sample-Kantenblende
-                        let rel_a = st.pos - s_anf;
-                        if rel_a < fade_in_f {
-                            let k = (rel_a / fade_in_f).clamp(0.0, 1.0);
-                            sl *= k;
-                            sr_ch *= k;
-                        }
-                        if !loop_aktiv {
-                            let rel_b = s_end - st.pos;
-                            if rel_b < fade_out_f {
-                                let k = (rel_b / fade_out_f).clamp(0.0, 1.0);
-                                sl *= k;
-                                sr_ch *= k;
-                            }
-                        }
-
-                        // Filter (gecachter Oktav-Faktor)
-                        if filter_an {
-                            let env_okt = f_env * self.param.filter_env_tiefe * 5.0 * f_vel;
-                            let tot_okt = (key_okt + env_okt + mods.filter_cutoff_okt).clamp(-8.0, 8.0);
-                            if !st.cache_fc_okt.is_finite() || (tot_okt - st.cache_fc_okt).abs() > 1e-6 {
+                    // --- Stufe 3 & 4: Batch-Pfad (4 Mono- bzw. 2 Stereo-Stimmen gleichzeitig per AVX2+FMA) ---
+                    if kann_batchen && m_play == m {
+                        let cutoff_konst = g_cutoff_konst && (!hat_filter_env || f_env_konst) && !hat_mod_cut;
+                        if cutoff_konst {
+                            let env_okt = if hat_filter_env { f_env_buf[0] * self.param.filter_env_tiefe * 5.0 * f_vel } else { 0.0 };
+                            let tot_okt = (key_okt + env_okt).clamp(-8.0, 8.0);
+                            if !st.cache_fc_okt.is_finite() || (tot_okt - st.cache_fc_okt).abs() > 1e-7 {
                                 st.cache_fc_okt = tot_okt;
                                 st.cache_fc_mul = exp2_schnell(tot_okt);
                             }
-                            let fc = (g_cutoff[i] * st.cache_fc_mul).clamp(20.0, 20_000.0);
-                            let reso = (self.param.filter_reso + mods.filter_reso).clamp(0.0, 1.0);
-                            let drive = (self.param.filter_drive + mods.filter_drive).clamp(0.0, 1.0);
-                            (sl, sr_ch) = st.filter.schritt(sl, sr_ch, filter_typ, fc, reso, drive, sr);
-                        }
-
-                        // Amp & Pan (gecachte dB->Linear, globales Pan wiederverwendet)
-                        let tot_db = vel_db + mods.amp_db;
-                        if !st.cache_amp_db.is_finite() || (tot_db - st.cache_amp_db).abs() > 1e-6 {
-                            st.cache_amp_db = tot_db;
-                            st.cache_amp_mul = (tot_db * (std::f64::consts::LN_10 / 20.0)).exp();
-                        }
-                        let amp_gain = a_env * st.cache_amp_mul * g_pegel[i];
-                        let (pl, pr) = if mods.amp_pan.abs() > 1e-6 {
-                            let pan = (g_pan[i] + mods.amp_pan).clamp(-1.0, 1.0);
-                            let w = (pan + 1.0) * 0.5 * FRAC_PI_2;
-                            (w.cos() * std::f64::consts::SQRT_2 * amp_gain, w.sin() * std::f64::consts::SQRT_2 * amp_gain)
+                            b_fc_konst[slot] = true;
+                            b_fc_val[slot] = (g_cutoff[0] * st.cache_fc_mul).clamp(20.0, 20_000.0);
                         } else {
-                            (g_pan_l[i] * amp_gain, g_pan_r[i] * amp_gain)
-                        };
-                        let out_l = sl * pl;
-                        let out_r = sr_ch * pr;
-                        st.letztes_l = out_l;
-                        st.letztes_r = out_r;
-                        akk_l[i] += out_l;
-                        akk_r[i] += out_r;
-
-                        // Position weiterschalten & Loop / Sample-Ende prüfen
-                        st.pos += st.dir * rate;
-                        if loop_aktiv {
-                            let loop_len = (le_f - ls_f).max(1.0);
-                            match self.param.loop_modus {
-                                LoopModus::Vorwaerts | LoopModus::Ausklang => {
-                                    if st.dir > 0.0 && st.pos >= le_f {
-                                        st.pos = ls_f + (st.pos - le_f) % loop_len;
-                                    } else if st.dir < 0.0 && st.pos < ls_f {
-                                        st.pos = le_f - (ls_f - st.pos) % loop_len;
+                            b_fc_konst[slot] = false;
+                            let env_scale = self.param.filter_env_tiefe * 5.0 * f_vel;
+                            if !hat_filter_env && !hat_mod_cut {
+                                let tot_okt = key_okt.clamp(-8.0, 8.0);
+                                if !st.cache_fc_okt.is_finite() || (tot_okt - st.cache_fc_okt).abs() > 1e-7 {
+                                    st.cache_fc_okt = tot_okt;
+                                    st.cache_fc_mul = exp2_schnell(tot_okt);
+                                }
+                                let mul = st.cache_fc_mul;
+                                for i in 0..m {
+                                    b_fc_buf[slot][i] = (g_cutoff[i] * mul).clamp(20.0, 20_000.0);
+                                }
+                            } else {
+                                if !hat_mod_cut {
+                                    for i in 0..m {
+                                        okt_buf[i] = key_okt + f_env_buf[i] * env_scale;
+                                    }
+                                } else if !hat_filter_env {
+                                    for i in 0..m {
+                                        okt_buf[i] = key_okt + mod_cutoff[i];
+                                    }
+                                } else {
+                                    for i in 0..m {
+                                        okt_buf[i] = key_okt + f_env_buf[i] * env_scale + mod_cutoff[i];
                                     }
                                 }
-                                LoopModus::Rueckwaerts => {
-                                    if st.pos >= le_f {
-                                        st.dir = -1.0;
-                                        st.pos = le_f - (st.pos - le_f).min(loop_len - 1e-6);
-                                    } else if st.pos <= ls_f {
-                                        st.dir = -1.0;
-                                        st.pos = le_f - (ls_f - st.pos) % loop_len;
-                                    }
-                                }
-                                LoopModus::Wechselnd => {
-                                    if st.pos >= le_f {
-                                        st.dir = -1.0;
-                                        st.pos = (le_f - (st.pos - le_f)).clamp(ls_f, le_f);
-                                    } else if st.pos <= ls_f {
-                                        st.dir = 1.0;
-                                        st.pos = (ls_f + (ls_f - st.pos)).clamp(ls_f, le_f);
-                                    }
-                                }
-                                LoopModus::Aus => {}
+                                fc_aus_oktaven_stueck(&g_cutoff[..m], &okt_buf[..m], &mut b_fc_buf[slot][..m]);
                             }
-                        } else if (st.dir > 0.0 && st.pos >= s_end) || (st.dir < 0.0 && st.pos < s_anf) {
+                        }
+                        if !st.cache_amp_db.is_finite() || (vel_db - st.cache_amp_db).abs() > 1e-6 {
+                            st.cache_amp_db = vel_db;
+                            st.cache_amp_mul = (vel_db * (std::f64::consts::LN_10 / 20.0)).exp();
+                        }
+                        b_amp[slot] = st.cache_amp_mul;
+                        b_idx[slot] = st_idx;
+                        b_beendet[slot] = amp_beendet || sample_beendet;
+                        b_len += 1;
+
+                        if b_len == batch_ziel {
+                            if ist_mono {
+                                if let Ok([s0, s1, s2, s3]) = self.stimmen.get_disjoint_mut([b_idx[0], b_idx[1], b_idx[2], b_idx[3]]) {
+                                    let [l0, l1, l2, l3] = b_sig_l.each_mut();
+                                    let fc0 = if b_fc_konst[0] { BatchFc::Konst(b_fc_val[0]) } else { BatchFc::Mod(&b_fc_buf[0][..m]) };
+                                    let fc1 = if b_fc_konst[1] { BatchFc::Konst(b_fc_val[1]) } else { BatchFc::Mod(&b_fc_buf[1][..m]) };
+                                    let fc2 = if b_fc_konst[2] { BatchFc::Konst(b_fc_val[2]) } else { BatchFc::Mod(&b_fc_buf[2][..m]) };
+                                    let fc3 = if b_fc_konst[3] { BatchFc::Konst(b_fc_val[3]) } else { BatchFc::Mod(&b_fc_buf[3][..m]) };
+                                    filter::prozess_4mono(
+                                        [&mut s0.filter, &mut s1.filter, &mut s2.filter, &mut s3.filter],
+                                        [&mut l0[..m], &mut l1[..m], &mut l2[..m], &mut l3[..m]],
+                                        filter_typ,
+                                        [fc0, fc1, fc2, fc3],
+                                        reso_p,
+                                        drive_p,
+                                        sr,
+                                    );
+                                    let a0 = b_amp[0];
+                                    let a1 = b_amp[1];
+                                    let a2 = b_amp[2];
+                                    let a3 = b_amp[3];
+                                    for i in 0..m {
+                                        let s = (l0[i] * b_a_env[0][i] * a0 + l1[i] * b_a_env[1][i] * a1)
+                                            + (l2[i] * b_a_env[2][i] * a2 + l3[i] * b_a_env[3][i] * a3);
+                                        let sg = s * g_pegel[i];
+                                        akk_l[i] += sg * g_pan_l[i];
+                                        akk_r[i] += sg * g_pan_r[i];
+                                    }
+                                    let last = m - 1;
+                                    let gl = g_pegel[last] * g_pan_l[last];
+                                    let gr = g_pegel[last] * g_pan_r[last];
+                                    let ss = [s0, s1, s2, s3];
+                                    let ls = [l0[last], l1[last], l2[last], l3[last]];
+                                    for k in 0..4 {
+                                        if b_beendet[k] {
+                                            ss[k].aktiv = false;
+                                            ss[k].letztes_l = 0.0;
+                                            ss[k].letztes_r = 0.0;
+                                        } else {
+                                            let v = ls[k] * b_a_env[k][last] * b_amp[k];
+                                            ss[k].letztes_l = v * gl;
+                                            ss[k].letztes_r = v * gr;
+                                        }
+                                    }
+                                }
+                            } else if let Ok([s0, s1]) = self.stimmen.get_disjoint_mut([b_idx[0], b_idx[1]]) {
+                                let [l0, l1, _, _] = b_sig_l.each_mut();
+                                let [r0, r1] = b_sig_r.each_mut();
+                                let fc0 = if b_fc_konst[0] { BatchFc::Konst(b_fc_val[0]) } else { BatchFc::Mod(&b_fc_buf[0][..m]) };
+                                let fc1 = if b_fc_konst[1] { BatchFc::Konst(b_fc_val[1]) } else { BatchFc::Mod(&b_fc_buf[1][..m]) };
+                                filter::prozess_2stereo(
+                                    &mut s0.filter,
+                                    &mut s1.filter,
+                                    &mut l0[..m],
+                                    &mut r0[..m],
+                                    &mut l1[..m],
+                                    &mut r1[..m],
+                                    filter_typ,
+                                    fc0,
+                                    fc1,
+                                    reso_p,
+                                    drive_p,
+                                    sr,
+                                );
+                                let a0 = b_amp[0];
+                                let a1 = b_amp[1];
+                                for i in 0..m {
+                                    let g0 = b_a_env[0][i] * a0;
+                                    let g1 = b_a_env[1][i] * a1;
+                                    let sl = l0[i] * g0 + l1[i] * g1;
+                                    let sr_v = r0[i] * g0 + r1[i] * g1;
+                                    let pg = g_pegel[i];
+                                    akk_l[i] += sl * (pg * g_pan_l[i]);
+                                    akk_r[i] += sr_v * (pg * g_pan_r[i]);
+                                }
+                                let last = m - 1;
+                                let gl = g_pegel[last] * g_pan_l[last];
+                                let gr = g_pegel[last] * g_pan_r[last];
+                                if b_beendet[0] {
+                                    s0.aktiv = false;
+                                    s0.letztes_l = 0.0;
+                                    s0.letztes_r = 0.0;
+                                } else {
+                                    let g0 = b_a_env[0][last] * a0;
+                                    s0.letztes_l = l0[last] * g0 * gl;
+                                    s0.letztes_r = r0[last] * g0 * gr;
+                                }
+                                if b_beendet[1] {
+                                    s1.aktiv = false;
+                                    s1.letztes_l = 0.0;
+                                    s1.letztes_r = 0.0;
+                                } else {
+                                    let g1 = b_a_env[1][last] * a1;
+                                    s1.letztes_l = l1[last] * g1 * gl;
+                                    s1.letztes_r = r1[last] * g1 * gr;
+                                }
+                            }
+                            b_len = 0;
+                        }
+                        continue;
+                    }
+
+                    // --- Einzelstimmen-Stufe 3: Filter (für ungefilterte / teil-endende / reso-/drive-modulierte Stimmen) ---
+                    if filter_an {
+                        let cutoff_konst = g_cutoff_konst && (!hat_filter_env || f_env_konst) && !hat_mod_cut;
+                        if cutoff_konst && !hat_mod_reso && !hat_mod_drv {
+                            let env_okt = if hat_filter_env { f_env_buf[0] * self.param.filter_env_tiefe * 5.0 * f_vel } else { 0.0 };
+                            let tot_okt = (key_okt + env_okt).clamp(-8.0, 8.0);
+                            if !st.cache_fc_okt.is_finite() || (tot_okt - st.cache_fc_okt).abs() > 1e-7 {
+                                st.cache_fc_okt = tot_okt;
+                                st.cache_fc_mul = exp2_schnell(tot_okt);
+                            }
+                            let fc = (g_cutoff[0] * st.cache_fc_mul).clamp(20.0, 20_000.0);
+                            if ist_mono {
+                                st.filter.prozess_mono_konst(&mut b_sig_l[slot][..m_play], filter_typ, fc, reso_p, drive_p, sr);
+                            } else {
+                                st.filter.prozess_stereo_konst(
+                                    &mut b_sig_l[slot][..m_play],
+                                    &mut b_sig_r[slot][..m_play],
+                                    filter_typ,
+                                    fc,
+                                    reso_p,
+                                    drive_p,
+                                    sr,
+                                );
+                            }
+                        } else {
+                            let env_scale = self.param.filter_env_tiefe * 5.0 * f_vel;
+                            if !hat_filter_env && !hat_mod_cut {
+                                let tot_okt = key_okt.clamp(-8.0, 8.0);
+                                if !st.cache_fc_okt.is_finite() || (tot_okt - st.cache_fc_okt).abs() > 1e-7 {
+                                    st.cache_fc_okt = tot_okt;
+                                    st.cache_fc_mul = exp2_schnell(tot_okt);
+                                }
+                                let mul = st.cache_fc_mul;
+                                for i in 0..m_play {
+                                    b_fc_buf[slot][i] = (g_cutoff[i] * mul).clamp(20.0, 20_000.0);
+                                }
+                            } else {
+                                if !hat_mod_cut {
+                                    for i in 0..m_play {
+                                        okt_buf[i] = key_okt + f_env_buf[i] * env_scale;
+                                    }
+                                } else if !hat_filter_env {
+                                    for i in 0..m_play {
+                                        okt_buf[i] = key_okt + mod_cutoff[i];
+                                    }
+                                } else {
+                                    for i in 0..m_play {
+                                        okt_buf[i] = key_okt + f_env_buf[i] * env_scale + mod_cutoff[i];
+                                    }
+                                }
+                                fc_aus_oktaven_stueck(&g_cutoff[..m_play], &okt_buf[..m_play], &mut b_fc_buf[slot][..m_play]);
+                            }
+                            let reso_var = if hat_mod_reso {
+                                for i in 0..m_play {
+                                    reso_buf[i] = (reso_p + mod_reso[i]).clamp(0.0, 1.0);
+                                }
+                                Some(&reso_buf[..m_play])
+                            } else {
+                                None
+                            };
+                            let drive_var = if hat_mod_drv {
+                                for i in 0..m_play {
+                                    drive_buf[i] = (drive_p + mod_drive[i]).clamp(0.0, 1.0);
+                                }
+                                Some(&drive_buf[..m_play])
+                            } else {
+                                None
+                            };
+                            if ist_mono {
+                                st.filter.prozess_mono_mod(
+                                    &mut b_sig_l[slot][..m_play],
+                                    filter_typ,
+                                    &b_fc_buf[slot][..m_play],
+                                    reso_p,
+                                    reso_var,
+                                    drive_p,
+                                    drive_var,
+                                    sr,
+                                );
+                            } else {
+                                st.filter.prozess_stereo_mod(
+                                    &mut b_sig_l[slot][..m_play],
+                                    &mut b_sig_r[slot][..m_play],
+                                    filter_typ,
+                                    &b_fc_buf[slot][..m_play],
+                                    reso_p,
+                                    reso_var,
+                                    drive_p,
+                                    drive_var,
+                                    sr,
+                                );
+                            }
+                        }
+                    }
+
+                    // --- Einzelstimmen-Stufe 4: Amp, Pan & Akkumulation ---
+                    if !hat_mod_amp && !hat_mod_pan {
+                        if !st.cache_amp_db.is_finite() || (vel_db - st.cache_amp_db).abs() > 1e-6 {
+                            st.cache_amp_db = vel_db;
+                            st.cache_amp_mul = (vel_db * (std::f64::consts::LN_10 / 20.0)).exp();
+                        }
+                        let amp_mul = st.cache_amp_mul;
+                        if ist_mono {
+                            for i in 0..m_play {
+                                let s = b_sig_l[slot][i] * (b_a_env[slot][i] * amp_mul * g_pegel[i]);
+                                akk_l[i] += s * g_pan_l[i];
+                                akk_r[i] += s * g_pan_r[i];
+                            }
+                            if amp_beendet || sample_beendet {
+                                st.aktiv = false;
+                                st.letztes_l = 0.0;
+                                st.letztes_r = 0.0;
+                            } else {
+                                let last = m_play - 1;
+                                let s = b_sig_l[slot][last] * (b_a_env[slot][last] * amp_mul * g_pegel[last]);
+                                st.letztes_l = s * g_pan_l[last];
+                                st.letztes_r = s * g_pan_r[last];
+                            }
+                        } else {
+                            for i in 0..m_play {
+                                let g = b_a_env[slot][i] * amp_mul * g_pegel[i];
+                                akk_l[i] += b_sig_l[slot][i] * (g * g_pan_l[i]);
+                                akk_r[i] += b_sig_r[slot][i] * (g * g_pan_r[i]);
+                            }
+                            if amp_beendet || sample_beendet {
+                                st.aktiv = false;
+                                st.letztes_l = 0.0;
+                                st.letztes_r = 0.0;
+                            } else {
+                                let last = m_play - 1;
+                                let g = b_a_env[slot][last] * amp_mul * g_pegel[last];
+                                st.letztes_l = b_sig_l[slot][last] * (g * g_pan_l[last]);
+                                st.letztes_r = b_sig_r[slot][last] * (g * g_pan_r[last]);
+                            }
+                        }
+                    } else {
+                        let mut out_l = 0.0f64;
+                        let mut out_r = 0.0f64;
+                        for i in 0..m_play {
+                            let tot_db = vel_db + if hat_mod_amp { mod_amp[i] } else { 0.0 };
+                            if !st.cache_amp_db.is_finite() || (tot_db - st.cache_amp_db).abs() > 1e-6 {
+                                st.cache_amp_db = tot_db;
+                                st.cache_amp_mul = exp2_schnell(tot_db * (std::f64::consts::LOG2_10 / 20.0));
+                            }
+                            let amp_gain = b_a_env[slot][i] * st.cache_amp_mul * g_pegel[i];
+                            let m_pan = if hat_mod_pan { mod_pan[i] } else { 0.0 };
+                            let (pl, pr) = if m_pan.abs() > 1e-6 {
+                                let pan = (g_pan[i] + m_pan).clamp(-1.0, 1.0);
+                                let w = (pan + 1.0) * 0.5 * FRAC_PI_2;
+                                (w.cos() * std::f64::consts::SQRT_2 * amp_gain, w.sin() * std::f64::consts::SQRT_2 * amp_gain)
+                            } else {
+                                (g_pan_l[i] * amp_gain, g_pan_r[i] * amp_gain)
+                            };
+                            let sl = b_sig_l[slot][i];
+                            let sr_v = if ist_mono { sl } else { b_sig_r[slot][i] };
+                            out_l = sl * pl;
+                            out_r = sr_v * pr;
+                            akk_l[i] += out_l;
+                            akk_r[i] += out_r;
+                        }
+                        if amp_beendet || sample_beendet {
                             st.aktiv = false;
                             st.letztes_l = 0.0;
                             st.letztes_r = 0.0;
-                            break;
+                        } else {
+                            st.letztes_l = out_l;
+                            st.letztes_r = out_r;
+                        }
+                    }
+                }
+
+                // Restliche 1..(batch_ziel-1) gebatchte Stimmen ausspülen
+                for k in 0..b_len {
+                    let st = &mut self.stimmen[b_idx[k]];
+                    if ist_mono {
+                        if b_fc_konst[k] {
+                            st.filter.prozess_mono_konst(&mut b_sig_l[k][..m], filter_typ, b_fc_val[k], reso_p, drive_p, sr);
+                        } else {
+                            st.filter.prozess_mono_mod(&mut b_sig_l[k][..m], filter_typ, &b_fc_buf[k][..m], reso_p, None, drive_p, None, sr);
+                        }
+                        let amp_mul = b_amp[k];
+                        for i in 0..m {
+                            let s = b_sig_l[k][i] * (b_a_env[k][i] * amp_mul * g_pegel[i]);
+                            akk_l[i] += s * g_pan_l[i];
+                            akk_r[i] += s * g_pan_r[i];
+                        }
+                        if b_beendet[k] {
+                            st.aktiv = false;
+                            st.letztes_l = 0.0;
+                            st.letztes_r = 0.0;
+                        } else {
+                            let last = m - 1;
+                            let s = b_sig_l[k][last] * (b_a_env[k][last] * amp_mul * g_pegel[last]);
+                            st.letztes_l = s * g_pan_l[last];
+                            st.letztes_r = s * g_pan_r[last];
+                        }
+                    } else {
+                        if b_fc_konst[k] {
+                            st.filter.prozess_stereo_konst(&mut b_sig_l[k][..m], &mut b_sig_r[k][..m], filter_typ, b_fc_val[k], reso_p, drive_p, sr);
+                        } else {
+                            st.filter.prozess_stereo_mod(
+                                &mut b_sig_l[k][..m],
+                                &mut b_sig_r[k][..m],
+                                filter_typ,
+                                &b_fc_buf[k][..m],
+                                reso_p,
+                                None,
+                                drive_p,
+                                None,
+                                sr,
+                            );
+                        }
+                        let amp_mul = b_amp[k];
+                        for i in 0..m {
+                            let g = b_a_env[k][i] * amp_mul * g_pegel[i];
+                            akk_l[i] += b_sig_l[k][i] * (g * g_pan_l[i]);
+                            akk_r[i] += b_sig_r[k][i] * (g * g_pan_r[i]);
+                        }
+                        if b_beendet[k] {
+                            st.aktiv = false;
+                            st.letztes_l = 0.0;
+                            st.letztes_r = 0.0;
+                        } else {
+                            let last = m - 1;
+                            let g = b_a_env[k][last] * amp_mul * g_pegel[last];
+                            st.letztes_l = b_sig_l[k][last] * (g * g_pan_l[last]);
+                            st.letztes_r = b_sig_r[k][last] * (g * g_pan_r[last]);
                         }
                     }
                 }
