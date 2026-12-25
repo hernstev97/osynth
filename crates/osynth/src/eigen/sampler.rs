@@ -226,11 +226,12 @@ pub fn mithoeren_setzen(ctx: &egui::Context, plugin_id: &str, an: bool) {
     });
 }
 
-/// Projektwechsel: alle flüchtigen UI-Zustände (Mithören, Ablagezonen, Cache) zurücksetzen.
+/// Projektwechsel: alle flüchtigen UI-Zustände (Mithören, Ablagezonen, WellenCache) zurücksetzen.
 pub fn zuruecksetzen(ctx: &egui::Context) {
     ctx.data_mut(|d| {
         d.remove_temp::<SamplerAblagen>(ablagen_id());
         d.remove_temp::<Vec<SamplerAktion>>(aktionen_id());
+        d.remove_temp::<Arc<Mutex<WellenCache>>>(cache_id());
     });
 }
 
@@ -373,14 +374,11 @@ fn wellenform_laden(ctx: &egui::Context, inhalt: &Inhalt, pfad: impl FnOnce() ->
             let tx = c.tx.clone();
             let key = inhalt.clone();
             let ctx2 = ctx.clone();
-            std::thread::Builder::new()
-                .name("osynth-sampler-wf".into())
-                .spawn(move || {
-                    let erg = datei_zu_stereo(&p);
-                    let _ = tx.send((key, erg));
-                    ctx2.request_repaint();
-                })
-                .ok();
+            crate::wellenform::im_hintergrund_rechnen(move || {
+                let erg = datei_zu_stereo(&p);
+                let _ = tx.send((key, erg));
+                ctx2.request_repaint();
+            });
             None
         }
     }
@@ -398,9 +396,518 @@ pub fn datei_zu_pcm(pfad: &Path) -> Result<(u32, Vec<f32>, Vec<f32>), String> {
     symphonia_zu_pcm(pfad)
 }
 
-fn datei_zu_stereo(pfad: &Path) -> Result<StereoUebersicht, String> {
-    let (rate, l, r) = datei_zu_pcm(pfad)?;
-    Ok(StereoUebersicht::aus_pcm(rate, &l, &r))
+/// Stereo-Wellenform-Übersicht gestreamt in O(1) Speicher (max. ~64 KB statt vollem PCM) berechnen.
+pub fn datei_zu_stereo(pfad: &Path) -> Result<StereoUebersicht, String> {
+    let ist_wav = pfad
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("wav") || e.eq_ignore_ascii_case("wave"));
+    if ist_wav && let Ok(u) = wav_zu_stereo_stream(pfad) {
+        return Ok(u);
+    }
+    symphonia_zu_stereo_stream(pfad)
+}
+
+/// Gestreamter Min/Max-Sammler für beliebige Dateilängen (konstanter Speicherbedarf ~64 KB).
+struct StereoSammler {
+    min_l: Vec<f32>,
+    max_l: Vec<f32>,
+    min_r: Vec<f32>,
+    max_r: Vec<f32>,
+    cur_min_l: f32,
+    cur_max_l: f32,
+    cur_min_r: f32,
+    cur_max_r: f32,
+    im_bin: u64,
+    frames_je_bin: u64,
+    frames: u64,
+    stereo: bool,
+}
+
+impl StereoSammler {
+    fn neu() -> Self {
+        let cap = WELLEN_BINS * 2;
+        StereoSammler {
+            min_l: Vec::with_capacity(cap),
+            max_l: Vec::with_capacity(cap),
+            min_r: Vec::with_capacity(cap),
+            max_r: Vec::with_capacity(cap),
+            cur_min_l: 0.0,
+            cur_max_l: 0.0,
+            cur_min_r: 0.0,
+            cur_max_r: 0.0,
+            im_bin: 0,
+            frames_je_bin: 1,
+            frames: 0,
+            stereo: false,
+        }
+    }
+
+    #[inline]
+    fn frame(&mut self, l: f32, r: f32) {
+        if !self.stereo && (l - r).abs() > 1e-5 {
+            self.stereo = true;
+        }
+        self.cur_min_l = self.cur_min_l.min(l);
+        self.cur_max_l = self.cur_max_l.max(l);
+        self.cur_min_r = self.cur_min_r.min(r);
+        self.cur_max_r = self.cur_max_r.max(r);
+        self.im_bin += 1;
+        self.frames += 1;
+        if self.im_bin == self.frames_je_bin {
+            self.abschliessen();
+        }
+    }
+
+    fn abschliessen(&mut self) {
+        if self.im_bin == 0 {
+            return;
+        }
+        self.min_l.push(self.cur_min_l.min(0.0));
+        self.max_l.push(self.cur_max_l.max(0.0));
+        self.min_r.push(self.cur_min_r.min(0.0));
+        self.max_r.push(self.cur_max_r.max(0.0));
+        self.cur_min_l = 0.0;
+        self.cur_max_l = 0.0;
+        self.cur_min_r = 0.0;
+        self.cur_max_r = 0.0;
+        self.im_bin = 0;
+        if self.min_l.len() >= WELLEN_BINS * 2 {
+            let neu = self.min_l.len() / 2;
+            for i in 0..neu {
+                let a = i * 2;
+                let b = a + 1;
+                self.min_l[i] = self.min_l[a].min(self.min_l[b]);
+                self.max_l[i] = self.max_l[a].max(self.max_l[b]);
+                self.min_r[i] = self.min_r[a].min(self.min_r[b]);
+                self.max_r[i] = self.max_r[a].max(self.max_r[b]);
+            }
+            self.min_l.truncate(neu);
+            self.max_l.truncate(neu);
+            self.min_r.truncate(neu);
+            self.max_r.truncate(neu);
+            self.frames_je_bin *= 2;
+        }
+    }
+
+    fn fertig(mut self, abtastrate: u32) -> StereoUebersicht {
+        self.abschliessen();
+        let n = self.min_l.len();
+        if self.frames == 0 || n == 0 {
+            return StereoUebersicht {
+                abtastrate: abtastrate.max(1),
+                frames: 0,
+                stereo: false,
+                min_l: Vec::new(),
+                max_l: Vec::new(),
+                min_r: Vec::new(),
+                max_r: Vec::new(),
+            };
+        }
+        let bins = WELLEN_BINS.min(self.frames as usize).min(n).max(1);
+        if bins == n {
+            return StereoUebersicht {
+                abtastrate: abtastrate.max(1),
+                frames: self.frames,
+                stereo: self.stereo,
+                min_l: self.min_l,
+                max_l: self.max_l,
+                min_r: self.min_r,
+                max_r: self.max_r,
+            };
+        }
+        let mut min_l = vec![0.0f32; bins];
+        let mut max_l = vec![0.0f32; bins];
+        let mut min_r = vec![0.0f32; bins];
+        let mut max_r = vec![0.0f32; bins];
+        for b in 0..bins {
+            let a = (b * n) / bins;
+            let e = (((b + 1) * n) / bins).max(a + 1).min(n);
+            let (mut lo_l, mut hi_l) = (0.0f32, 0.0f32);
+            let (mut lo_r, mut hi_r) = (0.0f32, 0.0f32);
+            for i in a..e {
+                lo_l = lo_l.min(self.min_l[i]);
+                hi_l = hi_l.max(self.max_l[i]);
+                lo_r = lo_r.min(self.min_r[i]);
+                hi_r = hi_r.max(self.max_r[i]);
+            }
+            min_l[b] = lo_l;
+            max_l[b] = hi_l;
+            min_r[b] = lo_r;
+            max_r[b] = hi_r;
+        }
+        StereoUebersicht { abtastrate: abtastrate.max(1), frames: self.frames, stereo: self.stereo, min_l, max_l, min_r, max_r }
+    }
+}
+
+fn wav_zu_stereo_stream(pfad: &Path) -> Result<StereoUebersicht, String> {
+    use std::io::Read;
+    let datei = std::fs::File::open(pfad).map_err(|e| format!("{}: {e}", pfad.display()))?;
+    let buf = std::io::BufReader::with_capacity(64 * 1024, datei);
+    let mut r = hound::WavReader::new(buf).map_err(|e| format!("{}: {e}", pfad.display()))?;
+    let spec = r.spec();
+    if spec.sample_rate == 0 || spec.sample_rate > MAX_AUDIO_SAMPLE_RATE {
+        return Err(format!("{}: Abtastrate {} Hz außerhalb des gültigen Bereichs", pfad.display(), spec.sample_rate));
+    }
+    let k = spec.channels as usize;
+    if k == 0 || k > MAX_AUDIO_CHANNELS {
+        return Err(format!("{}: Kanalanzahl {k} außerhalb des gültigen Bereichs", pfad.display()));
+    }
+    let erwartet = (r.len() as usize) / k;
+    if erwartet == 0 {
+        return Err(format!("{}: keine Samples", pfad.display()));
+    }
+    if erwartet > MAX_AUDIO_FRAMES {
+        return Err(format!("{}: Sample überschreitet das Limit von {MAX_AUDIO_FRAMES} Frames", pfad.display()));
+    }
+    let bins = WELLEN_BINS.min(erwartet).max(1);
+    let mut min_l = vec![0.0f32; bins];
+    let mut max_l = vec![0.0f32; bins];
+    let mut min_r = vec![0.0f32; bins];
+    let mut max_r = vec![0.0f32; bins];
+    let mut stereo = false;
+    let mut frames_gelesen = 0usize;
+
+    match (spec.sample_format, spec.bits_per_sample) {
+        (hound::SampleFormat::Int, 16) => {
+            // Direktes Block-Lesen ab Beginn der `data`-Payload (hound positioniert genau dort):
+            // 64-KB-Blöcke statt 11M Einzel-`read_exact`-Aufrufen, ~20x schneller und ~64 KB RAM.
+            let mut inner = r.into_inner();
+            let bpf = 2 * k;
+            let buf_len = (64 * 1024 / bpf).max(1) * bpf;
+            let mut roh = vec![0u8; buf_len];
+            let mut carry = 0usize;
+            let mut b = 0usize;
+            let mut bin_ende = ((b + 1) * erwartet) / bins;
+            let (mut lo_l, mut hi_l, mut lo_r, mut hi_r) = (0i16, 0i16, 0i16, 0i16);
+            let skala = 1.0f32 / 32768.0;
+            while frames_gelesen < erwartet {
+                let rest_bytes = (erwartet - frames_gelesen).saturating_mul(bpf);
+                let lesen_max = (buf_len - carry).min(rest_bytes.saturating_sub(carry));
+                if lesen_max == 0 {
+                    break;
+                }
+                let n = inner.read(&mut roh[carry..carry + lesen_max]).map_err(|e| e.to_string())?;
+                if n == 0 {
+                    break;
+                }
+                let gesamt = carry + n;
+                let volle = gesamt / bpf;
+                let ende_bytes = volle * bpf;
+                if k == 2 {
+                    for fr in roh[..ende_bytes].chunks_exact(4) {
+                        let vl = i16::from_le_bytes([fr[0], fr[1]]);
+                        let vr = i16::from_le_bytes([fr[2], fr[3]]);
+                        if vl != vr {
+                            stereo = true;
+                        }
+                        if vl < lo_l { lo_l = vl; }
+                        if vl > hi_l { hi_l = vl; }
+                        if vr < lo_r { lo_r = vr; }
+                        if vr > hi_r { hi_r = vr; }
+                        frames_gelesen += 1;
+                        if frames_gelesen >= bin_ende {
+                            min_l[b] = lo_l as f32 * skala;
+                            max_l[b] = hi_l as f32 * skala;
+                            min_r[b] = lo_r as f32 * skala;
+                            max_r[b] = hi_r as f32 * skala;
+                            lo_l = 0;
+                            hi_l = 0;
+                            lo_r = 0;
+                            hi_r = 0;
+                            if b + 1 < bins {
+                                b += 1;
+                                bin_ende = (((b + 1) * erwartet) / bins).max(frames_gelesen + 1).min(erwartet);
+                            }
+                        }
+                    }
+                } else {
+                    for fr in roh[..ende_bytes].chunks_exact(bpf) {
+                        let vl = i16::from_le_bytes([fr[0], fr[1]]);
+                        let vr = if k >= 2 { i16::from_le_bytes([fr[2], fr[3]]) } else { vl };
+                        if vl != vr {
+                            stereo = true;
+                        }
+                        if vl < lo_l { lo_l = vl; }
+                        if vl > hi_l { hi_l = vl; }
+                        if vr < lo_r { lo_r = vr; }
+                        if vr > hi_r { hi_r = vr; }
+                        frames_gelesen += 1;
+                        if frames_gelesen >= bin_ende {
+                            min_l[b] = lo_l as f32 * skala;
+                            max_l[b] = hi_l as f32 * skala;
+                            min_r[b] = lo_r as f32 * skala;
+                            max_r[b] = hi_r as f32 * skala;
+                            lo_l = 0;
+                            hi_l = 0;
+                            lo_r = 0;
+                            hi_r = 0;
+                            if b + 1 < bins {
+                                b += 1;
+                                bin_ende = (((b + 1) * erwartet) / bins).max(frames_gelesen + 1).min(erwartet);
+                            }
+                        }
+                    }
+                }
+                carry = gesamt - ende_bytes;
+                if carry > 0 {
+                    roh.copy_within(ende_bytes..gesamt, 0);
+                }
+            }
+        }
+        (hound::SampleFormat::Float, 32) => {
+            let mut inner = r.into_inner();
+            let bpf = 4 * k;
+            let buf_len = (64 * 1024 / bpf).max(1) * bpf;
+            let mut roh = vec![0u8; buf_len];
+            let mut carry = 0usize;
+            let mut b = 0usize;
+            let mut bin_ende = ((b + 1) * erwartet) / bins;
+            let (mut lo_l, mut hi_l, mut lo_r, mut hi_r) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+            while frames_gelesen < erwartet {
+                let rest_bytes = (erwartet - frames_gelesen).saturating_mul(bpf);
+                let lesen_max = (buf_len - carry).min(rest_bytes.saturating_sub(carry));
+                if lesen_max == 0 {
+                    break;
+                }
+                let n = inner.read(&mut roh[carry..carry + lesen_max]).map_err(|e| e.to_string())?;
+                if n == 0 {
+                    break;
+                }
+                let gesamt = carry + n;
+                let volle = gesamt / bpf;
+                let ende_bytes = volle * bpf;
+                for fr in roh[..ende_bytes].chunks_exact(bpf) {
+                    let vl = f32::from_le_bytes([fr[0], fr[1], fr[2], fr[3]]);
+                    let vr = if k >= 2 { f32::from_le_bytes([fr[4], fr[5], fr[6], fr[7]]) } else { vl };
+                    if !stereo && (vl - vr).abs() > 1e-5 {
+                        stereo = true;
+                    }
+                    lo_l = lo_l.min(vl);
+                    hi_l = hi_l.max(vl);
+                    lo_r = lo_r.min(vr);
+                    hi_r = hi_r.max(vr);
+                    frames_gelesen += 1;
+                    if frames_gelesen >= bin_ende {
+                        min_l[b] = lo_l;
+                        max_l[b] = hi_l;
+                        min_r[b] = lo_r;
+                        max_r[b] = hi_r;
+                        lo_l = 0.0;
+                        hi_l = 0.0;
+                        lo_r = 0.0;
+                        hi_r = 0.0;
+                        if b + 1 < bins {
+                            b += 1;
+                            bin_ende = (((b + 1) * erwartet) / bins).max(frames_gelesen + 1).min(erwartet);
+                        }
+                    }
+                }
+                carry = gesamt - ende_bytes;
+                if carry > 0 {
+                    roh.copy_within(ende_bytes..gesamt, 0);
+                }
+            }
+        }
+        (hound::SampleFormat::Float, _) => {
+            let mut it = r.samples::<f32>();
+            let mut b = 0usize;
+            let mut bin_ende = ((b + 1) * erwartet) / bins;
+            let (mut lo_l, mut hi_l, mut lo_r, mut hi_r) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+            'outerf: while frames_gelesen < erwartet {
+                let Some(sl) = it.next() else { break };
+                let vl = sl.map_err(|e| e.to_string())?;
+                let vr = if k >= 2 {
+                    match it.next() {
+                        Some(sr) => sr.map_err(|e| e.to_string())?,
+                        None => break 'outerf,
+                    }
+                } else {
+                    vl
+                };
+                for _ in 2..k {
+                    if it.next().transpose().map_err(|e| e.to_string())?.is_none() {
+                        break 'outerf;
+                    }
+                }
+                if !stereo && (vl - vr).abs() > 1e-5 {
+                    stereo = true;
+                }
+                lo_l = lo_l.min(vl);
+                hi_l = hi_l.max(vl);
+                lo_r = lo_r.min(vr);
+                hi_r = hi_r.max(vr);
+                frames_gelesen += 1;
+                if frames_gelesen >= bin_ende {
+                    min_l[b] = lo_l;
+                    max_l[b] = hi_l;
+                    min_r[b] = lo_r;
+                    max_r[b] = hi_r;
+                    lo_l = 0.0;
+                    hi_l = 0.0;
+                    lo_r = 0.0;
+                    hi_r = 0.0;
+                    if b + 1 < bins {
+                        b += 1;
+                        bin_ende = (((b + 1) * erwartet) / bins).max(frames_gelesen + 1).min(erwartet);
+                    }
+                }
+            }
+        }
+        (hound::SampleFormat::Int, bits) => {
+            if bits == 0 || bits > 32 {
+                return Err(format!("{}: ungültige Bittiefe {bits} Bit", pfad.display()));
+            }
+            let skala = 1.0f32 / (1u64 << (bits - 1)) as f32;
+            let mut it = r.samples::<i32>();
+            let mut b = 0usize;
+            let mut bin_ende = ((b + 1) * erwartet) / bins;
+            let (mut lo_l, mut hi_l, mut lo_r, mut hi_r) = (0i32, 0i32, 0i32, 0i32);
+            'outeri: while frames_gelesen < erwartet {
+                let Some(sl) = it.next() else { break };
+                let vl = sl.map_err(|e| e.to_string())?;
+                let vr = if k >= 2 {
+                    match it.next() {
+                        Some(sr) => sr.map_err(|e| e.to_string())?,
+                        None => break 'outeri,
+                    }
+                } else {
+                    vl
+                };
+                for _ in 2..k {
+                    if it.next().transpose().map_err(|e| e.to_string())?.is_none() {
+                        break 'outeri;
+                    }
+                }
+                if !stereo && ((vl as f32 - vr as f32) * skala).abs() > 1e-5 {
+                    stereo = true;
+                }
+                if vl < lo_l { lo_l = vl; }
+                if vl > hi_l { hi_l = vl; }
+                if vr < lo_r { lo_r = vr; }
+                if vr > hi_r { hi_r = vr; }
+                frames_gelesen += 1;
+                if frames_gelesen >= bin_ende {
+                    min_l[b] = lo_l as f32 * skala;
+                    max_l[b] = hi_l as f32 * skala;
+                    min_r[b] = lo_r as f32 * skala;
+                    max_r[b] = hi_r as f32 * skala;
+                    lo_l = 0;
+                    hi_l = 0;
+                    lo_r = 0;
+                    hi_r = 0;
+                    if b + 1 < bins {
+                        b += 1;
+                        bin_ende = (((b + 1) * erwartet) / bins).max(frames_gelesen + 1).min(erwartet);
+                    }
+                }
+            }
+        }
+    }
+    if frames_gelesen == 0 {
+        return Err(format!("{}: keine Samples", pfad.display()));
+    }
+    if frames_gelesen != erwartet {
+        // Abgeschnittene/unvollständige WAV-Datei: über generischen Streaming-Sammler exakt berechnen
+        return symphonia_zu_stereo_stream(pfad);
+    }
+    Ok(StereoUebersicht {
+        abtastrate: spec.sample_rate.max(1),
+        frames: frames_gelesen as u64,
+        stereo,
+        min_l,
+        max_l,
+        min_r,
+        max_r,
+    })
+}
+
+fn symphonia_zu_stereo_stream(pfad: &Path) -> Result<StereoUebersicht, String> {
+    use symphonia::core::audio::SampleBuffer;
+    use symphonia::core::codecs::{CODEC_TYPE_NULL, DecoderOptions};
+    use symphonia::core::errors::Error;
+    use symphonia::core::formats::FormatOptions;
+    use symphonia::core::io::MediaSourceStream;
+    use symphonia::core::meta::MetadataOptions;
+    use symphonia::core::probe::Hint;
+
+    let datei = std::fs::File::open(pfad).map_err(|e| format!("{}: {e}", pfad.display()))?;
+    let mss = MediaSourceStream::new(Box::new(datei), Default::default());
+    let mut hint = Hint::new();
+    if let Some(ext) = pfad.extension().and_then(|e| e.to_str()) {
+        hint.with_extension(ext);
+    }
+    let probe = symphonia::default::get_probe()
+        .format(&hint, mss, &FormatOptions::default(), &MetadataOptions::default())
+        .map_err(|e| format!("{}: Format nicht erkannt ({e})", pfad.display()))?;
+    let mut format = probe.format;
+    let spur = format
+        .tracks()
+        .iter()
+        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+        .ok_or_else(|| format!("{}: keine Audiospur", pfad.display()))?;
+    let spur_id = spur.id;
+    let mut rate = spur.codec_params.sample_rate.unwrap_or(48_000);
+    if rate == 0 || rate > MAX_AUDIO_SAMPLE_RATE {
+        return Err(format!("{}: Abtastrate {rate} Hz außerhalb des gültigen Bereichs", pfad.display()));
+    }
+    if let Some(ch) = spur.codec_params.channels {
+        let k = ch.count();
+        if k == 0 || k > MAX_AUDIO_CHANNELS {
+            return Err(format!("{}: Kanalanzahl {k} außerhalb des gültigen Bereichs", pfad.display()));
+        }
+    }
+    if let Some(n_frames) = spur.codec_params.n_frames
+        && n_frames > MAX_AUDIO_FRAMES as u64
+    {
+        return Err(format!("{}: Sample überschreitet das Limit von {MAX_AUDIO_FRAMES} Frames", pfad.display()));
+    }
+    let mut dec = symphonia::default::get_codecs()
+        .make(&spur.codec_params, &DecoderOptions::default())
+        .map_err(|e| format!("{}: Codec ({e})", pfad.display()))?;
+    let mut sammler = StereoSammler::neu();
+    let mut puf: Option<SampleBuffer<f32>> = None;
+    loop {
+        let paket = match format.next_packet() {
+            Ok(p) => p,
+            Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(Error::ResetRequired) => break,
+            Err(e) => return Err(format!("{}: {e}", pfad.display())),
+        };
+        if paket.track_id() != spur_id {
+            continue;
+        }
+        match dec.decode(&paket) {
+            Ok(b) => {
+                let spec = *b.spec();
+                rate = spec.rate;
+                if rate == 0 || rate > MAX_AUDIO_SAMPLE_RATE {
+                    return Err(format!("{}: Abtastrate {rate} Hz außerhalb des gültigen Bereichs", pfad.display()));
+                }
+                let k = spec.channels.count();
+                if k == 0 || k > MAX_AUDIO_CHANNELS {
+                    return Err(format!("{}: Kanalanzahl {k} außerhalb des gültigen Bereichs", pfad.display()));
+                }
+                let sb = sample_puffer_bereiten(&mut puf, &b, k)?;
+                sb.copy_interleaved_ref(b);
+                let frames_neu = sb.samples().len() / k;
+                if sammler.frames.saturating_add(frames_neu as u64) > MAX_AUDIO_FRAMES as u64 {
+                    return Err(format!("{}: Sample überschreitet das Limit von {MAX_AUDIO_FRAMES} Frames", pfad.display()));
+                }
+                for frame in sb.samples().chunks_exact(k) {
+                    let l = frame[0];
+                    let r = if k >= 2 { frame[1] } else { l };
+                    sammler.frame(l, r);
+                }
+            }
+            Err(Error::DecodeError(_)) => continue,
+            Err(e) => return Err(format!("{}: {e}", pfad.display())),
+        }
+    }
+    if sammler.frames == 0 {
+        return Err(format!("{}: keine Samples", pfad.display()));
+    }
+    Ok(sammler.fertig(rate.max(1)))
 }
 
 const MAX_AUDIO_SAMPLE_RATE: u32 = 768_000;
@@ -3188,5 +3695,70 @@ mod decoder_sicherheit_tests {
         crate::testaudio::flac(&p, 48_000, 12_288, crate::testaudio::sinus(48_000, 440.0, 0.25));
         assert!(symphonia_zu_pcm_mit_grenze(&p, 8_192).is_err());
         assert!(symphonia_zu_pcm_mit_grenze(&p, 12_288).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn datei_zu_stereo_streaming_entspricht_aus_pcm() {
+        let tmp = tempfile::tempdir().unwrap();
+        // 1) 16-Bit Stereo WAV
+        let p16 = tmp.path().join("stereo16.wav");
+        let spec16 = hound::WavSpec { channels: 2, sample_rate: 48_000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+        {
+            let mut w = hound::WavWriter::create(&p16, spec16).unwrap();
+            for i in 0..10_000usize {
+                let l = (((i * 7) % 500) as i32 - 250) * 120;
+                let r = (((i * 11) % 400) as i32 - 200) * 140;
+                w.write_sample(l as i16).unwrap();
+                w.write_sample(r as i16).unwrap();
+            }
+            w.finalize().unwrap();
+        }
+        let (rate, l, r) = datei_zu_pcm(&p16).unwrap();
+        let ref_u = StereoUebersicht::aus_pcm(rate, &l, &r);
+        let str_u = datei_zu_stereo(&p16).unwrap();
+        assert_eq!(str_u.abtastrate, ref_u.abtastrate);
+        assert_eq!(str_u.frames, ref_u.frames);
+        assert_eq!(str_u.stereo, ref_u.stereo);
+        assert_eq!(str_u.min_l, ref_u.min_l);
+        assert_eq!(str_u.max_l, ref_u.max_l);
+        assert_eq!(str_u.min_r, ref_u.min_r);
+        assert_eq!(str_u.max_r, ref_u.max_r);
+
+        // 2) 32-Bit Float Stereo WAV
+        let pf = tmp.path().join("stereo32f.wav");
+        let specf = hound::WavSpec { channels: 2, sample_rate: 44_100, bits_per_sample: 32, sample_format: hound::SampleFormat::Float };
+        {
+            let mut w = hound::WavWriter::create(&pf, specf).unwrap();
+            for i in 0..8_192usize {
+                let t = i as f32 / 44_100.0;
+                w.write_sample((t * 440.0).sin() * 0.7).unwrap();
+                w.write_sample((t * 880.0).cos() * 0.4).unwrap();
+            }
+            w.finalize().unwrap();
+        }
+        let (rate_f, lf, rf) = datei_zu_pcm(&pf).unwrap();
+        let ref_f = StereoUebersicht::aus_pcm(rate_f, &lf, &rf);
+        let str_f = datei_zu_stereo(&pf).unwrap();
+        assert_eq!(str_f.frames, ref_f.frames);
+        assert_eq!(str_f.stereo, ref_f.stereo);
+        assert_eq!(str_f.min_l, ref_f.min_l);
+        assert_eq!(str_f.max_r, ref_f.max_r);
+    }
+
+    #[test]
+    fn zuruecksetzen_leert_wellencache() {
+        let ctx = egui::Context::default();
+        let inhalt = Inhalt::von_bytes(b"sampler-cache-test");
+        uebersicht_eintragen(&ctx, inhalt.clone(), &[0.0, 0.5], &[0.0, -0.5], 48_000);
+        let c1 = cache_holen(&ctx);
+        assert!(c1.lock().unwrap().eintraege.contains_key(&inhalt));
+        zuruecksetzen(&ctx);
+        let c2 = cache_holen(&ctx);
+        assert!(!c2.lock().unwrap().eintraege.contains_key(&inhalt));
     }
 }

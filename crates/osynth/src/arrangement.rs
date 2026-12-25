@@ -18,7 +18,9 @@ use eframe::egui::{
 };
 use osynth_engine::{Befehl, Status};
 use osynth_modell::{Clip, ClipInhalt, Marker, Projekt, SampleVerweis, SpurArt, Takte, neue_id};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 mod automation;
 pub mod marquee;
@@ -325,12 +327,14 @@ impl Arrangement {
         // Unterspuren der Automation (OSY-21) stehen unter den Clips jeder Spur
         let (auto, vz) = (&self.auto, self.v_zoom);
         let gewaehlt = d.auswahl.spur.as_deref().or(d.auswahl.bus.as_deref());
+        let uebersicht = crate::spuren::SpurUebersicht::bauen(d.projekt);
         let mut hoehen: Vec<(f32, f32)> = d
             .projekt
             .spuren
             .iter()
-            .map(|s| {
-                if !d.projekt.spur_im_arrangement_sichtbar(&s.id) {
+            .enumerate()
+            .map(|(i, s)| {
+                if !uebersicht.sichtbar_arr[i] {
                     (0.0, 0.0)
                 } else {
                     let uh = if s.ist_ordner_stapel() { 0.0 } else { auto.hoehe(&s.kanal, vz, gewaehlt == Some(s.id.as_str())) };
@@ -380,8 +384,8 @@ impl Arrangement {
         self.eingabe_scrollen(ui, flaeche_r.union(koepfe_r), spuren_r, d.projekt);
         self.lineal(ui, lineal_r, d.projekt, d.status, d.aktionen);
         self.aufnahme = d.aufnahme;
-        self.spuren(ui, spuren_r, ppp, d.projekt, d.status, d.auswahl, d.aktionen, d.wellen, d.sample_pfad, d.extern_ziehen);
-        self.koepfe(ui, koepfe_r, d.projekt, d.status, d.auswahl, d.aktionen);
+        self.spuren(ui, spuren_r, ppp, d.projekt, d.status, d.auswahl, d.aktionen, d.wellen, d.sample_pfad, d.extern_ziehen, &uebersicht);
+        self.koepfe(ui, koepfe_r, d.projekt, d.status, d.auswahl, d.aktionen, &uebersicht);
         let gewaehlt_kanal = d.auswahl.spur.clone().or_else(|| d.auswahl.bus.clone());
         self.automation_zeichnen(ui, spuren_r, d.projekt, d.status, gewaehlt_kanal.as_deref());
         let achse = self.achse;
@@ -450,11 +454,13 @@ impl Arrangement {
                 }
             }
             Taste::AllesAuswaehlen => {
+                let ub = crate::spuren::SpurUebersicht::bauen(p);
                 auswahl.clips = p
                     .spuren
                     .iter()
-                    .filter(|s| p.spur_im_arrangement_sichtbar(&s.id))
-                    .flat_map(|s| s.clips.iter().map(|c| c.id.clone()))
+                    .enumerate()
+                    .filter(|(i, _)| ub.sichtbar_arr[*i])
+                    .flat_map(|(_, s)| s.clips.iter().map(|c| c.id.clone()))
                     .collect();
             }
             Taste::Kopieren => {
@@ -528,7 +534,8 @@ impl Arrangement {
             }
             Taste::ZoomAuswahl => self.zoom_auf_auswahl(p, auswahl),
             Taste::Hoch | Taste::Runter => {
-                let sichtbar: Vec<&str> = p.spuren.iter().filter(|s| p.spur_im_arrangement_sichtbar(&s.id)).map(|s| s.id.as_str()).collect();
+                let ub = crate::spuren::SpurUebersicht::bauen(p);
+                let sichtbar: Vec<&str> = p.spuren.iter().enumerate().filter(|(i, _)| ub.sichtbar_arr[*i]).map(|(_, s)| s.id.as_str()).collect();
                 let n = sichtbar.len();
                 if n > 0 {
                     let i = auswahl.spur.as_deref().and_then(|id| sichtbar.iter().position(|&s| s == id));
@@ -963,7 +970,8 @@ impl Arrangement {
     // Spurköpfe
     // ---------------------------------------------------------------------------------
 
-    fn koepfe(&mut self, ui: &mut egui::Ui, r: Rect, p: &mut Projekt, st: &Status, auswahl: &mut Auswahl, aktionen: &mut Vec<Aktion>) {
+    #[allow(clippy::too_many_arguments)]
+    fn koepfe(&mut self, ui: &mut egui::Ui, r: Rect, p: &mut Projekt, st: &Status, auswahl: &mut Auswahl, aktionen: &mut Vec<Aktion>, uebersicht: &crate::spuren::SpurUebersicht) {
         let pa = ui.painter().with_clip_rect(r);
         pa.rect_filled(r, 0.0, theme::panel());
         let kopf = Rect::from_min_size(r.min, vec2(r.width() - 1.0, 40.0));
@@ -975,17 +983,27 @@ impl Arrangement {
         kind.set_clip_rect(zeilen.intersect(ui.clip_rect()));
         let anzahl = p.spuren.len();
         let zl = self.zeilen.clone();
-        // OSY-31: Ordner-Kontext und sichtbare IDs vor dem veränderlichen Ausleihen von `p.spuren` sammeln
+        // OSY-31: Ordner-Kontext und sichtbare IDs in O(T) aus der vorberechneten Übersicht lesen
         let ordner_infos: Vec<(usize, Option<(String, u8, bool)>)> = p
             .spuren
             .iter()
-            .map(|s| {
-                let kinder = if s.ist_ordner() { p.ordner_kinder(&s.id).len() } else { 0 };
-                let eltern = p.ordner_eltern(s).map(|e| (e.name.clone(), e.farbe, e.ist_summen_stapel()));
+            .enumerate()
+            .map(|(i, s)| {
+                let kinder = if s.ist_ordner() { uebersicht.kinder_anzahl[i] } else { 0 };
+                let eltern = uebersicht.eltern[i].map(|ei| {
+                    let e = &p.spuren[ei];
+                    (e.name.clone(), e.farbe, e.ist_summen_stapel())
+                });
                 (kinder, eltern)
             })
             .collect();
-        let sichtbare_ids: Vec<String> = p.spuren.iter().filter(|s| p.spur_im_arrangement_sichtbar(&s.id)).map(|s| s.id.clone()).collect();
+        let sichtbare_ids: Vec<String> = p
+            .spuren
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| uebersicht.sichtbar_arr[*i])
+            .map(|(_, s)| s.id.clone())
+            .collect();
         let zeige_verstecken = self.zeige_verstecken_knoepfe(p);
         let versteckt_n = p.anzahl_versteckter_spuren();
         let mods = ui.input(|i| i.modifiers);
@@ -1290,6 +1308,7 @@ impl Arrangement {
         wellen: &mut Wellenformen,
         sample_pfad: &dyn Fn(&SampleVerweis) -> PathBuf,
         extern_ziehen: Option<Pos2>,
+        uebersicht: &crate::spuren::SpurUebersicht,
     ) {
         let pa = ui.painter().with_clip_rect(r);
         let zk = p.zeitkarte();
@@ -1385,6 +1404,7 @@ impl Arrangement {
         let maus = ui.ctx().pointer_hover_pos().filter(|m| r.contains(*m));
         let mut treffer: Vec<(String, Rect, usize)> = Vec::new();
         let px = self.achse.px_pro_schlag;
+        let gewaehlte_clips: HashSet<&str> = auswahl.clips.iter().map(String::as_str).collect();
         for (si, spur) in p.spuren.iter().enumerate() {
             let y = r.min.y + zl.y(si) - self.scroll_y;
             let zh = zl.h(si);
@@ -1392,13 +1412,14 @@ impl Arrangement {
                 continue;
             }
             if spur.ist_ordner() {
-                let kinder = p.ordner_kinder(&spur.id);
-                if !kinder.is_empty() {
+                let kinder_idx = &uebersicht.kinder_indizes[si];
+                if !kinder_idx.is_empty() {
                     let innen_h = (zh - 10.0).max(8.0);
-                    let bahn_h = (innen_h / kinder.len() as f32).clamp(4.0, 14.0);
-                    let ges_h = bahn_h * kinder.len() as f32;
+                    let bahn_h = (innen_h / kinder_idx.len() as f32).clamp(4.0, 14.0);
+                    let ges_h = bahn_h * kinder_idx.len() as f32;
                     let start_y = y + (zh - ges_h) / 2.0;
-                    for (ki, kind) in kinder.iter().enumerate() {
+                    for (ki, &k_idx) in kinder_idx.iter().enumerate() {
+                        let kind = &p.spuren[k_idx];
                         let ky = start_y + ki as f32 * bahn_h;
                         for c in &kind.clips {
                             if c.position + c.laenge < sichtbar_a || c.position > sichtbar_e {
@@ -1432,11 +1453,11 @@ impl Arrangement {
                     continue;
                 }
                 treffer.push((c.id.clone(), cr, si));
-                let gewaehlt = auswahl.clips.contains(&c.id);
+                let gewaehlt = gewaehlte_clips.contains(c.id.as_str());
                 let farbe = theme::spurfarbe(c.farbe.unwrap_or(spur_farbe));
-                // OSY-27: Drummer-Clips tragen ◆ vor dem Namen
-                let mit_marke = crate::drummer::clip_mit_marke(p, c);
-                clip_zeichnen(&pa, cr, mit_marke.as_ref().unwrap_or(c), farbe, gewaehlt, px, &zk, wellen, sample_pfad, ui.ctx());
+                // OSY-27: Drummer-Clips tragen ◆ vor dem Namen (ohne den gesamten Clip zu klonen)
+                let ist_drummer = p.drummer_clip(c);
+                clip_zeichnen_mit_marke(&pa, cr, c, ist_drummer, farbe, gewaehlt, px, &zk, wellen, sample_pfad, ui.ctx());
                 // OSY-26: Steps eines Muster-Clips
                 if let Some(m) = p.muster_von(c) {
                     crate::steps::clip_vorschau(&pa, cr, c, m, px);
@@ -1703,7 +1724,7 @@ impl Arrangement {
                             let z = *sp as i32 + ds;
                             z >= 0
                                 && (z as usize) < p.spuren.len()
-                                && p.spur_im_arrangement_sichtbar(&p.spuren[z as usize].id)
+                                && uebersicht.sichtbar_arr[z as usize]
                                 && !p.spuren[z as usize].ist_ordner()
                                 && !p.spuren[z as usize].ist_eingefroren()
                                 && b::clip(p, id).is_some_and(|c| b::passt(p.spuren[z as usize].art, &c.inhalt))
@@ -1784,6 +1805,7 @@ impl Arrangement {
                     let a = schlag_bei(g.left_top());
                     let e = schlag_bei(g.right_bottom());
                     let mut neu = vorher.clone();
+                    let mut neu_set: HashSet<String> = neu.iter().cloned().collect();
                     for (si, spur) in p.spuren.iter().enumerate() {
                         if zl.h(si) <= 0.0 {
                             continue;
@@ -1793,7 +1815,7 @@ impl Arrangement {
                             continue;
                         }
                         for c in &spur.clips {
-                            if c.position < e && c.position + c.laenge > a && !neu.contains(&c.id) {
+                            if c.position < e && c.position + c.laenge > a && neu_set.insert(c.id.clone()) {
                                 neu.push(c.id.clone());
                             }
                         }
@@ -2290,6 +2312,23 @@ pub fn clip_zeichnen(
     sample_pfad: &dyn Fn(&SampleVerweis) -> PathBuf,
     ctx: &egui::Context,
 ) {
+    clip_zeichnen_mit_marke(pa, cr, c, false, farbe, gewaehlt, px_pro_schlag, karte, wellen, sample_pfad, ctx);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn clip_zeichnen_mit_marke(
+    pa: &Painter,
+    cr: Rect,
+    c: &Clip,
+    drummer_marke: bool,
+    farbe: Color32,
+    gewaehlt: bool,
+    px_pro_schlag: f64,
+    karte: &osynth_modell::Zeitkarte,
+    wellen: &mut Wellenformen,
+    sample_pfad: &dyn Fn(&SampleVerweis) -> PathBuf,
+    ctx: &egui::Context,
+) {
     let (kopf_f, koerper_f, inhalt_f) = clip_farben(farbe, c.stumm);
     let pa = pa.with_clip_rect(cr.intersect(pa.clip_rect()));
     pa.rect_filled(cr, theme::ecke_s(), koerper_f);
@@ -2297,9 +2336,16 @@ pub fn clip_zeichnen(
     pa.rect_filled(kopf, CornerRadius { nw: theme::RADIUS_S as u8, ne: theme::RADIUS_S as u8, sw: 0, se: 0 }, kopf_f);
     if cr.width() > 12.0 {
         let rev = matches!(&c.inhalt, ClipInhalt::Audio(a) if a.rueckwaerts);
-        let titel = if rev { format!("REV · {}", c.name) } else { c.name.clone() };
         let tr = Rect::from_min_max(pos2(cr.min.x.max(pa.clip_rect().min.x) + theme::abstand::S, kopf.min.y), pos2(cr.max.x - theme::abstand::XS, kopf.max.y));
-        malen::text_in(&pa, tr, &titel, theme::schrift_semibold(theme::FS_NEBEN), theme::WEISS);
+        if rev {
+            let titel = if drummer_marke { format!("REV · \u{25c6} {}", c.name) } else { format!("REV · {}", c.name) };
+            malen::text_in(&pa, tr, &titel, theme::schrift_semibold(theme::FS_NEBEN), theme::WEISS);
+        } else if drummer_marke {
+            let titel = format!("\u{25c6} {}", c.name);
+            malen::text_in(&pa, tr, &titel, theme::schrift_semibold(theme::FS_NEBEN), theme::WEISS);
+        } else {
+            malen::text_in(&pa, tr, &c.name, theme::schrift_semibold(theme::FS_NEBEN), theme::WEISS);
+        }
     }
     let koerper = Rect::from_min_max(pos2(cr.min.x, kopf.max.y), cr.max);
     if koerper.height() > 3.0 {
@@ -2328,12 +2374,98 @@ pub fn clip_zeichnen(
     }
 }
 
-#[derive(Clone, Default)]
-struct WellenMeshCache(std::collections::HashMap<u64, std::sync::Arc<Mesh>>);
+static WELLEN_CACHE_HITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static WELLEN_CACHE_MISSES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// Treffer und Fehlgriffe des `WellenMeshCache` (für Benchmarks und Tests).
+pub fn wellen_mesh_cache_statistik() -> (u64, u64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    (WELLEN_CACHE_HITS.load(Relaxed), WELLEN_CACHE_MISSES.load(Relaxed))
+}
+
+pub fn wellen_mesh_cache_statistik_zuruecksetzen() {
+    use std::sync::atomic::Ordering::Relaxed;
+    WELLEN_CACHE_HITS.store(0, Relaxed);
+    WELLEN_CACHE_MISSES.store(0, Relaxed);
+}
+
+const WELLEN_TILE_PX: f32 = 512.0;
+const WELLEN_CACHE_MAX: usize = 512;
+const MIDI_TILE_PX: f32 = 1024.0;
+const MIDI_CACHE_MAX: usize = 512;
+
+fn wellen_mesh_cache_id() -> Id {
+    Id::unique("osynth-arr-wellen-mesh-cache")
+}
+
+fn midi_mesh_cache_id() -> Id {
+    Id::unique("osynth-arr-midi-mesh-cache")
+}
+
+fn modell_gen_id() -> Id {
+    Id::unique("osynth-arr-modell-gen")
+}
+
+/// Aktuelle Modell-Generation für O(1)-Validierung gecachter MIDI-Vorschau-Meshes melden.
+pub fn modell_gen_setzen(ctx: &egui::Context, stand: u64) {
+    ctx.data_mut(|d| d.insert_temp(modell_gen_id(), stand));
+}
+
+/// Projektwechsel: alle Arrangement-Mesh-Caches (`WellenMeshCache`, `MidiMeshCache`) freigeben.
+pub fn caches_zuruecksetzen(ctx: &egui::Context) {
+    ctx.data_mut(|d| {
+        d.remove_temp::<WellenMeshCache>(wellen_mesh_cache_id());
+        d.remove_temp::<MidiMeshCache>(midi_mesh_cache_id());
+        d.remove_temp::<u64>(modell_gen_id());
+    });
+}
+
+#[derive(Clone)]
+struct WellenCacheEintrag {
+    lokal: Arc<Mesh>,
+    zuletzt_pos: Option<(u32, u32)>,
+    verschoben: Option<Arc<Mesh>>,
+    zuletzt: u64,
+}
+
+#[derive(Clone, Default)]
+struct WellenMeshCache {
+    eintraege: HashMap<u64, WellenCacheEintrag>,
+    takt: u64,
+}
+
+impl WellenMeshCache {
+    fn begrenzen(&mut self, behalten: u64) {
+        if self.eintraege.len() >= WELLEN_CACHE_MAX && !self.eintraege.contains_key(&behalten) {
+            let mut alt: Vec<(u64, u64)> = self.eintraege.iter().map(|(&k, v)| (v.zuletzt, k)).collect();
+            let entfernen = (WELLEN_CACHE_MAX / 4).min(alt.len());
+            if entfernen > 0 {
+                alt.select_nth_unstable_by_key(entfernen - 1, |(t, _)| *t);
+                for (_, k) in alt.into_iter().take(entfernen) {
+                    self.eintraege.remove(&k);
+                }
+            }
+        }
+    }
+}
+
+struct Fnv64(u64);
+impl std::hash::Hasher for Fnv64 {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 ^= b as u64;
+            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01B3);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn wellen_mesh_schluessel(
-    koerper: Rect,
-    sichtbar: Rect,
+    hoehe_px: u32,
+    tile: u32,
     c: &Clip,
     a: &osynth_modell::AudioClip,
     u: &crate::wellenform::Uebersicht,
@@ -2343,19 +2475,7 @@ fn wellen_mesh_schluessel(
     ppp: f32,
 ) -> u64 {
     use std::hash::{Hash, Hasher};
-    struct Fnv(u64);
-    impl Hasher for Fnv {
-        fn finish(&self) -> u64 {
-            self.0
-        }
-        fn write(&mut self, bytes: &[u8]) {
-            for &b in bytes {
-                self.0 ^= b as u64;
-                self.0 = self.0.wrapping_mul(0x0000_0100_0000_01B3);
-            }
-        }
-    }
-    let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+    let mut h = Fnv64(0xcbf2_9ce4_8422_2325);
     c.id.hash(&mut h);
     c.position.to_bits().hash(&mut h);
     c.laenge.to_bits().hash(&mut h);
@@ -2366,12 +2486,8 @@ fn wellen_mesh_schluessel(
     } else {
         0u8.hash(&mut h);
     }
-    koerper.min.x.to_bits().hash(&mut h);
-    koerper.min.y.to_bits().hash(&mut h);
-    koerper.max.x.to_bits().hash(&mut h);
-    koerper.max.y.to_bits().hash(&mut h);
-    sichtbar.min.x.to_bits().hash(&mut h);
-    sichtbar.max.x.to_bits().hash(&mut h);
+    hoehe_px.hash(&mut h);
+    tile.hash(&mut h);
     ppp.to_bits().hash(&mut h);
     px_pro_schlag.to_bits().hash(&mut h);
     farbe.to_array().hash(&mut h);
@@ -2419,18 +2535,27 @@ pub fn wellenform_zeichnen(
     karte: &osynth_modell::Zeitkarte,
     farbe: Color32,
 ) {
-    let ppp = pa.pixels_per_point();
-    let cache_id = Id::unique("osynth-arr-wellen-mesh-cache");
-    let key = wellen_mesh_schluessel(koerper, sichtbar, c, a, u, px_pro_schlag, karte, farbe, ppp);
-    if let Some(netz) = pa.ctx().data(|d| d.get_temp::<WellenMeshCache>(cache_id).and_then(|m| m.0.get(&key).cloned())) {
-        if !netz.vertices.is_empty() {
-            pa.add(egui::Shape::Mesh(netz));
-        }
+    if !sichtbar.is_positive() || koerper.height() <= 0.0 {
         return;
     }
+    let ppp = pa.pixels_per_point();
+    let cache_id = wellen_mesh_cache_id();
+    let pa_vis = pa.with_clip_rect(sichtbar.intersect(pa.clip_rect()));
+    let origin_x = malen::px(koerper.min.x, ppp);
+    let origin_y = koerper.min.y;
+    let origin_key = (origin_x.to_bits(), origin_y.to_bits());
+    let hoehe_px = (koerper.height() * ppp).round().max(0.0) as u32;
+    let clip_w = ((c.laenge * px_pro_schlag) as f32).ceil().max(1.0);
+    let vis_l0 = (sichtbar.min.x - origin_x).max(0.0);
+    let vis_l1 = (sichtbar.max.x - origin_x).min(clip_w);
+    if vis_l1 <= vis_l0 {
+        return;
+    }
+    let tile_a = (vis_l0 / WELLEN_TILE_PX).floor().max(0.0) as u32;
+    let tile_b = (vis_l1 / WELLEN_TILE_PX).ceil().max(0.0) as u32;
 
-    let mitte = koerper.center().y;
-    let halb = koerper.height() / 2.0 * 0.94;
+    let mitte_lokal = koerper.height() * 0.5;
+    let halb = mitte_lokal * 0.94;
     let gain = osynth_modell::db_zu_faktor(a.pegel_db) as f32;
     // Inhalt (Sekunden) zur Inhaltszeit `s` (Schläge im Durchgang) an der Clipzeit `t`: folgt
     // der Clip dem Tempo, zählt nur sein Originaltempo; sonst läuft er in Echtzeit ab dem
@@ -2446,56 +2571,111 @@ pub fn wellenform_zeichnen(
     let sr = u.abtastrate as f64;
     let laenge_frames = u.frames as f64;
     let schritt = 1.0 / ppp; // eine Spalte je physischem Pixel
-    let flex = a.flex_abbildung(); // OSY-55: die Wellenform folgt den Flex-Markern
-    let est_spalten = ((sichtbar.max.x - sichtbar.min.x).max(0.0) * ppp).ceil() as usize + 1;
-    let mut mesh = Mesh::default();
-    mesh.reserve_vertices(est_spalten * 4);
-    mesh.reserve_triangles(est_spalten * 2);
-    let mut x = malen::px(sichtbar.min.x, ppp);
-    while x < sichtbar.max.x {
-        let t0 = (x - koerper.min.x) as f64 / px_pro_schlag;
-        // Loop (OSY-11): Inhaltszeit im Durchgang; Blenden (OSY-10) skalieren die Wellenform mit
-        let s0 = c.inhalt_bei(t0);
-        let s1 = s0 + schritt as f64 / px_pro_schlag;
-        let gain = gain * blenden_faktor(c, a, t0);
-        let mut f0 = flex.quelle(inhalt(s0, t0)) * sr;
-        let mut f1 = flex.quelle(inhalt(s1, t0 + (s1 - s0))) * sr;
-        if a.wiederholen && laenge_frames > 0.0 && f0 >= laenge_frames {
-            let k = (f0 / laenge_frames).floor() * laenge_frames;
-            f0 -= k;
-            f1 -= k;
+    let mut flex_opt = None;
+
+    for tile in tile_a..tile_b {
+        let tx0 = malen::px(tile as f32 * WELLEN_TILE_PX, ppp);
+        let tx1 = ((tile + 1) as f32 * WELLEN_TILE_PX).min(clip_w);
+        if tx1 <= tx0 {
+            continue;
         }
-        let f1_eff = f1.max(f0 + 1.0);
-        // OSY-130: Bei rückwärts abgespielten Audioclips wird die Wellenform exakt gespiegelt
-        let (r0, r1) = if a.rueckwaerts && laenge_frames > 0.0 {
-            ((laenge_frames - f1_eff).max(0.0), (laenge_frames - f0).min(laenge_frames))
+        let key = wellen_mesh_schluessel(hoehe_px, tile, c, a, u, px_pro_schlag, karte, farbe, ppp);
+        let treffer: Option<Arc<Mesh>> = pa.ctx().data_mut(|d| {
+            let cache = d.get_temp_mut_or_default::<WellenMeshCache>(cache_id);
+            let e = cache.eintraege.get_mut(&key)?;
+            cache.takt = cache.takt.wrapping_add(1);
+            e.zuletzt = cache.takt;
+            if e.zuletzt_pos == Some(origin_key)
+                && let Some(ref v) = e.verschoben
+            {
+                return Some(Arc::clone(v));
+            }
+            if e.lokal.vertices.is_empty() {
+                e.zuletzt_pos = Some(origin_key);
+                e.verschoben = Some(Arc::clone(&e.lokal));
+                return Some(Arc::clone(&e.lokal));
+            }
+            let mut kopie = (*e.lokal).clone();
+            kopie.translate(vec2(origin_x, origin_y));
+            let arc = Arc::new(kopie);
+            e.zuletzt_pos = Some(origin_key);
+            e.verschoben = Some(Arc::clone(&arc));
+            Some(arc)
+        });
+        if let Some(netz) = treffer {
+            WELLEN_CACHE_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if !netz.vertices.is_empty() {
+                pa_vis.add(egui::Shape::Mesh(netz));
+            }
+            continue;
+        }
+        WELLEN_CACHE_MISSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
+        let flex = flex_opt.get_or_insert_with(|| a.flex_abbildung());
+        let est_spalten = ((tx1 - tx0).max(0.0) * ppp).ceil() as usize + 1;
+        let mut mesh = Mesh::default();
+        mesh.reserve_vertices(est_spalten * 4);
+        mesh.reserve_triangles(est_spalten * 2);
+        let mut lx = tx0;
+        while lx < tx1 {
+            let t0 = lx as f64 / px_pro_schlag;
+            // Loop (OSY-11): Inhaltszeit im Durchgang; Blenden (OSY-10) skalieren die Wellenform mit
+            let s0 = c.inhalt_bei(t0);
+            let s1 = s0 + schritt as f64 / px_pro_schlag;
+            let gain = gain * blenden_faktor(c, a, t0);
+            let mut f0 = flex.quelle(inhalt(s0, t0)) * sr;
+            let mut f1 = flex.quelle(inhalt(s1, t0 + (s1 - s0))) * sr;
+            if a.wiederholen && laenge_frames > 0.0 && f0 >= laenge_frames {
+                let k = (f0 / laenge_frames).floor() * laenge_frames;
+                f0 -= k;
+                f1 -= k;
+            }
+            let f1_eff = f1.max(f0 + 1.0);
+            // OSY-130: Bei rückwärts abgespielten Audioclips wird die Wellenform exakt gespiegelt
+            let (r0, r1) = if a.rueckwaerts && laenge_frames > 0.0 {
+                ((laenge_frames - f1_eff).max(0.0), (laenge_frames - f0).min(laenge_frames))
+            } else {
+                (f0, f1_eff)
+            };
+            if let Some((lo, hi)) = u.min_max(r0, r1) {
+                let y0 = mitte_lokal - (hi * gain).clamp(-1.0, 1.0) * halb;
+                let y1 = mitte_lokal - (lo * gain).clamp(-1.0, 1.0) * halb;
+                let y1 = y1.max(y0 + schritt);
+                let i = mesh.vertices.len() as u32;
+                mesh.colored_vertex(pos2(lx, y0), farbe);
+                mesh.colored_vertex(pos2(lx + schritt, y0), farbe);
+                mesh.colored_vertex(pos2(lx + schritt, y1), farbe);
+                mesh.colored_vertex(pos2(lx, y1), farbe);
+                mesh.add_triangle(i, i + 1, i + 2);
+                mesh.add_triangle(i, i + 2, i + 3);
+            }
+            lx += schritt;
+        }
+        let lokal = Arc::new(mesh);
+        let verschoben = if lokal.vertices.is_empty() {
+            Arc::clone(&lokal)
         } else {
-            (f0, f1_eff)
+            let mut kopie = (*lokal).clone();
+            kopie.translate(vec2(origin_x, origin_y));
+            Arc::new(kopie)
         };
-        if let Some((lo, hi)) = u.min_max(r0, r1) {
-            let y0 = mitte - (hi * gain).clamp(-1.0, 1.0) * halb;
-            let y1 = mitte - (lo * gain).clamp(-1.0, 1.0) * halb;
-            let y1 = y1.max(y0 + 1.0 / ppp);
-            let i = mesh.vertices.len() as u32;
-            mesh.colored_vertex(pos2(x, y0), farbe);
-            mesh.colored_vertex(pos2(x + schritt, y0), farbe);
-            mesh.colored_vertex(pos2(x + schritt, y1), farbe);
-            mesh.colored_vertex(pos2(x, y1), farbe);
-            mesh.add_triangle(i, i + 1, i + 2);
-            mesh.add_triangle(i, i + 2, i + 3);
+        pa.ctx().data_mut(|d| {
+            let cache = d.get_temp_mut_or_default::<WellenMeshCache>(cache_id);
+            cache.takt = cache.takt.wrapping_add(1);
+            cache.begrenzen(key);
+            cache.eintraege.insert(
+                key,
+                WellenCacheEintrag {
+                    lokal,
+                    zuletzt_pos: Some(origin_key),
+                    verschoben: Some(Arc::clone(&verschoben)),
+                    zuletzt: cache.takt,
+                },
+            );
+        });
+        if !verschoben.vertices.is_empty() {
+            pa_vis.add(egui::Shape::Mesh(verschoben));
         }
-        x += schritt;
-    }
-    let netz = std::sync::Arc::new(mesh);
-    pa.ctx().data_mut(|d| {
-        let cache = d.get_temp_mut_or_default::<WellenMeshCache>(cache_id);
-        if cache.0.len() >= 512 {
-            cache.0.clear();
-        }
-        cache.0.insert(key, netz.clone());
-    });
-    if !netz.vertices.is_empty() {
-        pa.add(egui::Shape::Mesh(netz));
     }
 }
 
@@ -2503,6 +2683,71 @@ pub fn wellenform_zeichnen(
 /// Engine (OSY-88).
 fn blenden_faktor(c: &Clip, a: &osynth_modell::AudioClip, t: f64) -> f32 {
     crate::clipgriffe::blenden_faktor(c, a, t)
+}
+
+#[derive(Clone)]
+struct MidiCacheEintrag {
+    modell_gen: Option<u64>,
+    noten_ptr: usize,
+    noten_len: usize,
+    noten_hash: u64,
+    lokal: Arc<Mesh>,
+    zuletzt_pos: Option<(u32, u32)>,
+    verschoben: Option<Arc<Mesh>>,
+    zuletzt: u64,
+}
+
+#[derive(Clone, Default)]
+struct MidiMeshCache {
+    eintraege: HashMap<u64, MidiCacheEintrag>,
+    takt: u64,
+}
+
+impl MidiMeshCache {
+    fn begrenzen(&mut self, behalten: u64) {
+        if self.eintraege.len() >= MIDI_CACHE_MAX && !self.eintraege.contains_key(&behalten) {
+            let mut alt: Vec<(u64, u64)> = self.eintraege.iter().map(|(&k, v)| (v.zuletzt, k)).collect();
+            let entfernen = (MIDI_CACHE_MAX / 4).min(alt.len());
+            if entfernen > 0 {
+                alt.select_nth_unstable_by_key(entfernen - 1, |(t, _)| *t);
+                for (_, k) in alt.into_iter().take(entfernen) {
+                    self.eintraege.remove(&k);
+                }
+            }
+        }
+    }
+}
+
+fn midi_geom_schluessel(c: &Clip, hoehe_px: u32, tile: u32, px_pro_schlag: f64, farbe: Color32) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = Fnv64(0xcbf2_9ce4_8422_2325);
+    c.id.hash(&mut h);
+    c.laenge.to_bits().hash(&mut h);
+    if let Some(s) = c.loop_werte() {
+        1u8.hash(&mut h);
+        s.laenge.to_bits().hash(&mut h);
+        s.versatz.to_bits().hash(&mut h);
+    } else {
+        0u8.hash(&mut h);
+    }
+    hoehe_px.hash(&mut h);
+    tile.hash(&mut h);
+    px_pro_schlag.to_bits().hash(&mut h);
+    farbe.to_array().hash(&mut h);
+    h.finish()
+}
+
+fn midi_noten_hash(noten: &[osynth_modell::Note]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = Fnv64(0xcbf2_9ce4_8422_2325);
+    noten.len().hash(&mut h);
+    for n in noten {
+        n.tonhoehe.hash(&mut h);
+        n.start.to_bits().hash(&mut h);
+        n.laenge.to_bits().hash(&mut h);
+        n.stumm.hash(&mut h);
+    }
+    h.finish()
 }
 
 #[inline]
@@ -2517,61 +2762,228 @@ fn note_in_mesh(mesh: &mut Mesh, x: f32, y: f32, w: f32, h: f32, c: Color32) {
 }
 
 pub fn noten_vorschau(pa: &Painter, koerper: Rect, sichtbar: Rect, c: &Clip, noten: &[osynth_modell::Note], px_pro_schlag: f64, farbe: Color32) {
-    if noten.is_empty() {
+    if noten.is_empty() || !sichtbar.is_positive() || koerper.height() <= 0.0 {
         return;
     }
-    let (lo, hi) = noten.iter().fold((u8::MAX, 0u8), |(a, b), n| (a.min(n.tonhoehe), b.max(n.tonhoehe)));
-    let umfang = (hi - lo) as f32;
-    let pad = 3.0;
-    let h = koerper.height();
-    let nh = (h * 0.13).clamp(3.0, 6.0);
-    let farbe_stumm = farbe.gamma_multiply(0.32);
-    let mut mesh = Mesh::default();
-    mesh.reserve_vertices(noten.len().min(256) * 4);
-    mesh.reserve_triangles(noten.len().min(256) * 2);
-    // Loop (OSY-11): Noten jedes Durchgangs, abgeschnitten an der Grenze
-    if c.schleife.is_some() {
-        let durchgang = c.durchgang();
-        for ab in c.abschnitte() {
-            let xa = koerper.min.x + (ab.anfang * px_pro_schlag) as f32;
-            let xe = koerper.min.x + (ab.ende * px_pro_schlag) as f32;
-            if xe < sichtbar.min.x {
+    let ppp = pa.pixels_per_point();
+    let pa_vis = pa.with_clip_rect(sichtbar.intersect(pa.clip_rect()));
+    let origin_x = koerper.min.x;
+    let origin_y = koerper.min.y;
+    let origin_key = (origin_x.to_bits(), origin_y.to_bits());
+    let hoehe_px = (koerper.height() * ppp).round().max(0.0) as u32;
+    let clip_w = ((c.laenge * px_pro_schlag) as f32).ceil().max(koerper.width()).max(1.0);
+    let vis_l0 = (sichtbar.min.x - origin_x).max(0.0);
+    let vis_l1 = (sichtbar.max.x - origin_x).min(clip_w);
+    if vis_l1 <= vis_l0 {
+        return;
+    }
+    let tile_a = (vis_l0 / MIDI_TILE_PX).floor().max(0.0) as u32;
+    let tile_b = (vis_l1 / MIDI_TILE_PX).ceil().max(0.0) as u32;
+
+    let cache_id = midi_mesh_cache_id();
+    let akt_gen: Option<u64> = pa.ctx().data(|d| d.get_temp::<u64>(modell_gen_id()));
+    let noten_ptr = noten.as_ptr() as usize;
+    let noten_len = noten.len();
+    let mut noten_hash_opt: Option<u64> = None;
+    let mut bereich_opt: Option<(u8, u8)> = None;
+
+    for tile in tile_a..tile_b {
+        let tx0 = tile as f32 * MIDI_TILE_PX;
+        let tx1 = ((tile + 1) as f32 * MIDI_TILE_PX).min(clip_w);
+        if tx1 <= tx0 {
+            continue;
+        }
+        let key = midi_geom_schluessel(c, hoehe_px, tile, px_pro_schlag, farbe);
+        // Schneller O(1)-Pfad bei unveränderter Modell-Generation; sonst exakter Inhalts-Hash
+        let mut treffer: Option<Arc<Mesh>> = None;
+        let mut pruefe_hash = false;
+        pa.ctx().data_mut(|d| {
+            let cache = d.get_temp_mut_or_default::<MidiMeshCache>(cache_id);
+            if let Some(e) = cache.eintraege.get_mut(&key) {
+                let schnell_ok = akt_gen.is_some()
+                    && e.modell_gen == akt_gen
+                    && e.noten_ptr == noten_ptr
+                    && e.noten_len == noten_len;
+                if schnell_ok {
+                    cache.takt = cache.takt.wrapping_add(1);
+                    e.zuletzt = cache.takt;
+                    if e.zuletzt_pos == Some(origin_key)
+                        && let Some(ref v) = e.verschoben
+                    {
+                        treffer = Some(Arc::clone(v));
+                    } else if e.lokal.vertices.is_empty() {
+                        e.zuletzt_pos = Some(origin_key);
+                        e.verschoben = Some(Arc::clone(&e.lokal));
+                        treffer = Some(Arc::clone(&e.lokal));
+                    } else {
+                        let mut kopie = (*e.lokal).clone();
+                        kopie.translate(vec2(origin_x, origin_y));
+                        let arc = Arc::new(kopie);
+                        e.zuletzt_pos = Some(origin_key);
+                        e.verschoben = Some(Arc::clone(&arc));
+                        treffer = Some(arc);
+                    }
+                } else {
+                    pruefe_hash = true;
+                }
+            }
+        });
+        if let Some(netz) = treffer {
+            if !netz.vertices.is_empty() {
+                pa_vis.add(egui::Shape::Mesh(netz));
+            }
+            continue;
+        }
+        let nhash = *noten_hash_opt.get_or_insert_with(|| midi_noten_hash(noten));
+        if pruefe_hash {
+            let treffer2: Option<Arc<Mesh>> = pa.ctx().data_mut(|d| {
+                let cache = d.get_temp_mut_or_default::<MidiMeshCache>(cache_id);
+                let e = cache.eintraege.get_mut(&key)?;
+                if e.noten_hash != nhash {
+                    return None;
+                }
+                e.modell_gen = akt_gen;
+                e.noten_ptr = noten_ptr;
+                e.noten_len = noten_len;
+                cache.takt = cache.takt.wrapping_add(1);
+                e.zuletzt = cache.takt;
+                if e.zuletzt_pos == Some(origin_key)
+                    && let Some(ref v) = e.verschoben
+                {
+                    return Some(Arc::clone(v));
+                }
+                if e.lokal.vertices.is_empty() {
+                    e.zuletzt_pos = Some(origin_key);
+                    e.verschoben = Some(Arc::clone(&e.lokal));
+                    return Some(Arc::clone(&e.lokal));
+                }
+                let mut kopie = (*e.lokal).clone();
+                kopie.translate(vec2(origin_x, origin_y));
+                let arc = Arc::new(kopie);
+                e.zuletzt_pos = Some(origin_key);
+                e.verschoben = Some(Arc::clone(&arc));
+                Some(arc)
+            });
+            if let Some(netz) = treffer2 {
+                if !netz.vertices.is_empty() {
+                    pa_vis.add(egui::Shape::Mesh(netz));
+                }
                 continue;
             }
-            if xa > sichtbar.max.x {
-                break;
+        }
+
+        let (lo, hi) = *bereich_opt.get_or_insert_with(|| noten.iter().fold((u8::MAX, 0u8), |(a, b), n| (a.min(n.tonhoehe), b.max(n.tonhoehe))));
+        let umfang = (hi - lo) as f32;
+        let pad = 3.0;
+        let h = koerper.height();
+        let nh = (h * 0.13).clamp(3.0, 6.0);
+        let farbe_stumm = farbe.gamma_multiply(0.32);
+        let deckend = farbe.a() == 255;
+        let mut mesh = Mesh::default();
+        let mut aktiv_zeilen: [Vec<(f32, f32)>; 128] = std::array::from_fn(|_| Vec::new());
+
+        let mut ablegen = |x: f32, w: f32, ton: u8, stumm: bool| {
+            let x0 = x.max(tx0);
+            let x1 = (x + w).min(tx1);
+            if x1 <= x0 {
+                return;
             }
-            for n in noten {
-                if n.start < ab.inhalt || n.start >= durchgang || n.start >= ab.inhalt + (ab.ende - ab.anfang) {
+            if !stumm && deckend {
+                aktiv_zeilen[(ton as usize).min(127)].push((x0, x1));
+            } else {
+                let rel = if umfang > 0.0 { (ton - lo) as f32 / umfang } else { 0.5 };
+                let y = pad + (1.0 - rel) * (h - 2.0 * pad - nh);
+                note_in_mesh(&mut mesh, x0, y, x1 - x0, nh, if stumm { farbe_stumm } else { farbe });
+            }
+        };
+
+        // Loop (OSY-11): Noten jedes Durchgangs, abgeschnitten an der Grenze
+        if c.schleife.is_some() {
+            let durchgang = c.durchgang();
+            for ab in c.abschnitte() {
+                let xa = (ab.anfang * px_pro_schlag) as f32;
+                let xe = (ab.ende * px_pro_schlag) as f32;
+                if xe < tx0 {
                     continue;
                 }
-                let x = xa + ((n.start - ab.inhalt) * px_pro_schlag) as f32;
-                let w = (((n.laenge * px_pro_schlag) as f32 - 1.0).max(2.0)).min(xe - x - 1.0).max(1.0);
-                let rel = if umfang > 0.0 { (n.tonhoehe - lo) as f32 / umfang } else { 0.5 };
-                let y = koerper.min.y + pad + (1.0 - rel) * (h - 2.0 * pad - nh);
-                note_in_mesh(&mut mesh, x, y, w, nh, if n.stumm { farbe_stumm } else { farbe });
+                if xa > tx1 {
+                    break;
+                }
+                for n in noten {
+                    if n.start < ab.inhalt || n.start >= durchgang || n.start >= ab.inhalt + (ab.ende - ab.anfang) {
+                        continue;
+                    }
+                    let x = xa + ((n.start - ab.inhalt) * px_pro_schlag) as f32;
+                    let w = (((n.laenge * px_pro_schlag) as f32 - 1.0).max(2.0)).min(xe - x - 1.0).max(1.0);
+                    ablegen(x, w, n.tonhoehe, n.stumm);
+                }
+            }
+        } else {
+            for n in noten {
+                if n.start + n.laenge < 0.0 || n.start > c.laenge {
+                    continue;
+                }
+                let x = (n.start * px_pro_schlag) as f32;
+                if x >= tx1 {
+                    continue;
+                }
+                let w = ((n.laenge * px_pro_schlag) as f32 - 1.0).max(2.0);
+                ablegen(x, w, n.tonhoehe, n.stumm);
             }
         }
-    } else {
-        for n in noten {
-            if n.start + n.laenge < 0.0 || n.start > c.laenge {
-                continue;
+
+        // Deckende Noten derselben Tonhöhe (identisches y & nh) zu überlappungsfreien Spannen verschmelzen
+        // (100 % pixelgleich bei massiver Vertex-Reduktion auf dichten MIDI-Clips)
+        if deckend {
+            for (pitch, spannen) in aktiv_zeilen.iter_mut().enumerate() {
+                if spannen.is_empty() {
+                    continue;
+                }
+                spannen.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+                let rel = if umfang > 0.0 { (pitch as u8 - lo) as f32 / umfang } else { 0.5 };
+                let y = pad + (1.0 - rel) * (h - 2.0 * pad - nh);
+                let mut cur = spannen[0];
+                for &(a, b) in &spannen[1..] {
+                    if a <= cur.1 {
+                        cur.1 = cur.1.max(b);
+                    } else {
+                        note_in_mesh(&mut mesh, cur.0, y, cur.1 - cur.0, nh, farbe);
+                        cur = (a, b);
+                    }
+                }
+                note_in_mesh(&mut mesh, cur.0, y, cur.1 - cur.0, nh, farbe);
             }
-            let x = koerper.min.x + (n.start * px_pro_schlag) as f32;
-            if x > sichtbar.max.x {
-                continue;
-            }
-            let w = ((n.laenge * px_pro_schlag) as f32 - 1.0).max(2.0);
-            if x + w < sichtbar.min.x {
-                continue;
-            }
-            let rel = if umfang > 0.0 { (n.tonhoehe - lo) as f32 / umfang } else { 0.5 };
-            let y = koerper.min.y + pad + (1.0 - rel) * (h - 2.0 * pad - nh);
-            note_in_mesh(&mut mesh, x, y, w, nh, if n.stumm { farbe_stumm } else { farbe });
         }
-    }
-    if !mesh.vertices.is_empty() {
-        pa.add(egui::Shape::mesh(mesh));
+
+        let lokal = Arc::new(mesh);
+        let verschoben = if lokal.vertices.is_empty() {
+            Arc::clone(&lokal)
+        } else {
+            let mut kopie = (*lokal).clone();
+            kopie.translate(vec2(origin_x, origin_y));
+            Arc::new(kopie)
+        };
+        pa.ctx().data_mut(|d| {
+            let cache = d.get_temp_mut_or_default::<MidiMeshCache>(cache_id);
+            cache.takt = cache.takt.wrapping_add(1);
+            cache.begrenzen(key);
+            cache.eintraege.insert(
+                key,
+                MidiCacheEintrag {
+                    modell_gen: akt_gen,
+                    noten_ptr,
+                    noten_len,
+                    noten_hash: nhash,
+                    lokal,
+                    zuletzt_pos: Some(origin_key),
+                    verschoben: Some(Arc::clone(&verschoben)),
+                    zuletzt: cache.takt,
+                },
+            );
+        });
+        if !verschoben.vertices.is_empty() {
+            pa_vis.add(egui::Shape::Mesh(verschoben));
+        }
     }
 }
 

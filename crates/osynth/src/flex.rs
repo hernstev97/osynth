@@ -61,6 +61,13 @@ fn speicher(ctx: &Context) -> Speicher {
     ctx.data_mut(|d| d.get_temp_mut_or_default::<Speicher>(Id::unique("osynth-flex-transienten")).clone())
 }
 
+/// Projektwechsel: zwischengespeicherte Transienten freigeben.
+pub fn zuruecksetzen(ctx: &Context) {
+    ctx.data_mut(|d| {
+        d.remove_temp::<Speicher>(Id::unique("osynth-flex-transienten"));
+    });
+}
+
 /// Transienten eines Samples. Fehlen sie, werden sie im Hintergrund erkannt (Datei dekodieren,
 /// `osynth_stretch::transienten`); bis dahin `None`, danach zeichnet egui neu.
 pub fn transienten(ctx: &Context, s: &SampleVerweis, pfad: impl FnOnce() -> PathBuf) -> Option<Arc<SampleTransienten>> {
@@ -77,19 +84,16 @@ pub fn transienten(ctx: &Context, s: &SampleVerweis, pfad: impl FnOnce() -> Path
     let inhalt = s.inhalt.clone();
     let ctx = ctx.clone();
     let sp2 = sp.clone();
-    std::thread::Builder::new()
-        .name("osynth-transienten".into())
-        .spawn(move || {
-            let e = match berechnen(&pfad) {
-                Ok(t) => Eintrag::Fertig(Arc::new(t)),
-                Err(_) => Eintrag::Fehler,
-            };
-            if let Ok(mut m) = sp2.0.lock() {
-                m.insert(inhalt, e);
-            }
-            ctx.request_repaint();
-        })
-        .ok();
+    crate::wellenform::im_hintergrund_rechnen(move || {
+        let e = match berechnen(&pfad) {
+            Ok(t) => Eintrag::Fertig(Arc::new(t)),
+            Err(_) => Eintrag::Fehler,
+        };
+        if let Ok(mut m) = sp2.0.lock() {
+            m.insert(inhalt, e);
+        }
+        ctx.request_repaint();
+    });
     None
 }
 
